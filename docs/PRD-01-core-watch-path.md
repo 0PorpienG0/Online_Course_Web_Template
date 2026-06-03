@@ -102,24 +102,33 @@ under `src/features/*` plus `src/config/site.config.ts` for feature flags.
 - → `pending_review` on any mismatch (NOT `rejected`).
 - → `rejected` only when SlipOK reports the slip is not a valid verified transfer.
 
-**Schema (new tables, indicative):** `User`, `Session` (Better Auth), `Course`
+**Schema (new tables, indicative):** `User` (+ `citizenIdEncrypted?` — captured at checkout,
+encrypted at rest, displayed masked), `Session` (Better Auth), `Course`
 (`accessType`, `durationDays?`, `watchTimeCapHours?`, `price`, `teacherId`), `ContentNode`
 (`courseId`, `parentId?`, `order`, `type: container|lesson`, `bunnyVideoId?`, `isPreview`),
 `Pdf` (attached to lesson nodes), `Enrollment` (`userId`, `courseId`, `expiresAt?`,
-`watchSecondsUsed`, `watchCapSeconds?`), `LessonProgress` (`userId`, `nodeId`, `positionSeconds`,
-`completed`), `Order`, `OrderItem`, `UsedTransactionRef`.
+`watchSecondsUsed`, `watchCapSeconds?`, `lastBeatAt?`), `LessonProgress` (`userId`, `nodeId`,
+`positionSeconds`, `completed`), `Order`, `OrderItem`, `UsedTransactionRef`.
 
 **Access policy** is per-course and snapshotted onto `Enrollment` at purchase
 (`watchCapSeconds`, `expiresAt`) so later course edits don't retroactively affect existing buyers.
 
 **Progress** rolls up via a Postgres recursive CTE (or materialized path) over `ContentNode`.
 
-**Watch-time cap** enforced by a player heartbeat (~every 15–30s of real playback) incrementing
-`Enrollment.watchSecondsUsed`; playback blocked when the snapshotted cap is exhausted.
+**Watch-time cap** enforced **server-clock**: the heartbeat (~15–30s, sent only while actually
+playing) advances `Enrollment.watchSecondsUsed` by `min(now − lastBeatAt, MAX_INTERVAL)` — the
+server is the sole authority, client-reported seconds are never trusted. The same heartbeat
+endpoint does three jobs at once: advance the cap, re-mint the ~5-min Bunny token (refused when
+the cap is exhausted → playback stops), and detect a revoked session → boot the old device.
+See `CONTEXT.md §7`/§8.
 
-**Video protection in this slice:** Bunny token URLs (short expiry, session/IP-bound) + dynamic
-**CSS-overlay** watermark (name+email). Burned-in watermark and devtools/right-click speed-bumps
-are deferred (Milestone 5). The overlay-vs-burned-in decision is assumed **overlay** for M1.
+**Video protection in this slice:** **session-bound** Bunny token URLs with a short (~5-min) TTL
+**re-minted via the heartbeat** (not IP-bound — that breaks mobile network switches) + a **moving
+CSS-overlay** watermark showing **name + email + masked citizen-ID** (session-seeded path to
+defeat cropping). Plus the cheap wins: Bunny domain/referrer lock, `controlsList="nodownload
+noremoteplayback"` + `disablePictureInPicture`, and a pre-play "watermarked, sharing is a crime"
+notice. **No hardware DRM.** Burned-in watermark, forensic watermarking, and devtools/right-click
+speed-bumps are deferred (Milestone 5). See `CONTEXT.md §10` for the full rationale.
 
 ## Testing Decisions
 
@@ -171,7 +180,8 @@ later milestones will follow.
 - This PRD could not be published to an issue tracker: the project is not a git repo and no
   tracker / triage vocabulary is configured. Run `/setup-matt-pocock-skills` to enable
   publishing, then this can be pushed with the `ready-for-agent` label.
-- **Open items affecting M1:** confirm overlay vs burned-in watermark (M1 assumes overlay);
-  tune `slipMaxAgeHours` and the heartbeat interval; confirm SlipOK as the launch provider.
+- **Open items affecting M1:** tune `slipMaxAgeHours`, the heartbeat interval + `MAX_INTERVAL`
+  clamp, and the token TTL (~5 min); confirm SlipOK as the launch provider. *(Watermark
+  technique and token-binding are now resolved — see `CONTEXT.md §10`.)*
 - Each client deployment is a fork with its own Supabase DB, Bunny library, SlipOK account, and
   bank receiver account — all supplied via environment variables; the app stays host-agnostic.

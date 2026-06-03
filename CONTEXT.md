@@ -29,9 +29,21 @@ deployment* differ per fork.
 |---|---|---|
 | How a client site exists | **Fork-per-client** | Own repo + own DB + own deploy + own domain. Strong data isolation, sells naturally as "your own site." Cost is operational (N deployments), accepted. |
 | Feature on/off mechanism | **Runtime config flags, code stays** | All forks ship all feature code; `src/config/site.config.ts` + env flips features. Disabled features gated at module boundary (`if (config.features.pdfs) …`). Keeps every fork the SAME repo. |
+| Per-client **design** | **Component-variant library + config selection** | Ship many *semantic* variants of each section (`HeroCentered` / `HeroSplit`, `PricingTable` / `PricingCards`, …); each fork picks one via `site.config`. A new look is added **upstream** as a new variant and selected — **never hand-edited in the fork** → forks never diverge, every client benefits from every variant. |
 | Rejected: multi-tenant SaaS | ❌ | Avoids `tenant_id` on every row + cross-client leak risk. |
 | Rejected: delete folders per fork | ❌ | Causes forks to diverge → template-wide updates become painful merges. |
 | Rejected: build-time tree-shaking | ❌ (for now) | More tooling; can't toggle features without redeploy. |
+| Rejected: edit components inside a fork | ❌ | The one forbidden move — it's where a fork starts to diverge and `git pull` begins to conflict. New designs always go upstream as variants. |
+
+**The only files a fork is ever allowed to edit:** `src/config/site.config.ts` (feature flags +
+variant selections + per-fork settings), one **theme-tokens** file (brand skin), and `.env`
+(untracked secrets — bank account, Bunny/SlipOK keys). Everything else is upstream-owned, so
+`git pull upstream main` only ever touches upstream files → no merge conflicts.
+
+**Tokens vs variants:** a *token* = skin (color / font / radius); a *variant* = structure /
+layout. Reach for a token first; add a variant only when the layout genuinely differs. The
+variant library applies to the **marketing/landing surface** (hero / pricing / faq /
+testimonials); functional surfaces (player, dashboard, checkout) ride on theme tokens only.
 
 ---
 
@@ -129,12 +141,30 @@ The admin/teacher chooses the access policy **per course**.
   - `watchSecondsUsed`
   - `watchCapSeconds?` (snapshotted from course at purchase, so later course edits don't
     retroactively punish existing buyers)
+  - `lastBeatAt?` (server timestamp of the previous heartbeat — basis of the server-clock
+    watch-time count; single-device lock guarantees one active playhead, so one column suffices)
 - **Admin** can edit an enrollment: extend `expiresAt`, top-up / reset the watch budget; can
   also change a course's policy for *future* buyers.
 
 **Watch-time cap cost:** requires a **player heartbeat** (~every 15–30s of *real* playback)
 that accumulates watched seconds server-side, then locks when the budget is exhausted.
 Lifetime / duration policies are nearly free by comparison.
+
+**Counting is server-clock + clamp (the server is the only authority; client-reported seconds
+are never trusted).** The player POSTs a heartbeat only while `video.playing &&
+visibilityState === 'visible'`. Per beat the server does:
+
+```
+now = serverClock(); delta = now - enrollment.lastBeatAt
+credited = min(delta, MAX_INTERVAL)        // e.g. 30s clamp
+watchSecondsUsed += credited; lastBeatAt = now
+if watchSecondsUsed >= watchCapSeconds: refuse the next token re-mint → playback stops
+```
+
+The `min(delta, MAX_INTERVAL)` clamp resolves every edge case at once: pause/close = lose ≤1
+interval (fair); **suppressing beats to dodge the cap = no token re-mint = playback dies in
+~5 min (the cheat punishes itself)**; under-reporting is impossible (server clock); spamming
+beats gains nothing (credit is wall-clock, not beat-count).
 
 ---
 
@@ -148,9 +178,15 @@ Lifetime / duration policies are nearly free by comparison.
   streaming. The two features rescue each other.
 - Implemented via Better Auth's session table — one active session per user; new login revokes
   the prior session.
+- **How the old device is booted — no realtime infra.** Revocation hits the DB immediately, but
+  the old device only learns on its *next* authenticated request; during playback that request is
+  the watch-time **heartbeat**. Dead session → 401 → client shows "logged out elsewhere". Worst
+  case a booted device keeps playing already-buffered video for ~one heartbeat (~30s). Accepted:
+  the lock only needs to stop *concurrent* streaming, and the watch-time cap is the real
+  anti-share lever. No SSE/websocket/polling is added to the stack; near-instant push = M5 option.
 
 **Rejected (this round):** hard lock + admin-only reset (too much support burden — every
-new-phone user would email support).
+new-phone user would email support); a realtime channel just to boot the old device faster.
 
 ---
 
@@ -188,18 +224,42 @@ camera) defeats everything; video bytes must reach the browser; "disable inspect
 right-click / F12" is trivially bypassed (cosmetic theater).
 
 **In scope (things that actually work):**
-- ✅ **Bunny token URLs** — short expiry (1–2h), session/IP-bound → can't be shared/hotlinked.
+- ✅ **Bunny token URLs — SESSION-bound (not IP-bound), short TTL (~5 min), re-minted via the
+  heartbeat** as playback continues. A stolen URL dies in minutes; switching networks
+  (wifi↔cellular) never breaks playback. *(Exact-IP binding rejected — it boots mobile users on
+  every network change.)*
 - ✅ **Single-device lock** (see §8).
-- ✅ **Dynamic watermark with the student's name + email** on every video → doesn't prevent
-  capture but makes any leak **traceable to the buyer** (the real deterrent; what Bioiui /
-  SmartMathPro lean on).
-- ⚠️ Cheap cosmetic speed-bumps (right-click / devtools disable) — understood to be theater.
+- ✅ **Moving CSS-overlay watermark — student name + email + masked citizen-ID** (e.g.
+  `1-2345-xxxxx-67-8`). The overlay **drifts/repositions every few seconds** to defeat
+  fixed-corner cropping, and is **session-seeded** (per-session path) for a weak fingerprint. It
+  doesn't prevent capture but makes any leak **traceable to the buyer** — the real deterrent
+  (what Bioiui / SmartMathPro lean on).
+  - **Citizen-ID:** collected at **checkout** (not signup), **stored full + encrypted at rest**,
+    **displayed masked**. Full traceability (we hold the mapping) without a leaked recording
+    broadcasting the victim's full national ID. **PDPA obligations accepted** (consent at
+    capture, encryption, restricted access — sensitive personal data).
+- ✅ **Bunny domain/referrer lock** — video only plays from our domain (no off-site embedding).
+- ✅ `controlsList="nodownload noremoteplayback"` + `disablePictureInPicture` — removes the
+  browser's built-in download/cast buttons (~free; kills the lazy click, not a pro).
+- ✅ **Pre-play notice:** "This video is watermarked with your name and ID; sharing is a crime."
+  (psychology; works on the honest majority).
+- ✅ Baseline (free via Bunny): **HLS segmented delivery** — no single MP4 to "Save as".
+- ⚠️ Cheap cosmetic speed-bumps (right-click / devtools disable) — understood to be theater,
+  **explicitly rejected** (along with blur-on-tab and "screenshot detection").
 
-**DEFERRED to a dedicated later session** (user will revisit and add/remove):
-- **Watermark technique: CSS overlay vs burned-in transcode.** Overlay recommended (burned-in
-  needs per-viewer transcode that Bunny doesn't do cheaply). ⚠️ This choice is needed **before**
-  finalizing the player.
-- Devtools-detection aggressiveness, IP-binding strictness, forensic watermarking.
+**No hardware DRM in M1.** Widevine/FairPlay = higher Bunny tier + player complexity (license
+servers, EME, browser-compat) and is *still* 100% defeated by screen recording → it doesn't
+change the picture. Revisit only in the M5 hardening pass.
+
+**DEFERRED to the M5 dedicated session** (user will revisit and add/remove):
+- **Burned-in watermark transcode** (per-viewer; Bunny doesn't do it cheaply). Safe to defer —
+  the overlay is a DOM layer over `<video>`, independent of the player foundation, so burned-in
+  is a pure later addition with no rework.
+- **Forensic / invisible (steganographic) watermarking** — survives screen-recording; the gold
+  standard for traceability, but enterprise-grade/expensive.
+- **Anomaly detection** (flag accounts watching 18h/day or from 5 countries) — reuses the
+  heartbeat data we already collect; belongs in the M3 admin tooling.
+- Hardware DRM, devtools-detection aggressiveness.
 
 ---
 
@@ -260,12 +320,21 @@ watermark, devtools/IP-binding hardening, revisit protection scope.
 
 ## 14. Open / Deferred Items
 
-- **Watermark technique** (overlay vs burned-in) — decide before finalizing the player.
+- ~~**Watermark technique** (overlay vs burned-in)~~ — **RESOLVED:** moving CSS overlay for M1;
+  burned-in deferred to M5 (see §10).
+- ~~**Git update workflow** (how forks track the template upstream)~~ — **RESOLVED:** disciplined
+  fork + component-variant library; only `site.config.ts` / theme-tokens / `.env` are fork-edited
+  (see §2).
+- ~~**Token binding** (session vs IP)~~ — **RESOLVED:** session-bound + short-TTL re-mint (§10).
 - **Slip provider default** — SlipOK assumed; confirm vs EasySlip.
 - **Hosting platform** — final choice deferred; app stays host-agnostic.
-- **Git update workflow** — how forks track the template upstream (ops detail).
-- **Tunable values** — watch-time heartbeat interval (N seconds); stale-slip window (N hours);
-  optional device-switch `cooldownDays`.
+- **Tunable values** — watch-time heartbeat interval (N seconds) + `MAX_INTERVAL` clamp; token
+  TTL (~5 min); stale-slip window (N hours); optional device-switch `cooldownDays`.
+
+**Deliberately deferred to implementation (not open questions — localized, decide in-flow):**
+SlipOK receiver-matching against masked slip data, slip-capture UX (image vs QR payload),
+progress rollup (recursive CTE vs materialized path). These are single-module calls whose best
+answer depends on concrete API behavior available only at build time.
 
 ---
 
