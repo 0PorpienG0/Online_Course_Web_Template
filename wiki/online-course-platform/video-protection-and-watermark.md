@@ -1,0 +1,100 @@
+---
+Title: Video Protection & Watermark
+Updated: 2026-06-05
+Sources: CONTEXT.md §§8,10,11 (living spec); /office-hours design session, 2026-06-04; PRD-01 video-protect notes
+Raw: [CONTEXT.md](../../raw/CONTEXT.md); [design-big-ideas](../../raw/docs/design-big-ideas-2026-06-04.md); [PRD-01](../../raw/docs/PRD-01-core-watch-path.md)
+---
+
+# Video Protection & Watermark
+
+**Philosophy: deterrence + traceability, never prevention.** A hard truth is accepted up front:
+perfect protection is impossible. Screen recording (OBS / phone camera) defeats everything; the
+video bytes must reach the browser; "disable inspect / right-click / F12" is trivially bypassed
+cosmetic theater. So the product does not try to *prevent* capture — it makes any leak
+**traceable to the buyer**, which is what actually deters sharing. **The watermark is the
+product**; see [Business Strategy & the Wedge](business-strategy-and-wedge.md).
+
+## The watermark (the center of gravity)
+
+A **moving CSS-overlay watermark** showing **student name + email + masked citizen-ID** (e.g.
+`1-2345-xxxxx-67-8`). It:
+
+- **drifts / repositions every few seconds** to defeat fixed-corner cropping;
+- is **session-seeded** (a per-session path) for a weak fingerprint;
+- is a DOM layer *over* `<video>`, independent of the player foundation — so a later burned-in
+  version is a pure addition with no rework.
+
+It doesn't prevent capture; it makes a leak traceable to the buyer — the real deterrent
+Bioiui / SmartMathPro lean on. **Citizen-ID** is collected at **checkout** (not signup), **stored
+full + encrypted at rest**, **displayed masked** — full traceability without a leaked recording
+broadcasting the victim's national ID. **PDPA obligations accepted** (consent at capture,
+encryption, restricted access). *At the Phase 1 demo stage, use name + email + a masked **sample**
+ID only — do not collect real national IDs pre-sale* ([Roadmap & Phases](roadmap-and-phases.md)).
+
+## Token URLs — session-bound, short-TTL, heartbeat re-minted
+
+**Bunny token URLs are SESSION-bound (not IP-bound), short TTL (~5 min), re-minted via the
+[heartbeat](course-content-and-access-model.md) as playback continues.** A stolen URL dies in
+minutes; switching networks (wifi↔cellular) never breaks playback. **Exact-IP binding was
+rejected** — it boots mobile users on every network change.
+
+## Single-device lock
+
+- **Policy is a config value.** Default = **`latestWins` (unlimited switching)**: the newest
+  login boots the previous session. This prevents only *simultaneous* use, not sequential
+  sharing. Optional `cooldownDays` (e.g. 1 switch / 7 days) for stricter clients later.
+- **Anti-sharing strategy:** the **[watch-time cap](course-content-and-access-model.md)** is the
+  real lever (a shared account burns its hour budget twice as fast and locks early); the device
+  lock just stops concurrent streaming. The two features rescue each other.
+- Implemented via **Better Auth's session table** — one active session per user; new login
+  revokes the prior session.
+- **Booting the old device — no realtime infra.** Revocation hits the DB immediately, but the old
+  device only learns on its *next* authenticated request; during playback that request is the
+  watch-time heartbeat. Dead session → 401 → "logged out elsewhere". Worst case a booted device
+  keeps playing already-buffered video for ~one heartbeat (~30s). Accepted: the lock only needs to
+  stop *concurrent* streaming. No SSE/websocket/polling added; near-instant push is a Phase 8 option.
+
+**Rejected this round:** hard lock + admin-only reset (too much support burden — every new-phone
+user emails support); a realtime channel just to boot the old device faster.
+
+## The cheap wins (free or near-free, in scope)
+
+- **Bunny domain/referrer lock** — video plays only from our domain (no off-site embedding).
+- `controlsList="nodownload noremoteplayback"` + `disablePictureInPicture` — removes the browser's
+  download/cast buttons (kills the lazy click, not a pro).
+- **Pre-play notice:** "This video is watermarked with your name and ID; sharing is a crime."
+  (psychology on the honest majority).
+- Baseline (free via Bunny): **HLS segmented delivery** — no single MP4 to "Save as".
+
+## Explicitly rejected as theater
+
+Right-click / devtools disable, blur-on-tab, "screenshot detection" — understood to be cosmetic
+and rejected. **No hardware DRM in M1:** Widevine/FairPlay means a higher Bunny tier + player
+complexity (license servers, EME, browser-compat) and is *still* 100% defeated by screen
+recording → it doesn't change the picture.
+
+## Upload flow
+
+**Direct browser → Bunny, resumable (tus):** (1) the server calls Bunny to create the video
+object + a short-lived signed upload credential; (2) the browser uploads the file **directly** to
+Bunny (resumable, survives flaky connections); (3) the returned Bunny `videoId` is stored on the
+lesson node. The server never touches the bytes → no bandwidth cost, no serverless body-size
+limits.
+
+## Deferred to Phase 8 (M5 hardening session)
+
+- **Burned-in watermark transcode** (per-viewer; Bunny doesn't do it cheaply) — safe to defer
+  since the overlay is independent of the player.
+- **Forensic / invisible (steganographic) watermarking** — survives screen-recording; the gold
+  standard for traceability, but enterprise-grade / expensive.
+- **Anomaly detection** (flag accounts watching 18h/day or from 5 countries) — reuses heartbeat
+  data already collected; belongs in admin tooling (Phase 6).
+- Hardware DRM, devtools-detection aggressiveness. Hardening must be **evidence-driven** — don't
+  add prevention theater the M1 session already rejected.
+
+## See Also
+
+- [Course Content & Access Model](course-content-and-access-model.md) — the heartbeat that re-mints tokens and enforces the cap.
+- [Business Strategy & the Wedge](business-strategy-and-wedge.md) — why the watermark *is* the product.
+- [Roadmap & Phases](roadmap-and-phases.md) — Phase 1 (demo watermark) and Phase 8 (hardening).
+- [M1 Watch-Path PRD](m1-watch-path-prd.md) — protection scope inside the first slice.
