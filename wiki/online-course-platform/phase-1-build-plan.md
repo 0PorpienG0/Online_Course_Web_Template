@@ -1,8 +1,8 @@
 ---
 Title: Phase 1 Build Plan & Eng-Review Decisions
 Updated: 2026-06-05
-Sources: /plan-eng-review phase 1, 2026-06-05; CONTEXT.md (living spec)
-Raw: [PHASE1-BUILD](../../raw/docs/plan-eng-reviews/phase-1/PHASE1-BUILD.md); [phase-1-TODOS](../../raw/docs/plan-eng-reviews/phase-1/TODOS.md)
+Sources: /plan-eng-review phase 1, 2026-06-05; CONTEXT.md (living spec); Lane A foundation build notes, 2026-06-05
+Raw: [PHASE1-BUILD](../../raw/docs/plan-eng-reviews/phase-1/PHASE1-BUILD.md); [phase-1-TODOS](../../raw/docs/plan-eng-reviews/phase-1/TODOS.md); [lane-a-build-notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-05-lane-a-foundation-build-notes.md)
 ---
 
 # Phase 1 Build Plan & Eng-Review Decisions
@@ -86,6 +86,40 @@ Deploy (Vercel) + seed real content ── last
 
 The full ordered, build-ready task list (A1–A4, B1–B4, C1–C5, D1–D3, E1, P1–P3, G1, DP1–DP4, TH1)
 lives in the [raw build spec](../../raw/docs/plan-eng-reviews/phase-1/PHASE1-BUILD.md).
+
+## Lane A — built (2026-06-05)
+
+The foundation lane (A1–A4 + TH1) is built, committed (`feat(web): scaffold Phase 1 Lane A
+foundation`), and pushed. The app lives in a **`web/`** subdirectory. Everything was verified:
+`next build` green, Vitest + Playwright smoke suites pass, the `…_init` migration applied to
+Supabase, and the seed loaded **3 users · 1 course · 3 ContentNodes · 2 enrollments** (one
+uncapped, one capped at 120s for the lockout demo). Stack as built: Next.js 16.2 / React 19 /
+Tailwind v4 / shadcn (`base-nova` style) / **Prisma 7**. Full record in the
+[Lane A build notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-05-lane-a-foundation-build-notes.md).
+
+| Task | Status |
+|---|---|
+| **A1** Scaffold (Next + TS + Tailwind + shadcn) + feature-folder tree | ✅ Done |
+| **TH1** Vitest + Playwright harness | ✅ Done |
+| **A2** Supabase project + `DATABASE_URL` + connect | ✅ Done |
+| **A3** Prisma schema (real shape) + `migrate dev` | ✅ Done |
+| **A4** Seed (admin/students/course/nodes + 2 enrollments) | ✅ Done |
+
+Lanes **B / C / D / E**, player **integration**, **grant (G1)**, and **deploy (DP1–DP4)** remain.
+
+**Realities that bind the parallel lanes:**
+
+- **Prisma 7 is a different shape than the stack table implies** — `prisma-client` generator +
+  **driver adapters** (`PrismaPg`), connection URL in `prisma.config.ts` (not `env()` in the
+  schema). See [Template Architecture](template-architecture.md).
+- **Supabase Direct connection is IPv6-only** → use the **Session pooler** (port 5432, username
+  `postgres.<ref>`) on IPv4, or `migrate`/`db pull` fail with `P1001`.
+- **Auth tables are hand-written to Better Auth's shape** — **Lane B must run
+  `npx @better-auth/cli generate`** to reconcile field names before relying on them, and the seed
+  creates **no login credentials** (Lane B provisions them).
+- **Lesson `bunnyVideoId` is a placeholder** — Lane C's Bunny spike supplies the real id; re-run
+  the seed with `BUNNY_DEMO_VIDEO_ID` set.
+- Resume is stored on **`Enrollment.lastPositionSeconds`** (flat-course Phase 1 choice).
 
 ## Test plan
 

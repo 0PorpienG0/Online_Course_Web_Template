@@ -1,8 +1,8 @@
 ---
 Title: Template Architecture & Delivery Model
 Updated: 2026-06-05
-Sources: CONTEXT.md §§1–5 (living spec); PRD-01 stack notes
-Raw: [CONTEXT.md](../../raw/CONTEXT.md); [PRD-01](../../raw/docs/PRD-01-core-watch-path.md)
+Sources: CONTEXT.md §§1–5 (living spec); PRD-01 stack notes; Lane A foundation build notes, 2026-06-05
+Raw: [CONTEXT.md](../../raw/CONTEXT.md); [PRD-01](../../raw/docs/PRD-01-core-watch-path.md); [lane-a-build-notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-05-lane-a-foundation-build-notes.md)
 ---
 
 # Template Architecture & Delivery Model
@@ -45,7 +45,7 @@ functional surfaces (player, dashboard, checkout) ride on theme tokens only.
 | Framework | **Next.js (App Router), unified** | One TS codebase; SSR/SSG for public SEO pages, client components for player/dashboard/admin. Route handlers + server actions = the backend. Maps cleanly to a modular monolith. |
 | Language | **TypeScript** | One language end-to-end. |
 | Database | **PostgreSQL on Supabase** | Managed, generous free tier per fork, strong relational integrity. Supabase as **DB host only**. |
-| ORM | **Prisma** | Declarative schema = backbone of the monolith; generated types, clean migrations. |
+| ORM | **Prisma** (v7: `prisma-client` generator + driver adapters) | Declarative schema = backbone of the monolith; generated types, clean migrations. |
 | Auth | **Better Auth** (NOT Supabase Auth) | Server-side sessions in OUR Postgres → real-time single-device enforcement, no per-user fees. Supabase Auth's JWT/refresh model makes hard single-session enforcement awkward. |
 | Styling / UI | **Tailwind + shadcn/ui** | Components copied into the repo (we own them); theme via CSS variables → a brand = one tokens file. |
 | Email | **Resend**, behind a `Mailer` interface | Great DX + React email templates; swappable to SES/SMTP per client via env. |
@@ -56,6 +56,19 @@ functional surfaces (player, dashboard, checkout) ride on theme tokens only.
 > (E2E)**, and the **Phase 1 demo deploys to Vercel** (Layer-1, zero-config) — a *demo-host* choice
 > only; the template stays host-agnostic and the permanent host decision is still deferred. See
 > [Phase 1 Build Plan & Eng-Review Decisions](phase-1-build-plan.md).
+
+> **As-built notes (Lane A, 2026-06-05)** — concrete stack realities every fork inherits:
+> - **Prisma 7** doesn't put the URL in the schema. The `prisma-client` generator outputs to
+>   `src/generated/prisma`, and the client is built with a **driver adapter**:
+>   `new PrismaClient({ adapter: new PrismaPg({ connectionString }) })`. The connection URL lives in
+>   `prisma.config.ts` (`datasource.url`), which also configures the seed (`migrations.seed`).
+> - **Supabase connection:** the **Direct connection** (`db.<ref>.supabase.co:5432`) is **IPv6-only**
+>   and fails with `P1001` on IPv4 networks — use the **Session pooler** (`…pooler.supabase.com:5432`,
+>   username `postgres.<ref>`). `migrate dev` works through it with no shadow-DB block on the free tier.
+> - **shadcn** ships the `base-nova` style (built on **Base UI**), aligned here to the `shared/ui` +
+>   `shared/utils` layout. The app lives in a **`web/`** subdirectory.
+>
+> Full record: [Lane A build notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-05-lane-a-foundation-build-notes.md).
 
 ## Modular monolith — feature-based folders
 

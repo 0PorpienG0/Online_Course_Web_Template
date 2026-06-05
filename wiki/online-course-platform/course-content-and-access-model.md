@@ -54,6 +54,10 @@ a course's policy for *future* buyers only.
 > (guarded on `null`, with a 2-min cap seeded on a test enrollment so the lockout is demoable and
 > testable), not just accumulate. See [Roadmap & Phases](roadmap-and-phases.md) and
 > [Phase 1 Build Plan](phase-1-build-plan.md).
+>
+> **As built (Lane A, 2026-06-05):** resume is stored on the Enrollment as `lastPositionSeconds`
+> (the flat one-lesson Phase 1 choice; per-lesson resume rides with the deferred recursive progress
+> rollup). The recursive `ContentNode` self-relation is real even though the demo uses it flat.
 
 ## Watch-time cap — server-clock + clamp (the heartbeat)
 

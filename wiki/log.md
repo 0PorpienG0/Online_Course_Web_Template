@@ -14,3 +14,8 @@
 - Updated: Video Protection & Watermark
 - Updated: Course Content & Access Model
 - Updated: Template Architecture & Delivery Model
+
+## [2026-06-05] ingest | Phase 1 Lane A — Foundation Build Notes
+- Updated: Phase 1 Build Plan & Eng-Review Decisions
+- Updated: Template Architecture & Delivery Model
+- Updated: Course Content & Access Model
