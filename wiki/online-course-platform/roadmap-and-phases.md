@@ -65,6 +65,13 @@ Docker, host-agnostic infra, the flag harness.
 
 **Hard date:** the demo goes in front of a tutor by **target 2026-07-02** — finished or not.
 
+> **Eng-review refinement (2026-06-05).** A `/plan-eng-review` reordered this to **foundation-first**
+> (scaffold + DB before the spikes land in real folders) and **expanded** Phase 1 to include the
+> heartbeat token re-mint, single-session enforcement, and watch-cap enforcement — the full real
+> `video-protect` core, not a ~½-day spike. It also locked the stack (Supabase Postgres, Vitest +
+> Playwright, Vercel demo deploy). See [Phase 1 Build Plan & Eng-Review Decisions](phase-1-build-plan.md)
+> — including the standing tension between that scope and the hard date.
+
 ## Per-phase workflow
 
 For each phase, in order: (1) open its file in `raw/docs/phases/`; (2) run the named **Skill**
@@ -74,6 +81,7 @@ to sharpen the goal / explode it into tasks; (3) fill the phase file's *Implemen
 ## See Also
 
 - [Business Strategy & the Wedge](business-strategy-and-wedge.md) — the *why* behind the gating.
+- [Phase 1 Build Plan & Eng-Review Decisions](phase-1-build-plan.md) — the build-ready plan for Phase 1.
 - [M1 Watch-Path PRD](m1-watch-path-prd.md) — the detailed spec Phase 4 realizes.
 - [Video Protection & Watermark](video-protection-and-watermark.md) — the Phase 1 / Phase 8 core.
 - [Template Architecture](template-architecture.md) — the Phase 7 fork/variant machine.

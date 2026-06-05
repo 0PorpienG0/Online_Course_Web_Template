@@ -8,3 +8,9 @@
 - Created: Course Content & Access Model
 - Created: Payments & Slip Verification
 - Created: M1 Watch-Path PRD
+
+## [2026-06-05] ingest | Phase 1 Build Plan & Eng-Review Decisions
+- Updated: Roadmap & Phases
+- Updated: Video Protection & Watermark
+- Updated: Course Content & Access Model
+- Updated: Template Architecture & Delivery Model

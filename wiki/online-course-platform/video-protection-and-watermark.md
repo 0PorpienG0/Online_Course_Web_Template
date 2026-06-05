@@ -25,7 +25,10 @@ A **moving CSS-overlay watermark** showing **student name + email + masked citiz
   version is a pure addition with no rework.
 
 It doesn't prevent capture; it makes a leak traceable to the buyer — the real deterrent
-Bioiui / SmartMathPro lean on. **Citizen-ID** is collected at **checkout** (not signup), **stored
+Bioiui / SmartMathPro lean on. **Fail-closed:** the Phase 1 eng-review made watermark rendering a
+hard gate — if the overlay fails to render, playback must **not** start, because video playing
+*unmarked* silently destroys the product's entire value (see
+[Phase 1 Build Plan](phase-1-build-plan.md)). **Citizen-ID** is collected at **checkout** (not signup), **stored
 full + encrypted at rest**, **displayed masked** — full traceability without a leaked recording
 broadcasting the victim's national ID. **PDPA obligations accepted** (consent at capture,
 encryption, restricted access). *At the Phase 1 demo stage, use name + email + a masked **sample**
@@ -36,7 +39,9 @@ ID only — do not collect real national IDs pre-sale* ([Roadmap & Phases](roadm
 **Bunny token URLs are SESSION-bound (not IP-bound), short TTL (~5 min), re-minted via the
 [heartbeat](course-content-and-access-model.md) as playback continues.** A stolen URL dies in
 minutes; switching networks (wifi↔cellular) never breaks playback. **Exact-IP binding was
-rejected** — it boots mobile users on every network change.
+rejected** — it boots mobile users on every network change. The Phase 1 eng-review pulled this
+**re-mint loop into Phase 1** (not deferred), since a short-TTL token would otherwise freeze a demo
+lesson mid-pitch — see [Phase 1 Build Plan](phase-1-build-plan.md).
 
 ## Single-device lock
 
@@ -95,6 +100,7 @@ limits.
 ## See Also
 
 - [Course Content & Access Model](course-content-and-access-model.md) — the heartbeat that re-mints tokens and enforces the cap.
+- [Phase 1 Build Plan & Eng-Review Decisions](phase-1-build-plan.md) — what of this protection core Phase 1 actually builds.
 - [Business Strategy & the Wedge](business-strategy-and-wedge.md) — why the watermark *is* the product.
 - [Roadmap & Phases](roadmap-and-phases.md) — Phase 1 (demo watermark) and Phase 8 (hardening).
 - [M1 Watch-Path PRD](m1-watch-path-prd.md) — protection scope inside the first slice.

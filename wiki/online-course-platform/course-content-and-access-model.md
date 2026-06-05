@@ -50,7 +50,10 @@ a course's policy for *future* buyers only.
 
 > **Build-in-real-shape note:** even the Phase 1 demo builds Enrollment with these real fields
 > (not a boolean flag) and ContentNode as a real row even if used flatly — they're the spine of
-> later milestones. See [Roadmap & Phases](roadmap-and-phases.md).
+> later milestones. The Phase 1 eng-review also chose to build the cap **enforce**-branch now
+> (guarded on `null`, with a 2-min cap seeded on a test enrollment so the lockout is demoable and
+> testable), not just accumulate. See [Roadmap & Phases](roadmap-and-phases.md) and
+> [Phase 1 Build Plan](phase-1-build-plan.md).
 
 ## Watch-time cap — server-clock + clamp (the heartbeat)
 
@@ -86,6 +89,7 @@ implementation, not pre-decided.
 ## See Also
 
 - [Video Protection & Watermark](video-protection-and-watermark.md) — token re-mint, single-device lock, watermark.
+- [Phase 1 Build Plan & Eng-Review Decisions](phase-1-build-plan.md) — Phase 1 builds the real-shape Enrollment + cap enforce-branch.
 - [Payments & Slip Verification](payments-and-slip-verification.md) — how an Enrollment is created on approval.
 - [Template Architecture](template-architecture.md) — the `courses/` feature module this lives in.
 - [M1 Watch-Path PRD](m1-watch-path-prd.md) — the concrete schema and the progress-rollup test.

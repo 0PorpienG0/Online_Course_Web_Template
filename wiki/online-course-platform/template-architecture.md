@@ -52,6 +52,11 @@ functional surfaces (player, dashboard, checkout) ride on theme tokens only.
 | Video | **Bunny Stream** | Token auth + direct resumable upload. |
 | Deployment | **Host-agnostic** (Dockerized + env config) | Final host (Coolify / Vercel / Railway) chosen later. Hard constraint: no host-specific APIs in core. |
 
+> **Phase 1 eng-review additions (2026-06-05):** the **test stack** is **Vitest (unit) + Playwright
+> (E2E)**, and the **Phase 1 demo deploys to Vercel** (Layer-1, zero-config) — a *demo-host* choice
+> only; the template stays host-agnostic and the permanent host decision is still deferred. See
+> [Phase 1 Build Plan & Eng-Review Decisions](phase-1-build-plan.md).
+
 ## Modular monolith — feature-based folders
 
 A single deployable app, internally carved into self-contained feature modules; each owns its
@@ -97,5 +102,6 @@ explicitly out-of-scope future config-flagged extension. See
 - [Course Content & Access Model](course-content-and-access-model.md) — the `courses/` feature internals.
 - [Payments & Slip Verification](payments-and-slip-verification.md) — the `payments/` feature.
 - [Video Protection & Watermark](video-protection-and-watermark.md) — `player/` + `video-protect/`.
+- [Phase 1 Build Plan & Eng-Review Decisions](phase-1-build-plan.md) — the stack/test/deploy choices for the first build.
 - [Roadmap & Phases](roadmap-and-phases.md) — when the fork/variant machine (Phase 7) gets built.
 - [M1 Watch-Path PRD](m1-watch-path-prd.md) — the first slice on this stack.
