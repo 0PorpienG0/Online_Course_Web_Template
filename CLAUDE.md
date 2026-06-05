@@ -6,6 +6,15 @@ Core ideas from Karpathy:
 - "The LLM writes and maintains the wiki; the human reads and asks questions."
 - "The wiki is a persistent, compounding artifact."
 
+## Discussion Protocol — Consult the Index First
+
+When discussing anything about this project, **always read `wiki/index.md` first** and
+use it as the primary source. Do not begin by searching `raw/` or other directories.
+
+Only if `wiki/index.md` is insufficient, incomplete, or lacks the needed level of
+detail should you follow its links into the corresponding `wiki/` articles, and from
+there into the `raw/` source files, to gather additional context.
+
 ## Architecture
 
 Three layers, all under the user's project root:
