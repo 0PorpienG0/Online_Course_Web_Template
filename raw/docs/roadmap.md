@@ -53,7 +53,7 @@ build for a customer base of one.
 - **Gate:** Phase 1 demo exists AND Track-A wound-confirmation message has been answered (the
   tutor confirmed leakage actually cost them).
 - **Exit:** a yes-with-money (deposit), or a clean no with a *reason you didn't predict*. The
-  only failure is the hard date (target **2026-06-18**) passing with no pitch made.
+  only failure is the hard date (target **2026-07-02**) passing with no pitch made.
 - **Skill:** `/office-hours` (prep the pitch; read the reaction afterward).
 - **Open question:** does the tutor actually believe traceability deters student sharing? This
   is the load-bearing belief the whole deterrence sale rests on — test it directly.

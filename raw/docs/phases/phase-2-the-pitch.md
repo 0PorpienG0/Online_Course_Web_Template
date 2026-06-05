@@ -14,7 +14,7 @@ friendliness.
 
 ## Exit criteria
 A yes-with-money (deposit), or a clean no with a *reason you didn't predict*. Both are wins.
-The only failure is the hard date (**target 2026-06-18**) passing with no pitch made.
+The only failure is the hard date (**target 2026-07-02**) passing with no pitch made.
 
 ## Open question (the load-bearing belief to test in the pitch)
 Does the tutor actually believe traceability deters student sharing? The whole deterrence

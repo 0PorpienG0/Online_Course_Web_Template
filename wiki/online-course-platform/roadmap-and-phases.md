@@ -63,7 +63,7 @@ ContentNode (a real row even if used flatly), and the
 [watermark](video-protection-and-watermark.md) (session-seeded + moving). Safe to throw away:
 Docker, host-agnostic infra, the flag harness.
 
-**Hard date:** the demo goes in front of a tutor by **target 2026-06-18** — finished or not.
+**Hard date:** the demo goes in front of a tutor by **target 2026-07-02** — finished or not.
 
 ## Per-phase workflow
 

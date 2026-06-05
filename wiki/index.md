@@ -6,7 +6,7 @@ A reusable course-platform template sold as forked, custom sites to Thai tutors 
 
 | Article | Summary | Updated |
 |---------|---------|---------|
-| [Business Strategy & the Wedge](online-course-platform/business-strategy-and-wedge.md) | The watermark is the product; sell traceability not prevention; looks-finished demo + hard pitch date (2026-06-18); no committed buyer is the real risk. | 2026-06-05 |
+| [Business Strategy & the Wedge](online-course-platform/business-strategy-and-wedge.md) | The watermark is the product; sell traceability not prevention; looks-finished demo + hard pitch date (2026-07-02); no committed buyer is the real risk. | 2026-06-05 |
 | [Roadmap & Phases](online-course-platform/roadmap-and-phases.md) | Eight gated phases from pitchable demo to multi-client template; Phase 1 ready now, everything below Phase 2 provisional until a tutor pays. | 2026-06-05 |
 | [Template Architecture & Delivery Model](online-course-platform/template-architecture.md) | Fork-per-client + runtime config flags + component-variant library; Next.js/TS/Postgres/Prisma/Better Auth/Tailwind/Bunny modular monolith; roles & revenue model. | 2026-06-05 |
 | [Video Protection & Watermark](online-course-platform/video-protection-and-watermark.md) | Deterrence + traceability, never prevention; moving CSS watermark (name+email+masked ID); session-bound token URLs, single-device lock, upload flow; rejected theater. | 2026-06-05 |

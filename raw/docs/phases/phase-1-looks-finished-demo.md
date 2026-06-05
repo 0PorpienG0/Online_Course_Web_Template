@@ -25,15 +25,15 @@ parallel and gates **Phase 2**, not this build.)
 Ordered to **kill technical risk first** (the two spikes before any scaffolding). Estimates
 are from the office-hours handoff; the `/plan-eng-review` session should pressure-test them.
 
-1. **Bunny spike** (~½ day) — upload one video, mint a short-TTL token URL, play it in bare
-   HTML. Proves the one technical dependency that must be real for the demo to feel real.
-2. **Watermark spike** (~½ day) — moving CSS overlay (name + email + **masked sample** ID)
-   drifting over the video every few seconds. *This is the product* — get it visibly working
-   before anything else is polished.
-3. **Scaffold** (~1 day) — Next.js + Tailwind/shadcn + Better Auth + Prisma + one seeded
+1. **Scaffold** (~1 day) — Next.js + Tailwind/shadcn + Better Auth + Prisma + one seeded
    course. **Skip the `site.config` flag harness. Skip Docker.** (Both are template-ization
    concerns — Phase 7, not now.)
-4. **Login + single session** (~1 day) — Better Auth, one active session per user.
+2. **Login + single session** (~1 day) — Better Auth, one active session per user.
+3. **Bunny spike** (~½ day) — upload one video, mint a short-TTL token URL, play it in bare
+   HTML. Proves the one technical dependency that must be real for the demo to feel real.
+4. **Watermark spike** (~½ day) — moving CSS overlay (name + email + **masked sample** ID)
+   drifting over the video every few seconds. *This is the product* — get it visibly working
+   before anything else is polished.
 5. **Player page** (~1–2 days) — Bunny player + watermark overlay + speed + resume, gated by
    login. The center of gravity; it must feel real.
 6. **Landing page** (~1 day) — one clean page. This is the "looks finished" piece the buyer
@@ -80,5 +80,8 @@ harness · Docker. **All deferred until a tutor has paid.** Don't let infra poli
 weeks.
 
 ## Hard date
-The demo goes in front of one tutor by **target 2026-06-18** — finished or not (that's
+The demo goes in front of one tutor by **target 2026-07-02** — finished or not (that's
 Phase 2). A date beats perfection.
+
+> Revised 2026-06-05 from the original **2026-06-18** (+14 days) to absorb a 14-day break
+> before the build starts. The build itself is unchanged; only the start slips.

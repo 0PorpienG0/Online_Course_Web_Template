@@ -67,7 +67,7 @@ explicitly out-of-scope future extension. (Detail in [Template Architecture](tem
 
 ## Success criteria & the assignment
 
-- **By the hard date (target 2026-06-18, ~two weeks out):** the wedge demo is in front of ONE
+- **By the hard date (target 2026-07-02):** the wedge demo is in front of ONE
   named candidate tutor with a real price quoted.
 - **Primary metric:** a yes-with-money (deposit), or a clean no *with a reason you didn't
   predict*. Both are wins. The only failure is the date passing with no pitch made.
