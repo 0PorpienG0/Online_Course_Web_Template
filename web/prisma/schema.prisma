@@ -156,7 +156,8 @@ model Enrollment {
   userId              String
   courseId            String
   watchSecondsUsed    Int       @default(0)
-  watchCapSeconds     Int? // null = uncapped (snapshot of course.watchTimeCapHours)
+  watchCapSeconds     Int? // null = uncapped. Snapshot of course.watchTimeCapHours
+  // CONVERTED TO SECONDS (× 3600) — never copy the hours value in directly.
   expiresAt           DateTime? // null = lifetime
   lastBeatAt          DateTime? // server timestamp of previous heartbeat
   lastPositionSeconds Int       @default(0) // resume point (flat course, Phase 1)
