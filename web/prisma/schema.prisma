@@ -1,0 +1,173 @@
+// Online Course Platform — Prisma schema (Phase 1, real shape).
+// Connection URL lives in prisma.config.ts (Prisma 7); see .env.example.
+//
+// Auth tables (User/Session/Account/Verification) follow Better Auth's expected
+// shape. Lane B wires Better Auth and should run `npx @better-auth/cli generate`
+// to reconcile exact field names against the installed version before relying
+// on them.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ----------------------------------------------------------------------------
+// Auth (Better Auth) + roles
+// ----------------------------------------------------------------------------
+
+enum Role {
+  student
+  teacher
+  admin
+}
+
+model User {
+  id            String   @id
+  name          String
+  email         String   @unique
+  emailVerified Boolean  @default(false)
+  image         String?
+  role          Role     @default(student)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  sessions      Session[]
+  accounts      Account[]
+  enrollments   Enrollment[]
+  taughtCourses Course[]     @relation("TeacherCourses")
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  userId                String
+  accountId             String
+  providerId            String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("verification")
+}
+
+// ----------------------------------------------------------------------------
+// Course domain (CONTEXT §6/§7)
+// ----------------------------------------------------------------------------
+
+enum AccessType {
+  lifetime
+  duration
+}
+
+enum ContentNodeType {
+  container
+  lesson
+}
+
+model Course {
+  id                String     @id @default(cuid())
+  title             String
+  description       String?
+  teacherId         String
+  // Access policy carried by the course (Enrollment snapshots it at purchase).
+  accessType        AccessType @default(lifetime)
+  durationDays      Int? // when accessType = duration
+  watchTimeCapHours Int? // null = unlimited watch time
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  teacher      User          @relation("TeacherCourses", fields: [teacherId], references: [id])
+  contentNodes ContentNode[]
+  enrollments  Enrollment[]
+
+  @@index([teacherId])
+  @@map("course")
+}
+
+// Recursive tree. Phase 1 uses it flat (Course -> lesson), but the self-relation
+// is real so deeper shapes work later without a migration.
+model ContentNode {
+  id           String          @id @default(cuid())
+  courseId     String
+  parentId     String?
+  order        Int             @default(0)
+  type         ContentNodeType
+  title        String
+  bunnyVideoId String? // set on lesson nodes
+  isPreview    Boolean         @default(false)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  course   Course        @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  parent   ContentNode?  @relation("NodeChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  children ContentNode[] @relation("NodeChildren")
+
+  @@index([courseId])
+  @@index([parentId])
+  @@map("content_node")
+}
+
+// Per user+course live access state (CONTEXT §7). watchCapSeconds /
+// watchSecondsUsed / lastBeatAt drive the heartbeat watch-time cap; the
+// single-device lock guarantees one active playhead so one lastBeatAt suffices.
+model Enrollment {
+  id                  String    @id @default(cuid())
+  userId              String
+  courseId            String
+  watchSecondsUsed    Int       @default(0)
+  watchCapSeconds     Int? // null = uncapped (snapshot of course.watchTimeCapHours)
+  expiresAt           DateTime? // null = lifetime
+  lastBeatAt          DateTime? // server timestamp of previous heartbeat
+  lastPositionSeconds Int       @default(0) // resume point (flat course, Phase 1)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, courseId])
+  @@index([userId])
+  @@index([courseId])
+  @@map("enrollment")
+}
