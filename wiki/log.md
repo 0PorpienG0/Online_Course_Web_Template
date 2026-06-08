@@ -19,3 +19,8 @@
 - Updated: Phase 1 Build Plan & Eng-Review Decisions
 - Updated: Template Architecture & Delivery Model
 - Updated: Course Content & Access Model
+
+## [2026-06-06] ingest | Phase 1 Lane B — Auth Build Notes
+- Updated: Phase 1 Build Plan & Eng-Review Decisions
+- Updated: Template Architecture & Delivery Model
+- Updated: Video Protection & Watermark

@@ -46,7 +46,7 @@ functional surfaces (player, dashboard, checkout) ride on theme tokens only.
 | Language | **TypeScript** | One language end-to-end. |
 | Database | **PostgreSQL on Supabase** | Managed, generous free tier per fork, strong relational integrity. Supabase as **DB host only**. |
 | ORM | **Prisma** (v7: `prisma-client` generator + driver adapters) | Declarative schema = backbone of the monolith; generated types, clean migrations. |
-| Auth | **Better Auth** (NOT Supabase Auth) | Server-side sessions in OUR Postgres → real-time single-device enforcement, no per-user fees. Supabase Auth's JWT/refresh model makes hard single-session enforcement awkward. |
+| Auth | **Better Auth** (NOT Supabase Auth) | Server-side sessions in OUR Postgres → real-time single-device enforcement, no per-user fees. Supabase Auth's JWT/refresh model makes hard single-session enforcement awkward. *As built (Phase 1 Lane B): wired via the `better-auth/minimal` entry — the default entry bundles a Kysely adapter whose transitive `kysely@0.29.2` breaks `next build`; the instance is `server-only`-guarded.* |
 | Styling / UI | **Tailwind + shadcn/ui** | Components copied into the repo (we own them); theme via CSS variables → a brand = one tokens file. |
 | Email | **Resend**, behind a `Mailer` interface | Great DX + React email templates; swappable to SES/SMTP per client via env. |
 | Video | **Bunny Stream** | Token auth + direct resumable upload. |
