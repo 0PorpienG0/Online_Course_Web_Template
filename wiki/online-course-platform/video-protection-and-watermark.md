@@ -59,6 +59,12 @@ lesson mid-pitch — see [Phase 1 Build Plan](phase-1-build-plan.md).
   keeps playing already-buffered video for ~one heartbeat (~30s). Accepted: the lock only needs to
   stop *concurrent* streaming. No SSE/websocket/polling added; near-instant push is a Phase 8 option.
 
+> **Built (Phase 1 Lane B).** The session half is implemented: a new login deletes the prior
+> `session` row (revoke = delete — the schema has no `revoked` flag), and the shared guard
+> (`validateSession` / `sessionGuard`) 401s a missing/expired row. Verified live (two-device boot).
+> The request that actually boots the old device is **Lane C's heartbeat** — still to build. See
+> [Phase 1 Build Plan](phase-1-build-plan.md).
+
 **Rejected this round:** hard lock + admin-only reset (too much support burden — every new-phone
 user emails support); a realtime channel just to boot the old device faster.
 

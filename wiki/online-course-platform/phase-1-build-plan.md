@@ -1,8 +1,8 @@
 ---
 Title: Phase 1 Build Plan & Eng-Review Decisions
-Updated: 2026-06-05
-Sources: /plan-eng-review phase 1, 2026-06-05; CONTEXT.md (living spec); Lane A foundation build notes, 2026-06-05
-Raw: [PHASE1-BUILD](../../raw/docs/plan-eng-reviews/phase-1/PHASE1-BUILD.md); [phase-1-TODOS](../../raw/docs/plan-eng-reviews/phase-1/TODOS.md); [lane-a-build-notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-05-lane-a-foundation-build-notes.md)
+Updated: 2026-06-06
+Sources: /plan-eng-review phase 1, 2026-06-05; CONTEXT.md (living spec); Lane A foundation build notes, 2026-06-05; Lane B auth build notes, 2026-06-06
+Raw: [PHASE1-BUILD](../../raw/docs/plan-eng-reviews/phase-1/PHASE1-BUILD.md); [phase-1-TODOS](../../raw/docs/plan-eng-reviews/phase-1/TODOS.md); [lane-a-build-notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-05-lane-a-foundation-build-notes.md); [lane-b-build-notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-06-lane-b-auth-build-notes.md)
 ---
 
 # Phase 1 Build Plan & Eng-Review Decisions
@@ -105,7 +105,8 @@ Tailwind v4 / shadcn (`base-nova` style) / **Prisma 7**. Full record in the
 | **A3** Prisma schema (real shape) + `migrate dev` | ✅ Done |
 | **A4** Seed (admin/students/course/nodes + 2 enrollments) | ✅ Done |
 
-Lanes **B / C / D / E**, player **integration**, **grant (G1)**, and **deploy (DP1–DP4)** remain.
+Lanes **C / D / E**, player **integration**, **grant (G1)**, and **deploy (DP1–DP4)** remain
+(Lane B is now built — see below).
 
 **Realities that bind the parallel lanes:**
 
@@ -120,6 +121,39 @@ Lanes **B / C / D / E**, player **integration**, **grant (G1)**, and **deploy (D
 - **Lesson `bunnyVideoId` is a placeholder** — Lane C's Bunny spike supplies the real id; re-run
   the seed with `BUNNY_DEMO_VIDEO_ID` set.
 - Resume is stored on **`Enrollment.lastPositionSeconds`** (flat-course Phase 1 choice).
+
+## Lane B — built (2026-06-06)
+
+The auth lane (B1–B4) is built **test-first**, committed (`feat(web): build Phase 1 Lane B auth…`
+`534e65c` + the `/login` panel `5b83f72`), and pushed to `origin/features/auth` (PR pending — no
+`gh` on the build box). **Better Auth 1.6.14** is wired on Prisma/Postgres with email+password,
+single-active-session enforcement, and the shared `sessionGuard` the player + heartbeat will gate
+on. Everything was verified: `vitest` 13/13, `tsc` + `eslint` clean, `next build` green, **and a
+live Supabase round-trip** — signup/login/logout plus the two-device boot (a second login revokes
+the first within one request; the DB ends with 0 sessions for the test user). Full record in the
+[Lane B auth build notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-06-lane-b-auth-build-notes.md).
+
+| Task | Status |
+|---|---|
+| **B1** Better Auth email+password (Prisma adapter, route handler, react client) | ✅ Done |
+| **B2** Single active session (session-create hook; revoke = delete the stale row) | ✅ Done |
+| **B3** `sessionGuard` (pure `validateSession` in `shared/auth` + cookie wrapper in `features/auth`) | ✅ Done |
+| **B4** Unit tests, written red first (`sessionsToRevoke`, `validateSession`) | ✅ Done |
+
+**Realities that bind the downstream lanes:**
+
+- **Import `betterAuth` from `better-auth/minimal`, not the default entry** — the default statically
+  bundles the Kysely adapter, whose transitive `kysely@0.29.2` has a broken `dist/index.js` export
+  that breaks `next build`. Minimal mode (bring-your-own-adapter) sidesteps it; we pass the Prisma
+  adapter. See [Template Architecture](template-architecture.md).
+- **The auth instance is `server-only`-guarded** (`auth.ts`, `session-guard.server.ts`) so it can
+  never leak into a client bundle. The session cookie is signed, so the guard verifies it via
+  `auth.api.getSession` rather than matching the raw cookie against the DB.
+- **`sessionGuard` / `validateSession` have no runtime caller yet** — they are the seam **Lane C**
+  consumes. Route the heartbeat through the pure `validateSession` so the unit-tested 401 policy is
+  the one shipping. See [Video Protection & Watermark](video-protection-and-watermark.md).
+- The `npx @better-auth/cli generate` reconcile flagged in Lane A was **skipped** — the live
+  round-trip validated the hand-written schema against Better Auth's shape empirically.
 
 ## Test plan
 
