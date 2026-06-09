@@ -1,14 +1,14 @@
 import { test, expect } from "@playwright/test";
 
 // Smoke test that proves the Playwright harness boots the app and drives it.
-// The six demo-critical flows (login→play→watermark, resume, 2nd-device boot,
-// cap lockout, token-expiry continuity, unenrolled denied) land here later.
-test("home page renders the platform landing", async ({ page }) => {
+// The full landing → catalog → detail → watch click-path lives in
+// course-site.spec.ts; this just asserts the course-site landing renders.
+test("home page renders the course-site landing", async ({ page }) => {
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Online Course Platform" })
+    page.getByRole("heading", { name: /curious to capable/i }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Get started" })
+    page.getByRole("link", { name: "Browse courses" }),
   ).toBeVisible();
 });
