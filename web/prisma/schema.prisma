@@ -109,6 +109,13 @@ model Course {
   id                String     @id @default(cuid())
   title             String
   description       String?
+  // Clean catalog URL (/courses/[slug]). Backfilled then made NOT NULL by a
+  // three-step migration so it is deploy-safe on the already-populated DB.
+  slug              String     @unique
+  thumbnailUrl      String? // catalog card image; null -> gradient placeholder
+  // Display-only price tag for a finished-looking catalog. INERT until Phase 4
+  // wires payments — nothing reads it for access logic. null -> no tag shown.
+  priceTHB          Int?
   teacherId         String
   // Access policy carried by the course (Enrollment snapshots it at purchase).
   accessType        AccessType @default(lifetime)
