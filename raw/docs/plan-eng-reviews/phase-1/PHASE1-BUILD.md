@@ -205,3 +205,125 @@ landing → catalog → detail → login → mock player works end-to-end. **No*
 ### Test harness (do first, alongside A)
 
 - [ ] **TH1 [P1]** Stand up Vitest (unit) + Playwright (E2E); wire the suites referenced in B4/C5/D3/P3.
+
+---
+
+## Lane E eng-review (2026-06-09) — locked decisions
+
+> `/plan-eng-review phase 1 lane e`. Scope accepted **full Lane E (E1–E5)** as-is. 8 issues raised
+> across Architecture / Code Quality / Test, all resolved at the complete option. Outside voice skipped.
+
+| #     | Decision                          | Choice                                                                                                   | Source        |
+| ----- | --------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------- |
+| LE-1  | Enrollment-active check           | **Shared pure `getActiveEnrollment(store,userId,courseId,now)`** in `shared/auth`, reason-typed (`none\|expired\|capped`), mirrors `validateSession`. Lane C **C2 consumes the same fn**. Watch route resolves `lessonId→courseId` first. | Arch 1        |
+| LE-2  | Login redirect-back               | **Add `?returnTo=` to `/login`** with same-origin `safe()` guard (must start `/`, reject `//` + schemes). | Arch 2        |
+| LE-3  | `slug` migration                  | **Three-step**: add `slug String?` unique → backfill existing rows → `ALTER … NOT NULL`. Deploy-safe on the populated DP2 DB. | Arch 3        |
+| LE-4  | Watermark mock on `/watch`        | **Copy** the mock into `features/course-site/player-mock.tsx` (marketing files untouched). Feed **session identity** (real name/email), not hardcoded. Thrown away at C/D integration. | Code 4        |
+| LE-5  | Rebranded nav                     | Nav = brand + **Courses (`/courses`) + Sign in (`/login`)**. Drop dead `#features`/`#pricing` anchors.    | Code 5        |
+| LE-6  | `getActiveEnrollment` tests       | **Full ★★★** suite: none/expired/capped/active + boundaries (`used==cap`, `cap==null`, `expiresAt==null`, `expiresAt==now`). Injected store, offline. | Test 1        |
+| LE-7  | `safe(returnTo)` tests            | **Full ★★★** attack-matrix: `//evil`, `https://evil`, `javascript:`, `/\evil`, missing-slash, null → all `/`; `/watch/x` passes. | Test 2        |
+| LE-8  | Course-site E2E                   | **Add `course-site.e2e.ts`** (placeholder-level, no Bunny): full click-path + not-enrolled + filler. Proves site+flow today. | Test 3        |
+| LE-9  | Login UI polish                   | **Build minimal polish in Lane E**: drop the "Auth test" heading + live session-debug box; clean sign-in card (same file already edited for `returnTo`). | Code/TODO     |
+
+### What already exists (reuse map)
+
+| Lane E needs              | Already in repo                                              | Verdict                                   |
+| ------------------------- | ----------------------------------------------------------- | ----------------------------------------- |
+| Landing shell + nav/footer | `app/page.tsx`, `marketing/{site-nav,site-footer}.tsx`     | **Reuse** — edit in place (rebrand)       |
+| Watermark mock            | `HeroPlayerMock` (private in `marketing/hero.tsx:61`)        | **Copy** to course-site (LE-4)            |
+| Session gate              | `sessionGuard()` (`features/auth/session-guard.server.ts`)  | **Reuse as-is** → `{session,user}`        |
+| Pure-guard pattern        | `validateSession` + `session-guard.test.ts` (★★★)           | **Mirror** for `getActiveEnrollment`      |
+| Enrollment-active check   | — nothing —                                                 | **Build** (LE-1)                          |
+| Login redirect-back       | `/login` + `auth-form.tsx` = throwaway test panel, no `returnTo` | **Build** (LE-2/LE-9)                |
+| Course/lesson/enrollment data | `Course`/`ContentNode`/`Enrollment` schema + idempotent seed (1 course) | **Extend** (LE-3, E5)         |
+
+### NOT in scope (Lane E addendum)
+
+Public preview-lesson route (deferred, plan §41) · password reset (Phase 3/4) · real cart/buy on the
+not-enrolled branch (Phase 4) · real Bunny watermark on `/watch` (Lane C/D — placeholder replaced at the
+same route) · search/categories/About page (reframe #2) · extracting a *shared* player-mock (deliberate
+copy per LE-4; the placeholder is discarded at integration) · variant harness (Phase 7).
+
+### Failure modes (Lane E codepaths)
+
+| Codepath                          | Realistic failure                              | Test?        | Error handling                        | Silent? |
+| --------------------------------- | ---------------------------------------------- | ------------ | ------------------------------------- | ------- |
+| `safe(returnTo)`                  | `//evil.com` open-redirect through own login   | ✅ LE-7      | reject → `/`                          | no      |
+| `getActiveEnrollment`             | off-by-one at `used==cap`; lifetime mis-expiry | ✅ LE-6      | reason-typed refuse                   | no      |
+| `/watch` lesson→course resolve    | `lessonId` not found / orphan node             | ⚠️ add to E2E | 404 / "no access" message            | no      |
+| DP2 `migrate deploy`              | non-null unique `slug` on populated DB → fail  | ✅ LE-3 (3-step) | migration succeeds on any DB state | **was silent→fixed** |
+| Catalog/detail render             | `thumbnailUrl`/`priceTHB` null                 | ✅ E2E/unit  | gradient placeholder / no tag         | no      |
+
+No critical gaps (no failure mode left with *no test AND no error handling AND silent*). The slug-migration
+deploy failure was the one silent landmine; LE-3 closes it.
+
+## Implementation Tasks
+Synthesized from the Lane E review. Each derives from a finding above. P1 blocks the demo; P2 same branch.
+
+- [ ] **T1 (P1, human: ~2h / CC: ~12min)** — shared/auth — Pure `getActiveEnrollment` guard + ★★★ suite
+  - Surfaced by: Arch 1 + Test 1 — DRY gate shared with Lane C C2
+  - Files: `web/src/shared/auth/enrollment-guard.ts`, `…/enrollment-guard.test.ts`
+  - Verify: `vitest` green; branches none/expired/capped/active + boundaries
+- [ ] **T2 (P1, human: ~2h / CC: ~15min)** — features/auth — `?returnTo` + same-origin `safe()` + ★★★ attack-matrix
+  - Surfaced by: Arch 2 + Test 2 — E4 redirect-back; closes open-redirect
+  - Files: `auth-form.tsx`, `app/login/page.tsx`, `safe-returnto.ts`, `safe-returnto.test.ts`
+  - Verify: `//evil`,`https://evil`,`javascript:`,`/\evil`,null → `/`; `/watch/x` passes
+- [ ] **T3 (P1, human: ~1h / CC: ~10min)** — features/auth — Login UI polish (drop test-panel chrome)
+  - Surfaced by: Code/TODO — Lane E promotes `/login` to demo-critical
+  - Files: `auth-form.tsx`
+  - Verify: no "Auth test"/debug box on the pitch click-path
+- [ ] **T4 (P1, human: ~3h / CC: ~20min)** — prisma — 3-step slug migration + thumbnail/price + seed 1→3
+  - Surfaced by: Arch 3 + E5 — deploy-safe on populated DB
+  - Files: `schema.prisma`, `seed.ts`, `migrations/`
+  - Verify: `migrate dev` clean; re-run on a seeded DB without failure; seed loads 3 courses
+- [ ] **T5 (P1, human: ~4h / CC: ~30min)** — features/course-site — E1 landing + E2 catalog + E3 detail + mock copy
+  - Surfaced by: Code 4 + E1–E3 — single query per route, session identity in mock
+  - Files: `features/course-site/`, `app/page.tsx`, `app/courses/page.tsx`, `app/courses/[slug]/page.tsx`
+  - Verify: click-path renders; thumbnail-null→gradient; price-null→no tag; bad slug→404
+- [ ] **T6 (P1, human: ~3h / CC: ~20min)** — app/watch — Gated `/watch/[lessonId]` 3-way
+  - Surfaced by: E4 + Arch 1 — placeholder replaced at C/D integration
+  - Files: `app/watch/[lessonId]/page.tsx`
+  - Verify: logged-out→`/login?returnTo`; enrolled→mock w/ identity; not-enrolled→"no access"
+- [ ] **T7 (P2, human: ~30min / CC: ~5min)** — features/marketing — Rebrand nav/footer, drop dead anchors
+  - Surfaced by: Code 5 — `#features`/`#pricing` scroll to nothing on new landing
+  - Files: `site-nav.tsx`, `site-footer.tsx`
+  - Verify: nav = Courses + Sign in; no dead anchors
+- [ ] **T8 (P1, human: ~3h / CC: ~20min)** — e2e — `course-site.e2e.ts` click-path (no Bunny)
+  - Surfaced by: Test 3 — proves site+flow today
+  - Files: `web/e2e/course-site.e2e.ts`
+  - Verify: full path + not-enrolled + filler all green against the placeholder
+
+### Worktree parallelization
+
+Lane E mostly self-contains, but T1/T2/T3 land in **shared lanes** (`shared/auth`, `features/auth`) that
+Lane B and Lane C also touch — coordinate those.
+
+| Step | Modules touched              | Depends on |
+| ---- | ---------------------------- | ---------- |
+| T4   | `prisma/`                    | —          |
+| T1   | `shared/auth/`               | —          |
+| T2/T3| `features/auth/`, `app/login`| —          |
+| T5   | `features/course-site/`, `app/`, `app/courses/` | T4 (slug/seed) |
+| T6   | `app/watch/`                 | T1 (guard), T2 (returnTo), T4 (data) |
+| T7   | `features/marketing/`        | —          |
+| T8   | `web/e2e/`                   | T5, T6 (routes exist) |
+
+- **Lane α:** T4 → T5 (course-site needs the slug/seed migration first).
+- **Lane β:** T1 (independent) — but **shared with Lane C C2**, land it first so C2 inherits the tested gate.
+- **Lane γ:** T2 → T3 (same file `auth-form.tsx`, sequential).
+- **Lane δ:** T7 (independent).
+- **Converge:** T6 waits on T1+T2+T4. T8 waits on T5+T6. Run α/β/γ/δ in parallel worktrees; merge; then T6; then T8.
+- **Conflict flag:** T2 and T3 both edit `auth-form.tsx` → keep sequential. T1 lands in `shared/auth/` which Lane C will import — merge T1 before starting C2.
+
+## GSTACK REVIEW REPORT
+
+| Review | Trigger | Why | Runs | Status | Findings |
+|--------|---------|-----|------|--------|----------|
+| CEO Review | `/plan-ceo-review` | Scope & strategy | 0 | — | — |
+| Codex Review | `/codex review` | Independent 2nd opinion | 0 | — | — |
+| Eng Review | `/plan-eng-review` | Architecture & tests (required) | 1 | CLEAR (PLAN) | 8 issues, 0 critical gaps |
+| Design Review | `/plan-design-review` | UI/UX gaps | 0 | — | — |
+| DX Review | `/plan-devex-review` | Developer experience gaps | 0 | — | — |
+
+- **UNRESOLVED:** 0 — every issue was decided.
+- **VERDICT:** ENG CLEARED (PLAN) — ready to implement. Lane E is UI-heavy; consider `/plan-design-review` before the pitch. CEO review optional (scope unchanged from the locked reframe).
