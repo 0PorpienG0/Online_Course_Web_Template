@@ -1,6 +1,6 @@
 ---
 Title: Course Content & Access Model
-Updated: 2026-06-05
+Updated: 2026-06-09
 Sources: CONTEXT.md §§6,7 (living spec); PRD-01 schema notes
 Raw: [CONTEXT.md](../../raw/CONTEXT.md); [PRD-01](../../raw/docs/PRD-01-core-watch-path.md)
 ---
@@ -47,6 +47,12 @@ The admin/teacher chooses the policy **per course**; the live state lives on the
 
 **Admin** can edit an enrollment (extend `expiresAt`, top-up / reset the watch budget) and change
 a course's policy for *future* buyers only.
+
+> **Catalog display fields (Phase 1 Lane E reframe, 2026-06-09):** separate from the access policy
+> above, `Course` also carries presentation fields for the public catalog/detail pages — `slug`
+> (`@unique`, clean URLs), `thumbnailUrl?` (card image; null → placeholder), and `priceTHB?` (a
+> **display-only** price tag, **inert** until Phase 4 wires payments — no logic reads it). Added by
+> the course-site demo; see [Phase 1 Build Plan](phase-1-build-plan.md) ("Lane E — reframed").
 
 > **Build-in-real-shape note:** even the Phase 1 demo builds Enrollment with these real fields
 > (not a boolean flag) and ContentNode as a real row even if used flatly — they're the spine of

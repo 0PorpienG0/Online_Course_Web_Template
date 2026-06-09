@@ -1,8 +1,8 @@
 ---
 Title: Phase 1 Build Plan & Eng-Review Decisions
-Updated: 2026-06-06
-Sources: /plan-eng-review phase 1, 2026-06-05; CONTEXT.md (living spec); Lane A foundation build notes, 2026-06-05; Lane B auth build notes, 2026-06-06
-Raw: [PHASE1-BUILD](../../raw/docs/plan-eng-reviews/phase-1/PHASE1-BUILD.md); [phase-1-TODOS](../../raw/docs/plan-eng-reviews/phase-1/TODOS.md); [lane-a-build-notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-05-lane-a-foundation-build-notes.md); [lane-b-build-notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-06-lane-b-auth-build-notes.md)
+Updated: 2026-06-09
+Sources: /plan-eng-review phase 1, 2026-06-05; CONTEXT.md (living spec); Lane A foundation build notes, 2026-06-05; Lane B auth build notes, 2026-06-06; Lane E course-site reframe (grill), 2026-06-09
+Raw: [PHASE1-BUILD](../../raw/docs/plan-eng-reviews/phase-1/PHASE1-BUILD.md); [phase-1-TODOS](../../raw/docs/plan-eng-reviews/phase-1/TODOS.md); [lane-a-build-notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-05-lane-a-foundation-build-notes.md); [lane-b-build-notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-06-lane-b-auth-build-notes.md); [lane-e-course-site-reframe](../../raw/docs/plan-eng-reviews/phase-1/2026-06-09-lane-e-course-site-reframe.md)
 ---
 
 # Phase 1 Build Plan & Eng-Review Decisions
@@ -76,7 +76,7 @@ Lane A (foundation, blocks all):  scaffold → Prisma schema (Supabase) → seed
 After A, in parallel worktrees:
   Lane B: features/auth        (login + single-session)
   Lane D: features/player      (watermark overlay — DOM only)
-  Lane E: features/marketing   (landing page)
+  Lane E: features/course-site (course-site demo — reframed 2026-06-09; see below)
 Lane C: features/video-protect (Bunny spike → mint → heartbeat → re-mint → cap-enforce)
         └─ waits on B's sessionGuard. The long pole.
 Player integration (player + watermark + resume + speed)
@@ -106,7 +106,7 @@ Tailwind v4 / shadcn (`base-nova` style) / **Prisma 7**. Full record in the
 | **A4** Seed (admin/students/course/nodes + 2 enrollments) | ✅ Done |
 
 Lanes **C / D / E**, player **integration**, **grant (G1)**, and **deploy (DP1–DP4)** remain
-(Lane B is now built — see below).
+(Lane B is now built — see below; **Lane E was reframed 2026-06-09** — see "Lane E — reframed").
 
 **Realities that bind the parallel lanes:**
 
@@ -154,6 +154,57 @@ the first within one request; the DB ends with 0 sessions for the test user). Fu
   the one shipping. See [Video Protection & Watermark](video-protection-and-watermark.md).
 - The `npx @better-auth/cli generate` reconcile flagged in Lane A was **skipped** — the live
   round-trip validated the hand-written schema against Better Auth's shape empirically.
+
+## Lane E — reframed: course-site demo (2026-06-09)
+
+A `/grill-me` session reframed Lane E. The original Lane E shipped a Coursemark **marketing** page
+(a SaaS-style pitch *about* the watermark: hero/features/pricing/faq, audience = the tutor) — built
+and **preserved on branch `features/marketing`** (commit `134982c`). It is **superseded as the
+Phase 1 pitch surface** by the tutor's *own* **course website**: a thin, clickable demo path a
+*student* would browse, shown *to* the tutor as "this is what you'd get." The watermark stays the
+star — **shown live in the player, not told in copy**. Full record:
+[Lane E course-site reframe](../../raw/docs/plan-eng-reviews/phase-1/2026-06-09-lane-e-course-site-reframe.md).
+
+**Why the reframe is the stronger pitch:** a tutor is more convinced walking *their own* site into
+a protected player than reading a pricing page; it also aligns with the template vision (CONTEXT §12,
+"customer-focused landing page + course catalog"), so the pages survive to Phase 4 instead of being
+thrown away. It is still a **thin demo wrapper, not a storefront** — no cart, no real checkout, no
+SEO polish.
+
+**Shape — four routes, one seeded course flowing through all; catalog + detail public, watch gated:**
+
+```
+/              landing  → hero + "Browse courses"   → /courses
+/courses       catalog  → card grid (from DB)        → /courses/[slug]
+/courses/[slug] detail  → lesson list                → /watch/[lessonId]
+/watch/[lessonId] watch → gated; the demo payoff
+```
+
+- **Landing** is a plain course-site landing — **no** watermark/pitch copy, pricing, or FAQ (those
+  stay on the preserved marketing page). The "aha" moves entirely into the player.
+- **Gating** is three-way on "Start watching": logged-out → `/login`→back; enrolled → player;
+  **not-enrolled → plain "no access yet" message** (no buy flow — Phase 4). The demo logs in as the
+  pre-seeded enrolled student.
+- **Catalog** seeds **3 courses** (1 playable golden path, 2 filler that dead-end gracefully) so the
+  shelf reads stocked without a fragile faked catalog.
+- **Schema ripple (Lane A):** add `Course.slug @unique`, `thumbnailUrl?`, `priceTHB?` (**price is
+  display-only, inert until Phase 4 wires payments**) — one migration; seed grows 1→3 courses.
+- **Placeholder watch page on this branch:** Lanes C/D + integration aren't built yet, so
+  `/watch/[lessonId]` is a **gated stand-in** (the static watermark mock behind the **real**
+  `sessionGuard` + enrollment gate). Makes the click-path work end-to-end *today*; the real Bunny
+  player **replaces it at the identical route** when integration lands (an expected, intended merge
+  collision).
+
+**Branch + folder:** new branch **`features/course-site`** off `features/marketing`, new
+`features/course-site/` folder; the marketing files are **left untouched** (preserved, not deleted).
+`site-nav` / `site-footer` are rebranded in place on this branch only.
+
+> **⚠️ Scope vs the hard date.** This becomes the Phase 1 pitch surface, but it **does not shorten
+> the critical path** — the *watermark-real* demo still gates on Lanes C/D (this branch proves the
+> *site + flow*, not the watermark tech). Scope is bigger than the original "one landing page" (4
+> routes + 3-course seed + 3 schema fields + placeholder watch). Acceptable against **2026-07-02**
+> *only if it doesn't steal time from the watermark lanes* — the actual star. If the date gets
+> tight, **cut the filler courses and the price tag first.**
 
 ## Test plan
 

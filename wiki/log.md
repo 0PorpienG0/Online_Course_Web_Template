@@ -24,3 +24,7 @@
 - Updated: Phase 1 Build Plan & Eng-Review Decisions
 - Updated: Template Architecture & Delivery Model
 - Updated: Video Protection & Watermark
+
+## [2026-06-09] ingest | Phase 1 Lane E — Course-Site Demo Reframe
+- Updated: Phase 1 Build Plan & Eng-Review Decisions
+- Updated: Course Content & Access Model
