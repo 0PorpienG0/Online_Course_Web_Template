@@ -59,16 +59,62 @@ async function main() {
     },
   });
 
-  // Admin owns the course (CONTEXT §5: owner/admin owns all courses).
+  // Three courses so the catalog reads stocked (Lane E reframe). Only the first
+  // is the golden playable path (lessons carry a real bunnyVideoId + the two
+  // enrollments below); the other two are catalog filler — real detail pages
+  // whose "Start watching" dead-ends gracefully on the not-enrolled message.
+  // priceTHB / thumbnailUrl are display-only (Phase 4 wires payments). The third
+  // course leaves priceTHB null on purpose to exercise the "no tag" path.
+  // Admin owns all courses (CONTEXT §5).
   const course = await prisma.course.upsert({
     where: { id: "seed-course" },
-    update: { title: "Demo Course", teacherId: admin.id },
+    update: {
+      title: "The Complete Web Development Bootcamp",
+      slug: "web-development-bootcamp",
+      teacherId: admin.id,
+      priceTHB: 1990,
+    },
     create: {
       id: "seed-course",
-      title: "Demo Course",
-      description: "A single seeded course for the Phase 1 watch-path demo.",
+      title: "The Complete Web Development Bootcamp",
+      slug: "web-development-bootcamp",
+      description:
+        "Go from zero to deploying full-stack web apps. HTML, CSS, JavaScript, React, and a real backend — built project by project.",
       teacherId: admin.id,
       accessType: "lifetime",
+      priceTHB: 1990,
+    },
+  });
+
+  // Filler course #1 — has a price + thumbnail-less card (gradient placeholder).
+  const designCourse = await prisma.course.upsert({
+    where: { id: "seed-course-design" },
+    update: { title: "UI/UX Design Foundations", slug: "ui-ux-design-foundations" },
+    create: {
+      id: "seed-course-design",
+      title: "UI/UX Design Foundations",
+      slug: "ui-ux-design-foundations",
+      description:
+        "Design interfaces people understand at a glance — hierarchy, type, colour, and the handoff to engineering.",
+      teacherId: admin.id,
+      accessType: "lifetime",
+      priceTHB: 1490,
+    },
+  });
+
+  // Filler course #2 — priceTHB null on purpose (catalog shows no price tag).
+  const dataCourse = await prisma.course.upsert({
+    where: { id: "seed-course-data" },
+    update: { title: "Data Science with Python", slug: "data-science-with-python" },
+    create: {
+      id: "seed-course-data",
+      title: "Data Science with Python",
+      slug: "data-science-with-python",
+      description:
+        "Turn raw data into decisions: pandas, visualisation, and your first machine-learning models in Python.",
+      teacherId: admin.id,
+      accessType: "lifetime",
+      priceTHB: null,
     },
   });
 
@@ -114,6 +160,47 @@ async function main() {
       isPreview: false,
     },
   });
+
+  // Filler courses get real lesson lists (so detail pages look stocked) but no
+  // bunnyVideoId — nobody is enrolled in them, so "Start watching" lands on the
+  // not-enrolled message rather than a player. Data only; no enrollments.
+  const fillerCourses: { course: { id: string }; titles: [string, string] }[] = [
+    {
+      course: designCourse,
+      titles: ["Visual hierarchy & layout", "Type, colour & contrast"],
+    },
+    {
+      course: dataCourse,
+      titles: ["Wrangling data with pandas", "Your first model"],
+    },
+  ];
+  for (const { course: filler, titles } of fillerCourses) {
+    const fillerSection = await prisma.contentNode.upsert({
+      where: { id: `${filler.id}-section` },
+      update: { title: "Section 1" },
+      create: {
+        id: `${filler.id}-section`,
+        courseId: filler.id,
+        type: "container",
+        title: "Section 1",
+        order: 0,
+      },
+    });
+    for (const [i, title] of titles.entries()) {
+      await prisma.contentNode.upsert({
+        where: { id: `${filler.id}-lesson-${i + 1}` },
+        update: { title },
+        create: {
+          id: `${filler.id}-lesson-${i + 1}`,
+          courseId: filler.id,
+          parentId: fillerSection.id,
+          type: "lesson",
+          title,
+          order: i,
+        },
+      });
+    }
+  }
 
   // (a) uncapped enrollment — the normal demo path.
   await prisma.enrollment.upsert({

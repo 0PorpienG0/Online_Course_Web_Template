@@ -1,11 +1,12 @@
 import Link from "next/link";
 
-import { buttonVariants } from "@/shared/ui/button";
-import { cn } from "@/shared/utils/cn";
+import { NavAuth } from "./nav-auth";
 
-// Top navigation for the marketing page. Brand on the left, a single login CTA on
-// the right. The /login route is owned by Lane B (features/auth); linking to it
-// here is the intended cross-lane seam.
+// Top navigation for the course site. Brand on the left, the catalog + an
+// auth-aware CTA on the right (NavAuth: "Sign in" when logged out, an avatar
+// menu when logged in). Rebranded in place on the course-site branch (LE-5):
+// the dead #features/#pricing marketing anchors are gone — every link now goes
+// somewhere real (/courses, /login).
 export function SiteNav() {
   return (
     <header className="sticky top-0 z-20 w-full border-b border-border/60 bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/60">
@@ -20,34 +21,17 @@ export function SiteNav() {
           >
             ◆
           </span>
-          Coursemark
+          Demo Academy
         </Link>
 
         <div className="flex items-center gap-2">
           <Link
-            href="#features"
-            className="hidden px-2 text-sm text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
+            href="/courses"
+            className="px-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
           >
-            Features
+            Courses
           </Link>
-          <Link
-            href="#pricing"
-            className="hidden px-2 text-sm text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
-          >
-            Pricing
-          </Link>
-          <Link
-            href="/login"
-            className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}
-          >
-            Sign in
-          </Link>
-          <Link
-            href="/login"
-            className={cn(buttonVariants({ size: "sm" }))}
-          >
-            Get started
-          </Link>
+          <NavAuth />
         </div>
       </nav>
     </header>
