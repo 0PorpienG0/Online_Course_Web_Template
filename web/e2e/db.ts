@@ -13,7 +13,13 @@ export const PLAYABLE_LESSON_ID = "seed-node-lesson-1";
 export const FILLER_LESSON_ID = "seed-course-design-lesson-1";
 
 function run(...args: string[]): void {
-  spawnSync("npx", ["tsx", "e2e/db-cli.ts", ...args], { stdio: "inherit", shell: false });
+  // shell: true needed on Windows where npx resolves to npx.cmd (not a binary).
+  const result = spawnSync("npx", ["tsx", "e2e/db-cli.ts", ...args], {
+    stdio: "inherit",
+    shell: process.platform === "win32",
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`db-cli exited ${result.status}: ${args.join(" ")}`);
 }
 
 // Delete the e2e user (cascade removes its sessions/accounts/enrollments) so each
