@@ -117,7 +117,7 @@ export default async function WatchPage({
         </Link>
       </div>
       <PlayerMock
-        name={guard.user.name}
+        name={guard.user.name || guard.user.email}
         email={guard.user.email}
         maskedId={maskedSampleId(guard.user.email)}
         lessonTitle={lesson.title}

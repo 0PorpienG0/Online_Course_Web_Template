@@ -47,7 +47,7 @@ export function PlayerMock({
           <div className="h-1 flex-1 rounded-full bg-foreground/15">
             <div className="h-full w-1/4 rounded-full bg-primary" />
           </div>
-          <span className="text-[0.6rem] text-muted-foreground">1.0×</span>
+          <span className="text-xs text-muted-foreground">1.0×</span>
         </div>
       </div>
       <p className="mt-3 text-sm text-muted-foreground">

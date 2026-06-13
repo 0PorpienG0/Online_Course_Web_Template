@@ -24,9 +24,9 @@ export function courseImageStyle(
   slug: string,
   thumbnailUrl: string | null,
 ): CSSProperties {
-  if (thumbnailUrl) {
+  if (thumbnailUrl && /^https:\/\//.test(thumbnailUrl)) {
     return {
-      backgroundImage: `url("${thumbnailUrl}")`,
+      backgroundImage: `url("${thumbnailUrl.replace(/"/g, "%22")}")`,
       backgroundSize: "cover",
       backgroundPosition: "center",
     };

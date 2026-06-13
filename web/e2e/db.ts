@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 
 // E2E DB helper. Playwright runs in a loader that can't import the
 // CommonJS-generated Prisma client, so DB work is delegated to db-cli.ts run via
@@ -12,17 +12,17 @@ export const PLAYABLE_COURSE_SLUG = "web-development-bootcamp";
 export const PLAYABLE_LESSON_ID = "seed-node-lesson-1";
 export const FILLER_LESSON_ID = "seed-course-design-lesson-1";
 
-function run(args: string): void {
-  execSync(`npx tsx e2e/db-cli.ts ${args}`, { stdio: "inherit" });
+function run(...args: string[]): void {
+  spawnSync("npx", ["tsx", "e2e/db-cli.ts", ...args], { stdio: "inherit", shell: false });
 }
 
 // Delete the e2e user (cascade removes its sessions/accounts/enrollments) so each
 // run starts from a clean signup.
 export function resetUser(email: string): void {
-  run(`reset ${email}`);
+  run("reset", email);
 }
 
 // Grant the (already signed-up) e2e user an active, uncapped enrollment.
 export function enroll(email: string, courseId: string): void {
-  run(`enroll ${email} ${courseId}`);
+  run("enroll", email, courseId);
 }
