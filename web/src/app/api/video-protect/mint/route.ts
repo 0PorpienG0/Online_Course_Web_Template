@@ -1,0 +1,76 @@
+// C2 — Mint route: issues a fresh Bunny CDN directory token for a lesson.
+//
+// POST /api/video-protect/mint
+// Body: { lessonId: string }
+//
+// Response matrix:
+//   401 { ok:false }                        — no/revoked session
+//   400 { ok:false, reason:"bad_request" }  — missing/invalid lessonId
+//   404 { ok:false, reason:"not_found" }    — lesson missing, wrong type, no bunnyVideoId
+//   403 { ok:false, reason:"none"|"expired"|"capped" } — enrollment gate
+//   500 { ok:false, reason:"misconfigured" }— missing Bunny env vars
+//   200 { token, expires, hlsUrl }          — success
+
+import { sessionGuard } from "@/features/auth/session-guard.server";
+import { authorizeLesson } from "@/features/video-protect/authorize-lesson";
+import {
+  lessonStore,
+  enrollmentStore,
+  mintToken,
+} from "@/features/video-protect/stores";
+
+export async function POST(request: Request): Promise<Response> {
+  // 1. Auth — must come first.
+  const guard = await sessionGuard();
+  if (!guard.ok) {
+    return Response.json({ ok: false }, { status: 401 });
+  }
+
+  // 2. Parse body.
+  let lessonId: string;
+  try {
+    const body = await request.json();
+    if (!body || typeof body.lessonId !== "string") {
+      return Response.json(
+        { ok: false, reason: "bad_request" },
+        { status: 400 },
+      );
+    }
+    lessonId = body.lessonId;
+  } catch {
+    return Response.json(
+      { ok: false, reason: "bad_request" },
+      { status: 400 },
+    );
+  }
+
+  // 3. Authorize.
+  const auth = await authorizeLesson(
+    lessonStore,
+    enrollmentStore,
+    guard.user.id,
+    lessonId,
+  );
+
+  if (!auth.ok) {
+    if (auth.reason === "not_found") {
+      return Response.json({ ok: false, reason: "not_found" }, { status: 404 });
+    }
+    // "none" | "expired" | "capped"
+    return Response.json({ ok: false, reason: auth.reason }, { status: 403 });
+  }
+
+  // 4. Mint token — reads env inside the handler, never at module scope.
+  const mint = mintToken(auth.bunnyVideoId);
+  if (!mint.ok) {
+    return Response.json(
+      { ok: false, reason: "misconfigured" },
+      { status: 500 },
+    );
+  }
+
+  return Response.json(
+    { token: mint.token, expires: mint.expires, hlsUrl: mint.hlsUrl },
+    { status: 200 },
+  );
+}

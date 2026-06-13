@@ -1,0 +1,131 @@
+// C3 — Heartbeat route: credits watch time and re-mints a Bunny CDN token.
+//
+// POST /api/video-protect/heartbeat
+// Body: { lessonId: string }
+//
+// Four outcomes ordered 401-before-credit, credit-before-cap (CC-1):
+//   401 { ok:false }                          — no/revoked session (no credit)
+//   400 { ok:false, reason:"bad_request" }    — missing/invalid lessonId
+//   404 { ok:false, reason:"not_found" }      — lesson missing or no video
+//   403 { ok:false, reason:"none"|"expired" } — enrollment gate (no "capped" here
+//                                               — pre-cap is already 403 from authorize,
+//                                               post-cap is 200 per contract)
+//   200 { ok:false, reason:"capped" }         — was already capped or just hit cap
+//                                               (200 so client reads the body,
+//                                               not misread as a network error)
+//   500 { ok:false, reason:"misconfigured" }  — missing Bunny env vars
+//   200 { ok:true, token, expires }           — success, fresh token
+
+import { sessionGuard } from "@/features/auth/session-guard.server";
+import { authorizeLesson } from "@/features/video-protect/authorize-lesson";
+import { applyHeartbeat } from "@/features/video-protect/heartbeat-core";
+import {
+  lessonStore,
+  enrollmentStore,
+  mintToken,
+} from "@/features/video-protect/stores";
+import { prisma } from "@/shared/db/client";
+
+export async function POST(request: Request): Promise<Response> {
+  // 1. Auth — BEFORE any crediting. A revoked session must not accrue watch time.
+  const guard = await sessionGuard();
+  if (!guard.ok) {
+    return Response.json({ ok: false }, { status: 401 });
+  }
+
+  // 2. Parse body.
+  let lessonId: string;
+  try {
+    const body = await request.json();
+    if (!body || typeof body.lessonId !== "string") {
+      return Response.json(
+        { ok: false, reason: "bad_request" },
+        { status: 400 },
+      );
+    }
+    lessonId = body.lessonId;
+  } catch {
+    return Response.json(
+      { ok: false, reason: "bad_request" },
+      { status: 400 },
+    );
+  }
+
+  // 3. Authorize — resolves lesson → enrollment and checks access gate.
+  const auth = await authorizeLesson(
+    lessonStore,
+    enrollmentStore,
+    guard.user.id,
+    lessonId,
+  );
+
+  if (!auth.ok) {
+    if (auth.reason === "not_found") {
+      return Response.json({ ok: false, reason: "not_found" }, { status: 404 });
+    }
+    if (auth.reason === "capped") {
+      // Already capped before this beat — no credit, no mint.
+      // 200 so the client reads the JSON body (non-200 would look like a network error).
+      return Response.json({ ok: false, reason: "capped" }, { status: 200 });
+    }
+    // "none" | "expired"
+    return Response.json({ ok: false, reason: auth.reason }, { status: 403 });
+  }
+
+  // 4. Credit: fetch lastBeatAt (not included in EnrollmentRow from authorize).
+  const row = await prisma.enrollment.findUnique({
+    where: { id: auth.enrollment.id },
+    select: { lastBeatAt: true },
+  });
+
+  const lastBeatAt = row?.lastBeatAt ?? null;
+
+  const result = applyHeartbeat(
+    {
+      watchSecondsUsed: auth.enrollment.watchSecondsUsed,
+      watchCapSeconds: auth.enrollment.watchCapSeconds,
+      lastBeatAt,
+    },
+    new Date(),
+  );
+
+  // The seconds this beat adds (already clamped by applyHeartbeat).
+  const credited = result.watchSecondsUsed - auth.enrollment.watchSecondsUsed;
+
+  // 5. Persist with an ATOMIC increment, not an absolute write. Concurrent beats
+  // on the same enrollment (the multi-device sharing case the cap defends
+  // against) would otherwise read the same total and clobber each other's
+  // credit — under-counting watch time and weakening the cap. Decide "capped"
+  // from the authoritative post-increment row, not the stale snapshot.
+  const updated = await prisma.enrollment.update({
+    where: { id: auth.enrollment.id },
+    data: {
+      watchSecondsUsed: { increment: credited },
+      lastBeatAt: result.lastBeatAt,
+    },
+    select: { watchSecondsUsed: true, watchCapSeconds: true },
+  });
+
+  const capped =
+    updated.watchCapSeconds !== null &&
+    updated.watchSecondsUsed >= updated.watchCapSeconds;
+
+  // 6. Decide: just hit cap this beat → capped at 200, else mint fresh token.
+  if (capped) {
+    // Credited but now capped — enforce by refusing the re-mint.
+    return Response.json({ ok: false, reason: "capped" }, { status: 200 });
+  }
+
+  const mint = mintToken(auth.bunnyVideoId);
+  if (!mint.ok) {
+    return Response.json(
+      { ok: false, reason: "misconfigured" },
+      { status: 500 },
+    );
+  }
+
+  return Response.json(
+    { ok: true, token: mint.token, expires: mint.expires },
+    { status: 200 },
+  );
+}
