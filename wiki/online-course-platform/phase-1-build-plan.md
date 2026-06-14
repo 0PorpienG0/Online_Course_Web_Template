@@ -1,8 +1,8 @@
 ---
 Title: Phase 1 Build Plan & Eng-Review Decisions
-Updated: 2026-06-09
-Sources: /plan-eng-review phase 1, 2026-06-05; CONTEXT.md (living spec); Lane A foundation build notes, 2026-06-05; Lane B auth build notes, 2026-06-06; Lane E course-site reframe (grill), 2026-06-09
-Raw: [PHASE1-BUILD](../../raw/docs/plan-eng-reviews/phase-1/PHASE1-BUILD.md); [phase-1-TODOS](../../raw/docs/plan-eng-reviews/phase-1/TODOS.md); [lane-a-build-notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-05-lane-a-foundation-build-notes.md); [lane-b-build-notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-06-lane-b-auth-build-notes.md); [lane-e-course-site-reframe](../../raw/docs/plan-eng-reviews/phase-1/2026-06-09-lane-e-course-site-reframe.md)
+Updated: 2026-06-14
+Sources: /plan-eng-review phase 1, 2026-06-05; CONTEXT.md (living spec); Lane A foundation build notes, 2026-06-05; Lane B auth build notes, 2026-06-06; Lane E course-site reframe (grill), 2026-06-09; Lane D watermark + integration reframe (grill), 2026-06-14
+Raw: [PHASE1-BUILD](../../raw/docs/plan-eng-reviews/phase-1/PHASE1-BUILD.md); [phase-1-TODOS](../../raw/docs/plan-eng-reviews/phase-1/TODOS.md); [lane-a-build-notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-05-lane-a-foundation-build-notes.md); [lane-b-build-notes](../../raw/docs/plan-eng-reviews/phase-1/2026-06-06-lane-b-auth-build-notes.md); [lane-e-course-site-reframe](../../raw/docs/plan-eng-reviews/phase-1/2026-06-09-lane-e-course-site-reframe.md); [lane-d-watermark-grill](../../raw/docs/plan-eng-reviews/phase-1/2026-06-14-lane-d-watermark-grill.md)
 ---
 
 # Phase 1 Build Plan & Eng-Review Decisions
@@ -84,6 +84,11 @@ Player integration (player + watermark + resume + speed)
 Deploy (Vercel) + seed real content ── last
 ```
 
+> **⚠️ Superseded for Lane D (2026-06-14).** The "Lane D parallel to B/C, then a separate Player
+> integration" split above existed only for parallelism. With B/C/E built, that rationale is gone —
+> **Lane D and the hermetic half of Player integration are now one effort**. See "Lane D — reframed"
+> below.
+
 The full ordered, build-ready task list (A1–A4, B1–B4, C1–C5, D1–D3, E1, P1–P3, G1, DP1–DP4, TH1)
 lives in the [raw build spec](../../raw/docs/plan-eng-reviews/phase-1/PHASE1-BUILD.md).
 
@@ -105,8 +110,10 @@ Tailwind v4 / shadcn (`base-nova` style) / **Prisma 7**. Full record in the
 | **A3** Prisma schema (real shape) + `migrate dev` | ✅ Done |
 | **A4** Seed (admin/students/course/nodes + 2 enrollments) | ✅ Done |
 
-Lanes **C / D / E**, player **integration**, **grant (G1)**, and **deploy (DP1–DP4)** remain
-(Lane B is now built — see below; **Lane E was reframed 2026-06-09** — see "Lane E — reframed").
+**Lane C** (hermetic core built 2026-06-14, live half owed), **Lane D + player integration**
+(reframed 2026-06-14 — combined; not yet built), **grant (G1)**, and **deploy (DP1–DP4)** remain
+(Lane B and Lane E are built — see below; **Lane E was reframed 2026-06-09** — see "Lane E —
+reframed"; **Lane D reframed 2026-06-14** — see "Lane D — reframed").
 
 **Realities that bind the parallel lanes:**
 
@@ -205,6 +212,74 @@ SEO polish.
 > routes + 3-course seed + 3 schema fields + placeholder watch). Acceptable against **2026-07-02**
 > *only if it doesn't steal time from the watermark lanes* — the actual star. If the date gets
 > tight, **cut the filler courses and the price tag first.**
+
+## Lane D — reframed: combined with hermetic Integration (2026-06-14)
+
+A `/grill-me` session walked the Lane D decision tree and **collapsed Lane D into the hermetic half of
+the Player-integration lane**. The original split (Lane D "watermark, DOM only" parallel to B/C; a
+separate integration after C + D) existed for **one reason — parallelism**. With B/C/E built that
+rationale is dead: an isolated, consumer-less overlay buys nothing and costs rework (you'd guess the
+component's API, then re-open `features/player/` for integration). Full record:
+[Lane D watermark grill](../../raw/docs/plan-eng-reviews/phase-1/2026-06-14-lane-d-watermark-grill.md).
+
+**One branch builds it all (hermetically):** the watermark overlay, the real `<CoursePlayer>`
+assembly over `<video>`, the fail-closed gate wired to C4's *actual* `ProtectionStatus`, speed
+control, resume, and the mock→real swap at `/watch`. The Bunny-creds pieces (C1 live spike, E2E flow
+5, DP4 live smoke) **stay deferred** — they can't close hermetically (see
+[TODOS](../../raw/docs/plan-eng-reviews/phase-1/TODOS.md)).
+
+**Locked decisions:**
+
+- **Fail-closed = one derived gate.** `canPlay = watermarkReady && status === "ok"` is the only thing
+  that allows `play()`. Three layers, any one blocks: missing identity (guard before mount), render
+  throw (error boundary → not-ready), never-signaled-ready (default `false`). See
+  [Video Protection & Watermark](video-protection-and-watermark.md).
+- **Drift = JS seeded PRNG, not CSS keyframes.** Every ~4–6s a pure PRNG yields the next position
+  (via `transform`); keyframes rejected (identical for every viewer, no fingerprint).
+  `prefers-reduced-motion` → instant jump, still moves. Seed = **`session.id`** (already returned by
+  `sessionGuard`) — gives the session-seeded path *and* a deterministic, unit-testable sequence.
+- **Identity = server-sourced props.** `/watch` assembles `{name, email, maskedId, seed}`; the client
+  reads identity only from props. `maskedSampleId` promoted into `features/player`, email-derived
+  **sample** for Phase 1 (no real citizen ID pre-sale).
+- **D3 E2E already exists.** LE-8's watermark test (`getByTestId("watermark")` + name/email) survives
+  the swap unchanged **with no Bunny** — the overlay renders *independent of the token* (a credless
+  viewer gets `mint → 500`, no playback, but the watermark is still mounted). Drift + fail-closed +
+  `canPlay` are proven in **RTL component tests** (deterministic), not a flaky timing E2E.
+- **Branch + swap.** `features/player` off `features/video-protect` (only base with C's controller
+  *and* `/watch` + mock). Delete `player-mock.tsx`; rewrite `/watch` in place (gate untouched,
+  `<PlayerMock>` → `<CoursePlayer>`, keep `data-testid="watermark"`). Main-merge order:
+  `video-protect → player`.
+- **Assembly.** One `<CoursePlayer>` (`"use client"`) **reuses** C's `controller` + `hls-loader`;
+  hls.js dynamic-imported in a mount effect (no SSR — AGENTS.md). Overlay stays a separate
+  presentational module. `reconnecting` → toast (don't force-pause); terminal states pause.
+- **Resume / speed.** Separate `savePosition(lessonId, seconds)` action (heartbeat-core untouched),
+  debounced + `pagehide` flush; seek on `loadedmetadata`. Speed = ephemeral `playbackRate` buttons;
+  wall-clock cap accounting already handles 2× correctly.
+
+**Eng-review refinements (2026-06-14, `/plan-eng-review`):** three gaps the grill left unstated,
+now locked.
+
+- **A1 — Token bootstrap = mint-bootstrap, heartbeat-sustains.** The token ref starts `null` and
+  `/heartbeat` returns no `hlsUrl`, so the player must NOT `loadSource()` against a token-less URL
+  (Bunny 401 on the first playlist fetch). On mount: POST `/api/video-protect/mint` once →
+  seed `createTokenRef({token, expires})` **and** read `hlsUrl` from the response → `loadSource(hlsUrl)`
+  → `controller.start()` sustains via re-mint. Reuses `mintToken`'s URL construction (no client-side
+  URL dup), removes the null-ref race. `/mint` was built for exactly this split.
+- **A2 — Bootstrap failure = overlay-over-poster + per-reason terminal message.** With mint-bootstrap
+  the no-creds/hermetic case hits `/mint → 500 {misconfigured}` *at load*. Render the watermark
+  overlay over a static poster **plus** an honest terminal message per reason (500 → "Video
+  unavailable", 403 capped/expired → the matching message); never enter the reconnecting retry loop
+  at bootstrap. The overlay MUST still mount so `course-site.spec.ts:76` stays green with no Bunny.
+- **CQ1 — `savePosition` gated like every other write.** The server action runs `sessionGuard` +
+  `authorizeLesson` (resolve `lessonId` → enrollment) before writing, scoping the write to the
+  caller's own enrollment row, and clamps `seconds` to `[0, duration]` server-side. A server action
+  is a public POST — ungated it is an IDOR write of `Enrollment.lastPositionSeconds`. Reuses the
+  exact gate the heartbeat uses (no new auth logic). The `/watch` enrollment `select` adds
+  `lastPositionSeconds` to feed the resume seek.
+
+> **⚠️ Does not shorten the critical path.** This proves the *watermark + player assembly + fail-closed
+> + resume* hermetically; the *real-playback* demo still gates on Bunny credentials. And combining
+> means no independently-reviewable "watermark-only" PR before the assembly.
 
 ## Test plan
 

@@ -28,3 +28,10 @@
 ## [2026-06-09] ingest | Phase 1 Lane E — Course-Site Demo Reframe
 - Updated: Phase 1 Build Plan & Eng-Review Decisions
 - Updated: Course Content & Access Model
+
+## [2026-06-14] ingest | Phase 1 Lane D — Watermark + Integration Reframe (grill)
+- Updated: Phase 1 Build Plan & Eng-Review Decisions
+- Updated: Video Protection & Watermark
+
+## [2026-06-14] eng-review | Phase 1 Lane D + Integration — locked A1/A2/CQ1
+- Updated: Phase 1 Build Plan & Eng-Review Decisions

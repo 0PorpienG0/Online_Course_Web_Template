@@ -18,6 +18,43 @@ pick up cold months later.
 - [ ] **Re-mint cadence optimization (D6):** per-beat re-mint is the Phase-1 choice; switch to a
   near-expiry re-mint in Phase 4. Make the tunables (`BEAT`/`MAX_INTERVAL`/`TTL`) env-overridable.
 
+- [ ] **Mid-session 500 `misconfigured` → distinct terminal status (not infinite reconnect).**
+  - **Surfaced by:** `/plan-eng-review phase 1 lane d + integration` (2026-06-14), Architecture A2 follow-up.
+  - **What:** `beatNow` folds any non-401/403 non-ok heartbeat body into `handleNetworkError`
+    (`controller.ts:204-224`), so a `500 {reason:"misconfigured"}` arriving *mid-playback* loops
+    "reconnecting" with backoff forever instead of surfacing a terminal "unavailable" state.
+  - **Why deferred:** Bunny env is set once at deploy, so a mid-session config failure is rare; the
+    A1/A2 mint-bootstrap already handles the common no-creds 500 cleanly at load. Building this now
+    would expand the blast radius into Lane C's tested controller (101 Vitest paths) for a rare edge.
+  - **Where to start:** add an `"unavailable"` `ProtectionStatus`; map a parsed `reason:"misconfigured"`
+    body to it (terminal, no retry), mirroring the 403→"ended" terminal branch. Add a controller test.
+  - **Depends on:** nothing; isolated to `controller.ts` + its test.
+
+## Lane D — reframed: combined with hermetic Integration (grill 2026-06-14)
+
+Lane D ("watermark, DOM only") was **collapsed into the hermetic half of Integration** — the
+parallelism rationale that justified splitting them died once B/C/E landed. Build-ready decisions
+(scope, fail-closed gate, seeded drift, branch/swap, `<CoursePlayer>` assembly, resume/speed) live in
+[2026-06-14-lane-d-watermark-grill.md](raw/docs/plan-eng-reviews/phase-1/2026-06-14-lane-d-watermark-grill.md).
+Not yet built. Branches `features/player` off `features/video-protect`.
+
+- [ ] **The Bunny-creds deferrals below now also gate the player's *real-playback* close** — the
+  combined effort proves the overlay + assembly + fail-closed + resume hermetically, but actual
+  streaming still needs the live half (C1 spike, flow 5, DP4) from the section below.
+
+- [ ] **Canvas-burn forensic watermark (D-UI-5).** The DOM `WatermarkOverlay` is strippable — devtools
+  node-delete, native fullscreen, PiP, download, and **AirPlay/Chromecast** all bypass it (the raw
+  stream goes to the TV without the page's overlay). Only burning the mark into the pixels fixes the
+  whole class: composite each frame to a `<canvas>`, paint the identity/drift mark, `captureStream()` →
+  play that stream in the visible `<video>` (audio via WebAudio `MediaElementSource → MediaStreamDestination`).
+  - **Surfaced by:** `/grill-me` + `/plan-eng-review` (2026-06-14), D-UI-5 / D7.
+  - **Why deferred:** per-frame compositing has CPU/battery cost + audio-sync work; the DOM overlay
+    deters honest users, enough for the demo.
+  - **Where to start:** prototype the canvas pipeline behind a flag; **verify the AirPlay/Cast path
+    carries burned-in pixels** (that's the only thing that closes casting). Build before paying users —
+    forensic traceability is the wedge.
+  - **Decisions:** `raw/docs/plan-eng-reviews/phase-1/2026-06-14-lane-d-watermark-grill.md` (D-UI section).
+
 ## Lane C operational (from blast radius)
 
 - [ ] **Bunny allowed-referrer:** allow `localhost` during the C1 spike; re-set to the Vercel
