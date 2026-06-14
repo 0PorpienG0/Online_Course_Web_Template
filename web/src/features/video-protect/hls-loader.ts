@@ -53,17 +53,67 @@ function buildTokenLoaderClass(
      * We rewrite `context.url` before delegating — reading `ref.current` fresh
      * here (not captured at construction time) so a token rotation is
      * transparent.
+     *
+     * CRITICAL (key loads): the tokenized URL must be on the wire, but
+     * `context.url` must be restored to the ORIGINAL value before hls.js's own
+     * callbacks run. hls.js's KeyLoader success handler looks the loaded key up
+     * by `context.url` (`this.keyUriToKeyInfo[context.url]`); if it still sees
+     * the `?token=…&expires=…` suffix the lookup misses and hls.js throws
+     * "after key load, decryptdata unset or changed", leaving every AES-128
+     * segment undecryptable (black frame). Restoring the URL in the terminal
+     * callbacks keeps hls.js's bookkeeping keyed on the canonical URI while the
+     * actual fetch still carries the token. Playlist/segment loads don't do this
+     * lookup, but restoring for them too is harmless and keeps the loader honest.
      */
     load(
       context: LoaderContext,
       config: LoaderConfiguration,
       callbacks: LoaderCallbacks<LoaderContext>,
     ): void {
-      // Overwrite the URL with the current token appended. This is a shallow
-      // property write on the context object; hls.js owns the object so we
-      // don't need to clone it.
-      context.url = appendToken(context.url, ref);
-      this.inner.load(context, config, callbacks);
+      const originalUrl = context.url;
+      const tokenizedUrl = appendToken(originalUrl, ref);
+
+      // No token yet (ref empty) → nothing to rewrite/restore; pass through.
+      if (tokenizedUrl === originalUrl) {
+        this.inner.load(context, config, callbacks);
+        return;
+      }
+
+      // Put the tokenized URL on the wire (shallow write — hls.js owns the
+      // object). Restore it to the original before any terminal callback so
+      // hls.js never sees the token suffix in its post-load bookkeeping.
+      context.url = tokenizedUrl;
+      let restored = false;
+      const restore = (): void => {
+        if (!restored) {
+          context.url = originalUrl;
+          restored = true;
+        }
+      };
+
+      const wrapped: LoaderCallbacks<LoaderContext> = {
+        ...callbacks,
+        onSuccess: (response, stats, ctx, networkDetails) => {
+          restore();
+          callbacks.onSuccess(response, stats, ctx, networkDetails);
+        },
+        onError: (error, ctx, networkDetails, stats) => {
+          restore();
+          callbacks.onError(error, ctx, networkDetails, stats);
+        },
+        onTimeout: (stats, ctx, networkDetails) => {
+          restore();
+          callbacks.onTimeout(stats, ctx, networkDetails);
+        },
+      };
+      if (callbacks.onAbort) {
+        wrapped.onAbort = (stats, ctx, networkDetails) => {
+          restore();
+          callbacks.onAbort?.(stats, ctx, networkDetails);
+        };
+      }
+
+      this.inner.load(context, config, wrapped);
     }
 
     abort(): void {
