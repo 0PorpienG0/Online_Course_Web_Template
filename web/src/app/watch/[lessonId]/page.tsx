@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
-import { PlayerMock, maskedSampleId } from "@/features/course-site/player-mock";
+import { CoursePlayer } from "@/features/player/course-player";
+import { maskedSampleId } from "@/features/player/identity";
 import { SiteNav } from "@/features/marketing/site-nav";
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import {
@@ -105,7 +106,14 @@ export default async function WatchPage({
     );
   }
 
-  // Enrolled and active -> the placeholder player with the viewer's identity.
+  // Fetch the resume point (not part of EnrollmentRow; the shared gate type
+  // does not carry it — read it alongside with a narrow select).
+  const resumeRow = await prisma.enrollment.findUnique({
+    where: { id: access.enrollment.id },
+    select: { lastPositionSeconds: true },
+  });
+
+  // Enrolled and active -> the real player with the viewer's identity.
   return (
     <WatchShell>
       <div className="mb-4">
@@ -116,11 +124,13 @@ export default async function WatchPage({
           ← {lesson.course.title}
         </Link>
       </div>
-      <PlayerMock
+      <CoursePlayer
+        lessonId={lessonId}
         name={guard.user.name || guard.user.email}
         email={guard.user.email}
         maskedId={maskedSampleId(guard.user.email)}
-        lessonTitle={lesson.title}
+        seed={guard.session.id}
+        initialPositionSeconds={resumeRow?.lastPositionSeconds ?? 0}
       />
     </WatchShell>
   );
