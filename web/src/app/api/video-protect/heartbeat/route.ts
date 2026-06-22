@@ -1,7 +1,12 @@
 // C3 — Heartbeat route: credits watch time and re-mints a Bunny CDN token.
 //
 // POST /api/video-protect/heartbeat
-// Body: { lessonId: string }
+// Body: { lessonId: string, paused?: boolean }
+//
+// `paused: true` marks the final beat fired when the video pauses. It credits
+// the partial seconds since the last beat as usual, but resets lastBeatAt to
+// null so the next (resume) beat credits 0 — the idle pause gap is never
+// counted. See applyHeartbeat for the mechanics.
 //
 // Four outcomes ordered 401-before-credit, credit-before-cap (CC-1):
 //   401 { ok:false }                          — no/revoked session (no credit)
@@ -35,6 +40,7 @@ export async function POST(request: Request): Promise<Response> {
 
   // 2. Parse body.
   let lessonId: string;
+  let paused = false;
   try {
     const body = await request.json();
     if (!body || typeof body.lessonId !== "string") {
@@ -44,6 +50,7 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
     lessonId = body.lessonId;
+    paused = body.paused === true;
   } catch {
     return Response.json(
       { ok: false, reason: "bad_request" },
@@ -87,6 +94,7 @@ export async function POST(request: Request): Promise<Response> {
       lastBeatAt,
     },
     new Date(),
+    paused,
   );
 
   // The seconds this beat adds (already clamped by applyHeartbeat).

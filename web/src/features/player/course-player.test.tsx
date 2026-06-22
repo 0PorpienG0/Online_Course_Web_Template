@@ -42,7 +42,8 @@ let _latestStatusCallback: ((s: string) => void) | undefined;
 // Mock: controller
 // ---------------------------------------------------------------------------
 
-const mockControllerStart = vi.fn();
+const mockControllerBeatNow = vi.fn();
+const mockControllerAccessCheck = vi.fn();
 const mockControllerStop = vi.fn();
 const mockControllerAttach = vi.fn(() => vi.fn());
 
@@ -51,11 +52,12 @@ vi.mock("@/features/video-protect/controller", () => ({
     (deps: { onStatusChange?: (s: string) => void }) => {
       _latestStatusCallback = deps.onStatusChange;
       return {
-        start: mockControllerStart,
         stop: mockControllerStop,
         attach: mockControllerAttach,
-        beatNow: vi.fn(),
+        beatNow: mockControllerBeatNow,
+        accessCheck: mockControllerAccessCheck,
         onPlay: vi.fn(),
+        onPause: vi.fn(),
         onVisible: vi.fn(),
         getStatus: vi.fn(() => "idle"),
       };
@@ -173,7 +175,8 @@ function mintFailResponse(
 
 beforeEach(() => {
   setupMatchMedia();
-  mockControllerStart.mockClear();
+  mockControllerBeatNow.mockClear();
+  mockControllerAccessCheck.mockClear();
   mockControllerStop.mockClear();
   mockControllerAttach.mockClear();
   mockControllerAttach.mockReturnValue(vi.fn());
@@ -334,12 +337,17 @@ describe("CoursePlayer — mint-bootstrap success (CP3)", () => {
     expect(mockHlsLoadSource).toHaveBeenCalledWith(hlsUrl);
   });
 
-  it("starts the protection controller after successful mint", async () => {
+  it("fires one immediate access beat after successful mint (no interval armed at mount)", async () => {
     global.fetch = vi.fn(() => Promise.resolve(mintOkResponse()));
 
     await renderAndWaitForBootstrap();
 
-    expect(mockControllerStart).toHaveBeenCalledTimes(1);
+    // Mount confirms access with a single accessCheck() (resets the server clock
+    // so the idle gap before the first play isn't counted); the interval is armed
+    // only by the play event (via attach), never at mount — that was the drain bug.
+    expect(mockControllerAccessCheck).toHaveBeenCalledTimes(1);
+    // And NOT a normal beatNow() — that would advance the watch clock at mount.
+    expect(mockControllerBeatNow).not.toHaveBeenCalled();
   });
 
   it("attaches the controller to a video element", async () => {
@@ -441,17 +449,18 @@ describe("CoursePlayer — bootstrap failure (CP4)", () => {
     });
   });
 
-  it("bootstrap failure does NOT start the controller", async () => {
+  it("bootstrap failure does NOT beat the controller", async () => {
     global.fetch = vi.fn(() => Promise.resolve(mintFailResponse(500)));
 
     await renderAndWaitForBootstrap(VALID_PROPS, false);
 
-    // Small delay to ensure no async continuation started the controller.
+    // Small delay to ensure no async continuation beat the controller.
     await act(async () => {
       await Promise.resolve();
     });
 
-    expect(mockControllerStart).not.toHaveBeenCalled();
+    expect(mockControllerAccessCheck).not.toHaveBeenCalled();
+    expect(mockControllerBeatNow).not.toHaveBeenCalled();
   });
 
   it("bootstrap failure does NOT call hls.loadSource", async () => {

@@ -25,7 +25,7 @@
 //   Mount → POST /api/video-protect/mint → on 200:
 //     createTokenRef → createTokenLoaderConfig → new Hls({ loader }) →
 //     hls.loadSource(hlsUrl) → hls.attachMedia(video) →
-//     createProtectionController → controller.attach(video) → controller.start()
+//     createProtectionController → controller.attach(video) → controller.accessCheck()
 //   On non-200: render terminal message + keep overlay over static poster.
 //
 // Resume: on loadedmetadata → seek to initialPositionSeconds (if > 0 and not near end).
@@ -432,14 +432,19 @@ export function CoursePlayer({
       });
       controllerInstance = controller;
       detachController = controller.attach(video);
-      controller.start();
-      // Fire one immediate heartbeat so access is confirmed (status → "ok")
-      // right away. Without it, status stays "idle" until the first interval
-      // beat (BEAT_SECONDS away) and the play button — gated on status==="ok" —
-      // is disabled the whole time, so the player looks broken (black box, no
-      // way to start). start() only arms the interval; onPlay/onVisible can't
-      // help here because the play event can't fire while the button is locked.
-      void controller.beatNow();
+      // Fire one access-check beat so access is confirmed (status → "ok") right
+      // away. Without it, status stays "idle" and the play button — gated on
+      // status==="ok" — is disabled, so the player looks broken (black box, no
+      // way to start). accessCheck() resets the server clock to null instead of
+      // advancing it to now, so the idle gap between mount and the first play is
+      // never credited (the first play beat then hits the lastBeatAt==null →
+      // credit 0 path). It still retries/surfaces "reconnecting" on error.
+      //
+      // We deliberately do NOT arm the heartbeat interval here. The interval is
+      // play-driven: attach() wires the `play` event → onPlay (which arms it)
+      // and `pause` → onPause (which tears it down). Arming it at mount is what
+      // used to drain watch time before playback ever started.
+      void controller.accessCheck();
     }
 
     void bootstrap();

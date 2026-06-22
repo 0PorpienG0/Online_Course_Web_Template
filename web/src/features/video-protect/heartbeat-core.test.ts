@@ -177,9 +177,9 @@ describe("applyHeartbeat", () => {
     expect(result.capped).toBe(true);
   });
 
-  // ── lastBeatAt always set to now ──────────────────────────────────────────
+  // ── normal beat: lastBeatAt set to now ────────────────────────────────────
 
-  it("lastBeatAt in result is always the now argument, regardless of branch", () => {
+  it("normal beat: lastBeatAt in result is the now argument, regardless of branch", () => {
     const now = new Date("2026-06-13T15:30:00.000Z");
     const r1 = applyHeartbeat({ ...base, lastBeatAt: null }, now);
     expect(r1.lastBeatAt).toBe(now);
@@ -189,5 +189,55 @@ describe("applyHeartbeat", () => {
       now,
     );
     expect(r2.lastBeatAt).toBe(now);
+  });
+
+  // ── pause beats: credit the partial, then reset the clock to null ──────────
+  // A pause beat captures the seconds watched since the last beat (so pausing
+  // can't dodge credit), but nulls lastBeatAt so the resume beat credits 0 and
+  // the idle pause gap is never counted.
+
+  it("pause beat: credits the partial delta like a normal beat but resets lastBeatAt to null", () => {
+    const lastBeat = msLater(t0, -15_000);
+    const result = applyHeartbeat(
+      { ...base, lastBeatAt: lastBeat, watchSecondsUsed: 30 },
+      t0,
+      true,
+    );
+    expect(result.watchSecondsUsed).toBe(45); // +15 partial credited
+    expect(result.lastBeatAt).toBeNull(); // clock reset for the resume beat
+    expect(result.capped).toBe(false);
+  });
+
+  it("pause beat: a long delta is still clamped to MAX_INTERVAL_SECONDS, lastBeatAt null", () => {
+    const lastBeat = msLater(t0, -3_600_000); // 1 h ago
+    const result = applyHeartbeat(
+      { ...base, lastBeatAt: lastBeat, watchSecondsUsed: 0 },
+      t0,
+      true,
+    );
+    expect(result.watchSecondsUsed).toBe(MAX_INTERVAL_SECONDS);
+    expect(result.lastBeatAt).toBeNull();
+  });
+
+  it("pause beat on a fresh session (lastBeatAt null): credits 0, lastBeatAt stays null", () => {
+    const result = applyHeartbeat(
+      { ...base, lastBeatAt: null, watchSecondsUsed: 7 },
+      t0,
+      true,
+    );
+    expect(result.watchSecondsUsed).toBe(7); // +0
+    expect(result.lastBeatAt).toBeNull();
+  });
+
+  it("pause beat: still caps when the partial credit crosses the cap", () => {
+    const lastBeat = msLater(t0, -15_000);
+    const result = applyHeartbeat(
+      { watchSecondsUsed: 115, watchCapSeconds: 120, lastBeatAt: lastBeat },
+      t0,
+      true,
+    );
+    expect(result.watchSecondsUsed).toBe(130); // partial still credited
+    expect(result.capped).toBe(true);
+    expect(result.lastBeatAt).toBeNull();
   });
 });

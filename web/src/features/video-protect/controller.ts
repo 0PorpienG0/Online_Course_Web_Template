@@ -8,8 +8,25 @@
 //   Re-mint is event-driven + interval — not interval-alone — so a
 //   pause/hidden-tab longer than the TTL doesn't 403-stall on resume.
 //   - onPlay()    → immediate beat + (re)start interval
-//   - onVisible() → immediate beat + (re)start interval
+//   - onPause()   → final best-effort pause beat + TEAR DOWN interval
+//   - onVisible() → immediate beat + (re)start interval (only when not paused)
 //   - interval    → fire every BEAT_SECONDS while playing
+//
+//   The interval's lifecycle is strictly play-driven: it is armed only by
+//   onPlay/onVisible and torn down by onPause. There is no public start(); the
+//   mount path fires a single accessCheck() beat (see below) and lets the first
+//   `play` event arm the interval. This is what makes "every BEAT_SECONDS while
+//   playing" true rather than aspirational — the old code armed the interval at
+//   mount and never gated it, so it credited watch time while paused/idle.
+//
+// Three beat kinds (resetClock × bestEffort):
+//   - normal  (beatNow / onPlay / onVisible / interval): advance the server
+//     clock to now, surface errors → reconnecting + retry.
+//   - pause   (onPause): reset the server clock to null so the resume gap isn't
+//     counted; best-effort — a paused video stays silent on network error.
+//   - access  (accessCheck, mount): reset the server clock to null so the idle
+//     gap BEFORE the first play isn't counted, but keep normal retry — the play
+//     button is gated on this beat, so a silent failure would strand the player.
 //
 // Heartbeat outcomes (Decision 3):
 //   HTTP 401            → status "loggedout", stop beating
@@ -63,19 +80,31 @@ export interface ControllerDeps {
 
 export interface ProtectionController {
   getStatus(): ProtectionStatus;
-  /** Begin the periodic heartbeat interval. */
-  start(): void;
-  /** Stop the interval and cancel any pending retry. */
+  /** Stop the interval and cancel any pending retry. Terminal. */
   stop(): void;
   /** Fire an immediate heartbeat (used by onPlay / onVisible). */
   beatNow(): Promise<void>;
+  /**
+   * Fire the mount access-check beat: confirm access (status → ok / terminal)
+   * WITHOUT advancing the watch clock. Resets the server clock to null (like a
+   * pause beat) so the first play beat credits 0 — the idle gap between mount
+   * and play is never counted. Retries on error like a normal beat: the play
+   * button is gated on this, so a silent failure would strand the player.
+   */
+  accessCheck(): Promise<void>;
   /** Fire an immediate beat and (re)start the interval. */
   onPlay(): void;
+  /**
+   * Fire a final best-effort pause beat (resets the server clock so the resume
+   * gap isn't counted) and tear down the interval. Non-terminal: onPlay/onVisible
+   * revive normally.
+   */
+  onPause(): void;
   /** Fire an immediate beat and (re)start the interval. */
   onVisible(): void;
   /**
-   * Attach to a live HTMLMediaElement: wires `play` and
-   * `document.visibilitychange` → visible events to onPlay / onVisible.
+   * Attach to a live HTMLMediaElement: wires `play` → onPlay, `pause` → onPause,
+   * and `document.visibilitychange` → visible (only re-arms when not paused).
    * Returns a detach function.
    */
   attach(media: HTMLMediaElement): () => void;
@@ -149,9 +178,25 @@ export function createProtectionController(
     }, BEAT_MS);
   }
 
-  async function beatNow(): Promise<void> {
+  // A beat has two orthogonal knobs:
+  //   resetClock — send paused:true so the server sets lastBeatAt = null (don't
+  //                advance the watch clock). Used by pause AND access beats.
+  //   bestEffort — swallow network/parse errors silently (no reconnecting, no
+  //                retry). Used by the pause beat only.
+  interface BeatOptions {
+    resetClock: boolean;
+    bestEffort: boolean;
+  }
+
+  // Public beat is always a normal beat (advance clock, retry on error).
+  function beatNow(): Promise<void> {
+    return beat({ resetClock: false, bestEffort: false });
+  }
+
+  async function beat({ resetClock, bestEffort }: BeatOptions): Promise<void> {
     // Don't beat after stop()/a terminal outcome, and don't overlap concurrent
-    // beats (e.g., onPlay fires while the interval is mid-flight).
+    // beats (e.g., onPlay fires while the interval is mid-flight). When a pause
+    // beat is skipped by this guard, the resume beat falls back to the clamp.
     if (stopped || beating) return;
     beating = true;
 
@@ -161,11 +206,14 @@ export function createProtectionController(
         response = await fetchImpl(HEARTBEAT_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ lessonId }),
+          body: JSON.stringify(
+            resetClock ? { lessonId, paused: true } : { lessonId },
+          ),
         });
       } catch {
-        // Network / fetch error → reconnecting + schedule retry.
-        handleNetworkError();
+        // Best-effort beats (pause) stay silent: don't show "reconnecting" or
+        // spin the retry loop for a paused video — resume falls back to the clamp.
+        if (!bestEffort) handleNetworkError();
         return;
       }
 
@@ -193,7 +241,7 @@ export function createProtectionController(
         body = await response.json();
       } catch {
         // Malformed response is treated the same as a network error.
-        handleNetworkError();
+        if (!bestEffort) handleNetworkError();
         return;
       }
 
@@ -221,7 +269,7 @@ export function createProtectionController(
       }
 
       // Unknown response shape — treat as a network error.
-      handleNetworkError();
+      if (!bestEffort) handleNetworkError();
     } finally {
       beating = false;
     }
@@ -261,10 +309,6 @@ export function createProtectionController(
       return status;
     },
 
-    start(): void {
-      startInterval();
-    },
-
     stop(): void {
       stopped = true;
       clearInterval_();
@@ -273,12 +317,26 @@ export function createProtectionController(
 
     beatNow,
 
+    accessCheck(): Promise<void> {
+      // Reset the clock (don't start the watch timer at mount) but keep normal
+      // error handling so a failed access check retries and surfaces reconnecting.
+      return beat({ resetClock: true, bestEffort: false });
+    },
+
     onPlay(): void {
       // Revive before the immediate beat so beatNow() isn't skipped by the
       // stopped guard (e.g. replay after a prior terminal outcome).
       stopped = false;
       beatNow().catch(() => {});
       startInterval();
+    },
+
+    onPause(): void {
+      // Fire one best-effort pause beat (credits the partial, resets the server
+      // clock to null so the resume gap isn't counted), then tear down the
+      // interval. Non-terminal: leave `stopped` false so play/visible revive.
+      beat({ resetClock: true, bestEffort: true }).catch(() => {});
+      clearInterval_();
     },
 
     onVisible(): void {
@@ -289,17 +347,23 @@ export function createProtectionController(
 
     attach(media: HTMLMediaElement): () => void {
       const handlePlay = (): void => controller.onPlay();
+      const handlePause = (): void => controller.onPause();
       const handleVisibility = (): void => {
-        if (document.visibilityState === "visible") {
+        // Only revive when the tab returns AND the video is actually playing.
+        // Returning to a tab whose video is paused must NOT re-arm the interval,
+        // or the paused-drain bug comes right back.
+        if (document.visibilityState === "visible" && !media.paused) {
           controller.onVisible();
         }
       };
 
       media.addEventListener("play", handlePlay);
+      media.addEventListener("pause", handlePause);
       document.addEventListener("visibilitychange", handleVisibility);
 
       return function detach(): void {
         media.removeEventListener("play", handlePlay);
+        media.removeEventListener("pause", handlePause);
         document.removeEventListener("visibilitychange", handleVisibility);
       };
     },

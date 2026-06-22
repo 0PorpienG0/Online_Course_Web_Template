@@ -1,9 +1,10 @@
 // C4 / TC5 (CC-5) — Protection controller tests.
 //
-// Tests use Vitest fake timers + a mocked fetch + direct onPlay/onVisible calls
-// so no real DOM events or real network I/O occurs. The test file runs in the
-// default Node environment (no jsdom pragma needed) because we drive the
-// controller through its public API (onPlay/onVisible) rather than DOM events.
+// Most tests use Vitest fake timers + a mocked fetch + direct onPlay/onVisible
+// calls so no real DOM events or real network I/O occurs (default Node env).
+// The "play-gated interval" block additionally exercises attach()'s real DOM
+// wiring via a fake media element (an EventTarget with a settable `paused`) and
+// a stubbed `document`, since that wiring is where the paused-drain bug lived.
 //
 // Test coverage:
 //   TC5 event-driven: onPlay() / onVisible() fire an immediate beat (fetch
@@ -15,6 +16,11 @@
 //     - {ok:true} → "ok" + tokenRef.current updated
 //     - capped → interval stopped (no further fetches)
 //     - 401 → interval stopped (no further fetches)
+//   Play-gated interval (regression — paused-drain bug):
+//     - paused ⇒ interval torn down (no further fetches)
+//     - resume ⇒ interval re-armed
+//     - tab becomes visible while paused ⇒ NO re-arm
+//     - mount (attach + one access beat, no play) ⇒ no interval drain
 //   Stale-closure guard: after an ok beat the ref object identity is stable
 //     and .current carries the new value.
 
@@ -54,6 +60,16 @@ function okBody(token = "tok-new", expires = 9999): object {
 
 function cappedBody(): object {
   return { ok: false, reason: "capped" };
+}
+
+/**
+ * A minimal stand-in for HTMLMediaElement: a real EventTarget (so addEventListener
+ * / dispatchEvent work in the Node env) plus a settable `paused` flag. attach()
+ * only ever reads `media.paused` and (de)registers play/pause listeners.
+ */
+type FakeMedia = EventTarget & { paused: boolean };
+function makeFakeMedia(): FakeMedia {
+  return Object.assign(new EventTarget(), { paused: true });
 }
 
 // Beat interval in milliseconds (matches controller.ts BEAT_MS = BEAT_SECONDS * 1000).
@@ -199,11 +215,8 @@ describe("C4 — client heartbeat loop", () => {
     const tokenRef = createTokenRef();
     const ctrl = createProtectionController({ lessonId: "L1", tokenRef, fetchImpl });
 
-    ctrl.start();
-    await flushMicrotasks();
-
-    // Trigger first beat via interval.
-    await vi.advanceTimersByTimeAsync(BEAT_MS);
+    // onPlay arms the interval AND fires an immediate beat (network error).
+    ctrl.onPlay();
     await flushMicrotasks();
 
     expect(ctrl.getStatus()).toBe("reconnecting");
@@ -368,6 +381,95 @@ describe("heartbeat request", () => {
       }),
     );
   });
+
+  it("onPause() POSTs a pause beat with paused:true in the body", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const tokenRef = createTokenRef();
+    const ctrl = createProtectionController({
+      lessonId: "lesson-abc",
+      tokenRef,
+      fetchImpl,
+    });
+
+    ctrl.onPause();
+    await flushMicrotasks();
+
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "/api/video-protect/heartbeat",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ lessonId: "lesson-abc", paused: true }),
+      }),
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// accessCheck — mount beat: resets the clock (paused:true) but still retries.
+// ---------------------------------------------------------------------------
+
+describe("accessCheck (mount access beat)", () => {
+  it("POSTs paused:true so the server resets the clock (idle pre-play gap isn't counted)", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const tokenRef = createTokenRef();
+    const ctrl = createProtectionController({
+      lessonId: "lesson-abc",
+      tokenRef,
+      fetchImpl,
+    });
+
+    await ctrl.accessCheck();
+
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "/api/video-protect/heartbeat",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ lessonId: "lesson-abc", paused: true }),
+      }),
+    );
+  });
+
+  it("confirms access on success → status 'ok'", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const tokenRef = createTokenRef();
+    const ctrl = createProtectionController({ lessonId: "L1", tokenRef, fetchImpl });
+
+    await ctrl.accessCheck();
+
+    expect(ctrl.getStatus()).toBe("ok");
+  });
+
+  it("does NOT arm the interval (no beats after BEAT_MS without a play event)", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const tokenRef = createTokenRef();
+    const ctrl = createProtectionController({ lessonId: "L1", tokenRef, fetchImpl });
+
+    await ctrl.accessCheck();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(BEAT_MS * 5);
+    await flushMicrotasks();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries on network error (NOT silent like a pause beat) → status 'reconnecting'", async () => {
+    const fetchImpl = makeNetworkErrorFetch();
+    const tokenRef = createTokenRef();
+    const ctrl = createProtectionController({ lessonId: "L1", tokenRef, fetchImpl });
+
+    await ctrl.accessCheck();
+
+    // The play button is gated on this beat, so a failed access check must
+    // surface "reconnecting" and schedule a retry — unlike the best-effort pause beat.
+    expect(ctrl.getStatus()).toBe("reconnecting");
+    const callsAfterFirst = fetchImpl.mock.calls.length;
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await flushMicrotasks();
+    expect(fetchImpl.mock.calls.length).toBeGreaterThan(callsAfterFirst);
+
+    ctrl.stop();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -380,14 +482,18 @@ describe("stop()", () => {
     const tokenRef = createTokenRef();
     const ctrl = createProtectionController({ lessonId: "L1", tokenRef, fetchImpl });
 
-    ctrl.start();
+    // onPlay arms the interval and fires one immediate beat; stop() then cancels
+    // the interval so no further beats fire.
+    ctrl.onPlay();
     ctrl.stop();
+    await flushMicrotasks();
+    const callsAfterStop = fetchImpl.mock.calls.length; // the single immediate beat
 
     await vi.advanceTimersByTimeAsync(BEAT_MS * 5);
     await flushMicrotasks();
 
-    // No beats should have fired (interval cancelled before first tick).
-    expect(fetchImpl).not.toHaveBeenCalled();
+    // No further beats — the interval was cancelled by stop().
+    expect(fetchImpl.mock.calls.length).toBe(callsAfterStop);
   });
 
   it("stop() prevents a later erroring beat from resurrecting the retry loop", async () => {
@@ -395,7 +501,6 @@ describe("stop()", () => {
     const tokenRef = createTokenRef();
     const ctrl = createProtectionController({ lessonId: "L1", tokenRef, fetchImpl });
 
-    ctrl.start();
     ctrl.stop();
 
     // A beat issued after stop() must be a no-op: no fetch, no scheduled retry.
@@ -405,5 +510,146 @@ describe("stop()", () => {
     await flushMicrotasks();
 
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Play-gated interval — regression tests for the paused-drain bug.
+//
+// These drive attach()'s real DOM wiring: play/pause events on a fake media
+// element and visibilitychange on a stubbed document. The bug was that the
+// interval, once armed, beat every BEAT_MS whether or not the video was playing.
+// ---------------------------------------------------------------------------
+
+describe("play-gated interval (attach + DOM events)", () => {
+  let fakeDoc: EventTarget & { visibilityState: string };
+
+  beforeEach(() => {
+    fakeDoc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("document", fakeDoc);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function attachController(fetchImpl: Mock & FetchFn, media: FakeMedia) {
+    const tokenRef = createTokenRef();
+    const ctrl = createProtectionController({ lessonId: "L1", tokenRef, fetchImpl });
+    const detach = ctrl.attach(media as unknown as HTMLMediaElement);
+    return { ctrl, detach };
+  }
+
+  it("pause tears down the interval — no further beats while paused (the bug)", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const media = makeFakeMedia();
+    const { detach } = attachController(fetchImpl, media);
+
+    // Play: arms interval + immediate beat.
+    media.paused = false;
+    media.dispatchEvent(new Event("play"));
+    await flushMicrotasks();
+    // One interval tick beats again.
+    await vi.advanceTimersByTimeAsync(BEAT_MS);
+    await flushMicrotasks();
+    expect(fetchImpl.mock.calls.length).toBe(2);
+
+    // Pause: one final pause beat, then the interval is torn down.
+    media.paused = true;
+    media.dispatchEvent(new Event("pause"));
+    await flushMicrotasks();
+    const callsAfterPause = fetchImpl.mock.calls.length; // 3 (2 + pause beat)
+
+    // Advance many intervals — NO further beats. This is the regression.
+    await vi.advanceTimersByTimeAsync(BEAT_MS * 5);
+    await flushMicrotasks();
+    expect(fetchImpl.mock.calls.length).toBe(callsAfterPause);
+
+    detach();
+  });
+
+  it("the pause beat carries paused:true", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const media = makeFakeMedia();
+    const { detach } = attachController(fetchImpl, media);
+
+    media.paused = false;
+    media.dispatchEvent(new Event("play"));
+    await flushMicrotasks();
+
+    media.paused = true;
+    media.dispatchEvent(new Event("pause"));
+    await flushMicrotasks();
+
+    expect(fetchImpl).toHaveBeenLastCalledWith(
+      "/api/video-protect/heartbeat",
+      expect.objectContaining({
+        body: JSON.stringify({ lessonId: "L1", paused: true }),
+      }),
+    );
+
+    detach();
+  });
+
+  it("resume after pause re-arms the interval", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const media = makeFakeMedia();
+    const { detach } = attachController(fetchImpl, media);
+
+    media.paused = false;
+    media.dispatchEvent(new Event("play"));
+    await flushMicrotasks();
+
+    media.paused = true;
+    media.dispatchEvent(new Event("pause"));
+    await flushMicrotasks();
+
+    // Resume.
+    media.paused = false;
+    media.dispatchEvent(new Event("play"));
+    await flushMicrotasks();
+    const callsAfterResume = fetchImpl.mock.calls.length;
+
+    // The interval beats again after resume.
+    await vi.advanceTimersByTimeAsync(BEAT_MS);
+    await flushMicrotasks();
+    expect(fetchImpl.mock.calls.length).toBe(callsAfterResume + 1);
+
+    detach();
+  });
+
+  it("tab becomes visible while the video is PAUSED → does NOT re-arm the interval", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const media = makeFakeMedia(); // paused = true
+    const { detach } = attachController(fetchImpl, media);
+
+    // Tab returns to foreground, but the video is paused.
+    fakeDoc.visibilityState = "visible";
+    fakeDoc.dispatchEvent(new Event("visibilitychange"));
+    await flushMicrotasks();
+
+    // No beat, and no interval armed.
+    await vi.advanceTimersByTimeAsync(BEAT_MS * 3);
+    await flushMicrotasks();
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    detach();
+  });
+
+  it("mount (attach + one access beat, no play event) does not drain via the interval", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const media = makeFakeMedia(); // paused = true, as at mount
+    const { ctrl, detach } = attachController(fetchImpl, media);
+
+    // The mount path fires a single accessCheck() for the access check.
+    await ctrl.accessCheck();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    // Without a play event, the interval is never armed — no drain.
+    await vi.advanceTimersByTimeAsync(BEAT_MS * 5);
+    await flushMicrotasks();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    detach();
   });
 });
