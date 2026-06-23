@@ -128,3 +128,17 @@
     @apply font-sans;
   }
 }
+
+/* Player center "action flash" — the glyph of the action just taken (play /
+   pause / seek) scales up and fades out. Used by CenterControls; gated off when
+   prefers-reduced-motion is set (the component applies a static style instead). */
+@keyframes player-action-flash {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.8);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
