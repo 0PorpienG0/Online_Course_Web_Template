@@ -2,9 +2,11 @@
 
 // Lane D — presentational watermark overlay.
 //
-// Renders a single absolutely-positioned identity block over the video frame.
-// Drifts every ~4–6 s to a new position derived from a seeded PRNG (drift.ts)
-// so the movement pattern is unique per session — aiding forensic traceability.
+// Chrome: "Broadcast, remixed" (approved 2026-06-22). The watermark leans into
+// the watermark-as-product wedge: a tiled identity MESH covers the whole frame
+// (constant, hard to crop out) plus a solid identity BADGE that DRIFTS every
+// ~4–6 s to a new seeded-PRNG position (drift.ts) so the motion path is unique
+// per session — aiding forensic traceability.
 //
 // Readiness contract (fail-closed):
 //   • onReady() is called exactly once after mount when identity props are
@@ -57,6 +59,48 @@ export interface WatermarkOverlayProps {
 // that make each move look different in size and direction.
 // ---------------------------------------------------------------------------
 const DRIFT_INTERVAL_MS = 5000;
+
+// ---------------------------------------------------------------------------
+// Mesh layout — a fixed grid of tiled identity labels. Offsetting every other
+// row by half a cell gives the classic brick/diamond mesh that resists simple
+// crop-and-reupload. Positions are deterministic (no randomness) so the mesh is
+// stable across renders; only the badge drifts.
+// ---------------------------------------------------------------------------
+const MESH_ROWS = 5;
+const MESH_COLS = 4;
+
+interface MeshTile {
+  left: number; // % of frame width
+  top: number; // % of frame height
+}
+
+function buildMeshTiles(): MeshTile[] {
+  const tiles: MeshTile[] = [];
+  for (let r = 0; r < MESH_ROWS; r++) {
+    const rowTop = 8 + (r * 84) / (MESH_ROWS - 1); // 8%..92%
+    const rowOffset = r % 2 === 0 ? 0 : 100 / MESH_COLS / 2;
+    for (let c = 0; c < MESH_COLS; c++) {
+      const left = rowOffset + (c * 100) / MESH_COLS + 3;
+      tiles.push({ left, top: rowTop });
+    }
+  }
+  return tiles;
+}
+
+/** Mesh layout is constant — compute once at module load. */
+const MESH_TILES = buildMeshTiles();
+
+/** First letters of up to two name words, e.g. "Sarah Chen" → "SC". */
+function initialsOf(name: string, email: string): string {
+  const source = name.trim() || email.trim();
+  const letters = source
+    .split(/\s+/)
+    .map((w) => w[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("");
+  return (letters || source[0] || "?").toUpperCase();
+}
 
 // ---------------------------------------------------------------------------
 // Component
@@ -121,7 +165,7 @@ export function WatermarkOverlay({
     return null;
   }
 
-  // Compute current position.
+  // Compute current badge drift position.
   const pos = driftPosition(seed, step);
 
   // Respect prefers-reduced-motion: keep the repositioning (security) but
@@ -132,43 +176,63 @@ export function WatermarkOverlay({
 
   const transition = prefersReducedMotion ? "none" : "transform 0.8s ease";
 
-  // We use `left` + `top` as percentage anchors and then fine-tune with
-  // `transform: translate(...)`. Using `left`/`top` for the coarse position
-  // avoids the overlay starting at 0,0 during the first paint before the
-  // initial step renders, while keeping the GPU-accelerated translate for
-  // smooth motion on subsequent steps.
-  //
-  // Practical note: left=0, top=0 + translate(xPct%, yPct%) gives the same
-  // visual result as left=xPct%, top=yPct%, but the translate form benefits
-  // from GPU compositing and does not trigger layout.
-  const style: React.CSSProperties = {
+  // Badge drift: `left`/`top` give the coarse anchor (avoids a 0,0 flash on the
+  // first paint) and `transform: translate(...)` does the GPU-friendly motion.
+  const badgeStyle: React.CSSProperties = {
     position: "absolute",
     left: `${DRIFT_X_MIN}%`,
     top: `${DRIFT_Y_MIN}%`,
     transform: `translate(${pos.xPct.toFixed(2)}%, ${pos.yPct.toFixed(2)}%)`,
     transition,
-    // Pointer events disabled so the watermark never interferes with controls.
-    pointerEvents: "none",
-    // Ensure the block is always on top of other absolutely-positioned children.
-    zIndex: 10,
   };
 
+  const meshLabel = `${name}${name && maskedId ? " · " : ""}${maskedId}`;
+  const initials = initialsOf(name, email);
+
+  // Wrapper carries data-testid="watermark" and contains BOTH layers, so its
+  // text content includes name, email, and maskedId (E2E + unit contract).
+  // Whole overlay is pointer-events:none so it never blocks the controls.
   return (
     <div
       data-testid="watermark"
-      style={style}
-      className="rounded-md bg-background/70 px-2 py-1 text-right text-[0.7rem] leading-tight text-muted-foreground backdrop-blur select-none"
       aria-hidden // Decorative — screen readers don't need to announce position shifts.
+      className="pointer-events-none absolute inset-0 select-none overflow-hidden"
+      style={{ zIndex: 10 }}
     >
-      {/* Primary identity line: name · email */}
-      <span>
-        {name}
-        {name && email ? " · " : ""}
-        {email}
-      </span>
-      {/* Masked sample ID on a second line */}
-      <br />
-      <span>{maskedId}</span>
+      {/* ---- Tiled identity mesh (constant coverage) ---- */}
+      <div className="absolute inset-0">
+        {MESH_TILES.map((tile, i) => (
+          <span
+            key={i}
+            className="absolute whitespace-nowrap text-[12px] font-semibold tracking-[0.05em] text-white/[0.06]"
+            style={{
+              left: `${tile.left}%`,
+              top: `${tile.top}%`,
+              transform: "rotate(-20deg)",
+            }}
+          >
+            {meshLabel}
+          </span>
+        ))}
+      </div>
+
+      {/* ---- Solid identity badge (drifts) ---- single horizontal row per the
+          mockup: [avatar] name maskedId. Email is kept in the DOM (sr-only) so
+          the watermark's text content still carries it for the forensic / test
+          contract, without adding a second visible line. */}
+      <div style={badgeStyle}>
+        <div className="flex items-center gap-2 rounded-lg border border-white/[0.14] bg-[#0a0c10]/[0.62] px-[11px] py-[6px] text-[12px] leading-none text-[#eef0f4] backdrop-blur">
+          <span className="grid size-5 place-items-center rounded-md bg-[#ff3b30] text-[11px] font-extrabold text-white">
+            {initials}
+          </span>
+          <span>{name || email}</span>
+          <span className="tracking-[0.03em] text-[#ff8a82] tabular-nums">
+            {maskedId}
+          </span>
+          {/* Email retained for traceability + test contract, visually hidden. */}
+          {name && email ? <span className="sr-only">{email}</span> : null}
+        </div>
+      </div>
     </div>
   );
 }

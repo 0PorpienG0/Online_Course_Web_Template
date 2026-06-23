@@ -18,7 +18,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import React from "react";
-import { ControlBar } from "./control-bar";
+import { ControlBar, type QualityLevel } from "./control-bar";
 import type { PlayerControlsState, PlayerControls } from "./use-player-controls";
 import type { UseFullscreenResult } from "./use-fullscreen";
 
@@ -74,17 +74,31 @@ function buildFullscreen(overrides: Partial<UseFullscreenResult> = {}): UseFulls
 function renderBar(opts: {
   state?: Partial<PlayerControlsState>;
   controls?: Partial<PlayerControls>;
+  onSkip?: (seconds: number) => void;
+  skipSeconds?: number;
+  onSkipSecondsChange?: (seconds: number) => void;
   fullscreen?: Partial<UseFullscreenResult>;
   canPlay?: boolean;
   playbackRate?: number;
   onPlaybackRateChange?: (rate: number) => void;
+  qualityLevels?: QualityLevel[];
+  currentQuality?: number;
+  onQualityChange?: (level: number) => void;
+  activeQuality?: number;
 } = {}) {
   const controls = buildControls(opts.controls);
+  const onSkip = opts.onSkip ?? vi.fn();
+  const skipSeconds = opts.skipSeconds ?? 10;
+  const onSkipSecondsChange = opts.onSkipSecondsChange ?? vi.fn();
   const fullscreen = buildFullscreen(opts.fullscreen);
   const state = buildState(opts.state);
   const canPlay = opts.canPlay ?? true;
   const playbackRate = opts.playbackRate ?? 1;
   const onPlaybackRateChange = opts.onPlaybackRateChange ?? vi.fn();
+  const qualityLevels = opts.qualityLevels ?? [];
+  const currentQuality = opts.currentQuality ?? -1;
+  const onQualityChange = opts.onQualityChange ?? vi.fn();
+  const activeQuality = opts.activeQuality ?? -1;
   const videoRef = buildVideoRef();
 
   const { rerender, ...rest } = render(
@@ -92,14 +106,31 @@ function renderBar(opts: {
       videoRef={videoRef}
       state={state}
       controls={controls}
+      onSkip={onSkip}
+      skipSeconds={skipSeconds}
+      onSkipSecondsChange={onSkipSecondsChange}
       fullscreen={fullscreen}
       canPlay={canPlay}
       playbackRate={playbackRate}
       onPlaybackRateChange={onPlaybackRateChange}
+      qualityLevels={qualityLevels}
+      currentQuality={currentQuality}
+      onQualityChange={onQualityChange}
+      activeQuality={activeQuality}
     />,
   );
 
-  return { controls, fullscreen, state, rerender, onPlaybackRateChange, ...rest };
+  return {
+    controls,
+    onSkip,
+    onSkipSecondsChange,
+    fullscreen,
+    state,
+    rerender,
+    onPlaybackRateChange,
+    onQualityChange,
+    ...rest,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -244,6 +275,14 @@ describe("ControlBar — volume slider (CB3)", () => {
 // ===========================================================================
 
 describe("ControlBar — speed control (CB4)", () => {
+  // The rich speed panel is rendered TWICE while open — once as the desktop
+  // popover (`hidden sm:block`) and once as the mobile bottom-sheet (`sm:hidden`).
+  // jsdom ignores those CSS visibility classes, so every control exists twice.
+  // We open via the pill and assert on the first copy (the desktop popover).
+  function openPanel() {
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+  }
+
   it("shows a pill button with the current rate label (e.g. '1×')", () => {
     renderBar({ playbackRate: 1 });
     expect(screen.getByRole("button", { name: /^speed$/i })).toBeInTheDocument();
@@ -256,58 +295,99 @@ describe("ControlBar — speed control (CB4)", () => {
     expect(pill.textContent).toContain("1.5×");
   });
 
-  it("popover is closed initially (speed option buttons not visible)", () => {
+  it("panel is closed initially (the speed slider is not rendered)", () => {
     renderBar({ playbackRate: 1 });
+    expect(screen.queryAllByRole("slider", { name: "Playback speed" })).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Set speed to 1.25" })).toBeNull();
+  });
+
+  it("opens the rich panel (slider + preset chips) when the pill is clicked", () => {
+    renderBar({ playbackRate: 1 });
+    openPanel();
+    // Slider present (one per responsive container).
+    expect(
+      screen.getAllByRole("slider", { name: "Playback speed" }).length,
+    ).toBeGreaterThanOrEqual(1);
+    // The five preset chips — and crucially NOT the removed 0.5 option.
+    for (const value of ["1", "1.25", "1.5", "2", "3"]) {
+      expect(
+        screen.getAllByRole("button", { name: `Set speed to ${value}` }).length,
+      ).toBeGreaterThanOrEqual(1);
+    }
     expect(screen.queryByRole("button", { name: "Set speed to 0.5" })).toBeNull();
   });
 
-  it("opens the popover when the pill is clicked", () => {
+  it("renders the rate readout with two decimals", () => {
+    renderBar({ playbackRate: 1.5 });
+    openPanel();
+    expect(screen.getAllByText("1.50x").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("shows the 'Normal' caption only at 1.0×", () => {
     renderBar({ playbackRate: 1 });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
-    expect(screen.getByRole("button", { name: "Set speed to 0.5" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Set speed to 1" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Set speed to 1.25" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Set speed to 1.5" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Set speed to 2" })).toBeInTheDocument();
+    openPanel();
+    expect(screen.getAllByText("Normal").length).toBeGreaterThanOrEqual(1);
+
+    cleanup();
+    renderBar({ playbackRate: 1.5 });
+    openPanel();
+    expect(screen.queryByText("Normal")).toBeNull();
   });
 
-  it("marks the current rate option as aria-pressed=true", () => {
+  it("marks only the exactly-matching preset chip as aria-pressed", () => {
     renderBar({ playbackRate: 1.25 });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
-
-    const pressed125 = screen.getByRole("button", { name: "Set speed to 1.25" });
-    expect(pressed125).toHaveAttribute("aria-pressed", "true");
-
-    const pressed1 = screen.getByRole("button", { name: "Set speed to 1" });
-    expect(pressed1).toHaveAttribute("aria-pressed", "false");
+    openPanel();
+    for (const chip of screen.getAllByRole("button", { name: "Set speed to 1.25" })) {
+      expect(chip).toHaveAttribute("aria-pressed", "true");
+    }
+    for (const chip of screen.getAllByRole("button", { name: "Set speed to 1" })) {
+      expect(chip).toHaveAttribute("aria-pressed", "false");
+    }
   });
 
-  it("calls onPlaybackRateChange and closes the popover when an option is selected", () => {
+  it("highlights no chip when the rate is a non-preset value", () => {
+    renderBar({ playbackRate: 1.35 });
+    openPanel();
+    const pressed = screen
+      .getAllByRole("button", { name: /^Set speed to / })
+      .filter((b) => b.getAttribute("aria-pressed") === "true");
+    expect(pressed).toHaveLength(0);
+  });
+
+  it("calls onPlaybackRateChange with the preset and closes the panel", () => {
     const onPlaybackRateChange = vi.fn();
     renderBar({ playbackRate: 1, onPlaybackRateChange });
+    openPanel();
 
-    // Open.
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
-    expect(screen.getByRole("button", { name: "Set speed to 1.5" })).toBeInTheDocument();
-
-    // Select 1.5.
-    fireEvent.click(screen.getByRole("button", { name: "Set speed to 1.5" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Set speed to 1.5" })[0]);
 
     expect(onPlaybackRateChange).toHaveBeenCalledTimes(1);
     expect(onPlaybackRateChange).toHaveBeenCalledWith(1.5);
-
-    // Popover should be closed.
     expect(screen.queryByRole("button", { name: "Set speed to 1.5" })).toBeNull();
   });
 
-  it("closes the popover when clicking the pill a second time", () => {
+  it("calls onPlaybackRateChange when the slider is dragged", () => {
+    const onPlaybackRateChange = vi.fn();
+    renderBar({ playbackRate: 1, onPlaybackRateChange });
+    openPanel();
+
+    const slider = screen.getAllByRole("slider", { name: "Playback speed" })[0];
+    fireEvent.change(slider, { target: { value: "1.35" } });
+    expect(onPlaybackRateChange).toHaveBeenCalledWith(1.35);
+  });
+
+  // The −/+ steppers were dropped in the "hairline glass" redesign
+  // (slider handles fine adjustment); no stepper buttons to test.
+
+  it("closes the panel when clicking the pill a second time", () => {
     renderBar({ playbackRate: 1 });
+    openPanel();
+    expect(
+      screen.getAllByRole("slider", { name: "Playback speed" }).length,
+    ).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
-    expect(screen.getByRole("button", { name: "Set speed to 1" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
-    expect(screen.queryByRole("button", { name: "Set speed to 1" })).toBeNull();
+    expect(screen.queryAllByRole("slider", { name: "Playback speed" })).toHaveLength(0);
   });
 });
 
@@ -338,5 +418,324 @@ describe("ControlBar — fullscreen button (CB5)", () => {
     renderBar({ fullscreen: { isFullscreen: true, toggle } });
     fireEvent.click(screen.getByRole("button", { name: "Exit fullscreen" }));
     expect(toggle).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ===========================================================================
+// CB6 — Transport order (play · back · forward) + skip routing
+// ===========================================================================
+
+describe("ControlBar — transport order (CB6)", () => {
+  it("renders play before back before forward", () => {
+    renderBar({ state: { isPlaying: false } });
+    const labels = screen
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label"));
+    const playIdx = labels.indexOf("Play");
+    const backIdx = labels.indexOf("Back 10 seconds");
+    const fwdIdx = labels.indexOf("Forward 10 seconds");
+    expect(playIdx).toBeGreaterThanOrEqual(0);
+    expect(playIdx).toBeLessThan(backIdx);
+    expect(backIdx).toBeLessThan(fwdIdx);
+  });
+
+  it("Back routes through onSkip(-skipSeconds), not controls.seekBy (so the flash fires)", () => {
+    const onSkip = vi.fn();
+    const seekBy = vi.fn();
+    renderBar({ onSkip, controls: { seekBy } });
+    fireEvent.click(screen.getByRole("button", { name: "Back 10 seconds" }));
+    expect(onSkip).toHaveBeenCalledWith(-10);
+    expect(seekBy).not.toHaveBeenCalled();
+  });
+
+  it("Forward routes through onSkip(skipSeconds)", () => {
+    const onSkip = vi.fn();
+    renderBar({ onSkip });
+    fireEvent.click(screen.getByRole("button", { name: "Forward 10 seconds" }));
+    expect(onSkip).toHaveBeenCalledWith(10);
+  });
+
+  it("button labels and skip magnitude reflect a custom skipSeconds", () => {
+    const onSkip = vi.fn();
+    renderBar({ onSkip, skipSeconds: 30 });
+    fireEvent.click(screen.getByRole("button", { name: "Forward 30 seconds" }));
+    expect(onSkip).toHaveBeenCalledWith(30);
+  });
+});
+
+// ===========================================================================
+// CB7 — No inline quality button (moved into the gear menu)
+// ===========================================================================
+
+describe("ControlBar — no inline quality button (CB7)", () => {
+  it("does not render a standalone Quality button in the control row", () => {
+    renderBar({ qualityLevels: [{ index: 0, height: 1080 }] });
+    expect(screen.queryByRole("button", { name: "Quality" })).toBeNull();
+  });
+});
+
+// ===========================================================================
+// CB8 — Settings gear menu (submenus, no subtitles)
+// ===========================================================================
+
+describe("ControlBar — settings gear menu (CB8)", () => {
+  function openSettings() {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  }
+
+  it("root menu has no Subtitles/CC row", () => {
+    renderBar();
+    openSettings();
+    expect(screen.queryByText(/subtitles/i)).toBeNull();
+  });
+
+  it("root menu shows Keyboard shortcuts but no Playback speed row", () => {
+    renderBar();
+    openSettings();
+    expect(screen.getByText("Keyboard shortcuts")).toBeInTheDocument();
+    // Speed was removed from the gear menu — it now lives in the inline panel.
+    expect(screen.queryByText("Playback speed")).toBeNull();
+  });
+});
+
+// ===========================================================================
+// CB9 — Quality submenu
+// ===========================================================================
+
+describe("ControlBar — quality submenu (CB9)", () => {
+  // Mirrors Bunny's master playlist: a 240p the manual menu must filter out,
+  // plus the three allowlisted heights (360/720/1080).
+  const LEVELS: QualityLevel[] = [
+    { index: 0, height: 240 },
+    { index: 1, height: 360 },
+    { index: 2, height: 720 },
+    { index: 3, height: 1080 },
+  ];
+
+  function openSettings() {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  }
+
+  it("hides the Quality row when only one level exists", () => {
+    renderBar({ qualityLevels: [{ index: 0, height: 1080 }] });
+    openSettings();
+    expect(screen.queryByText("Quality")).toBeNull();
+  });
+
+  it("hides the Quality row when no levels exist", () => {
+    renderBar({ qualityLevels: [] });
+    openSettings();
+    expect(screen.queryByText("Quality")).toBeNull();
+  });
+
+  it("lists allowlisted resolutions ascending then Auto last (240p filtered out)", () => {
+    renderBar({ qualityLevels: LEVELS, currentQuality: -1 });
+    openSettings();
+    fireEvent.click(screen.getByText("Quality"));
+    const labels = screen
+      .getAllByRole("menuitemradio")
+      .map((el) => el.getAttribute("aria-label"));
+    expect(labels).toEqual([
+      "Set quality to 360p",
+      "Set quality to 720p",
+      "Set quality to 1080p",
+      "Set quality to Auto",
+    ]);
+    // 240p comes from Bunny but must not appear in the manual chooser.
+    expect(
+      screen.queryByRole("menuitemradio", { name: "Set quality to 240p" }),
+    ).toBeNull();
+  });
+
+  it("marks Auto as checked when currentQuality is -1", () => {
+    renderBar({ qualityLevels: LEVELS, currentQuality: -1 });
+    openSettings();
+    fireEvent.click(screen.getByText("Quality"));
+    expect(
+      screen.getByRole("menuitemradio", { name: "Set quality to Auto" }),
+    ).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("calls onQualityChange with the level index and closes the menu", () => {
+    const onQualityChange = vi.fn();
+    renderBar({ qualityLevels: LEVELS, currentQuality: -1, onQualityChange });
+    openSettings();
+    fireEvent.click(screen.getByText("Quality"));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Set quality to 1080p" }));
+    expect(onQualityChange).toHaveBeenCalledWith(3);
+    expect(screen.queryByRole("menuitemradio", { name: "Set quality to 1080p" })).toBeNull();
+  });
+
+  it("calls onQualityChange with -1 when Auto is selected", () => {
+    const onQualityChange = vi.fn();
+    renderBar({ qualityLevels: LEVELS, currentQuality: 2, onQualityChange });
+    openSettings();
+    fireEvent.click(screen.getByText("Quality"));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Set quality to Auto" }));
+    expect(onQualityChange).toHaveBeenCalledWith(-1);
+  });
+
+  it("annotates the Auto row with the active resolution while on Auto", () => {
+    // currentQuality -1 (Auto) + activeQuality 3 (1080p) => "Auto (1080p)".
+    renderBar({ qualityLevels: LEVELS, currentQuality: -1, activeQuality: 3 });
+    openSettings();
+    fireEvent.click(screen.getByText("Quality"));
+    expect(screen.getByText("Auto (1080p)")).toBeInTheDocument();
+  });
+
+  it("keeps the Auto row plain when a fixed level is selected", () => {
+    // On a fixed rendition the active height must NOT leak onto the Auto row.
+    renderBar({ qualityLevels: LEVELS, currentQuality: 1, activeQuality: 1 });
+    openSettings();
+    fireEvent.click(screen.getByText("Quality"));
+    expect(
+      screen.getByRole("menuitemradio", { name: "Set quality to Auto" }),
+    ).not.toHaveTextContent("Auto (");
+  });
+
+  it("falls back to plain Auto before the first level switch", () => {
+    // activeQuality -1 (no switch yet) => plain "Auto" (a bare ✓ may follow).
+    renderBar({ qualityLevels: LEVELS, currentQuality: -1, activeQuality: -1 });
+    openSettings();
+    fireEvent.click(screen.getByText("Quality"));
+    expect(
+      screen.getByRole("menuitemradio", { name: "Set quality to Auto" }),
+    ).not.toHaveTextContent("Auto (");
+  });
+});
+
+// ===========================================================================
+// CB9b — Skip-interval submenu
+// ===========================================================================
+
+describe("ControlBar — skip-interval submenu (CB9b)", () => {
+  function openSettings() {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  }
+
+  it("root menu shows a Skip row reflecting the current interval", () => {
+    renderBar({ skipSeconds: 15 });
+    openSettings();
+    expect(screen.getByText("Skip")).toBeInTheDocument();
+    expect(screen.getByText("15s ›")).toBeInTheDocument();
+  });
+
+  it("Skip row is present even with a single-level (no Quality) stream", () => {
+    renderBar({ qualityLevels: [{ index: 0, height: 1080 }] });
+    openSettings();
+    expect(screen.queryByText("Quality")).toBeNull();
+    expect(screen.getByText("Skip")).toBeInTheDocument();
+  });
+
+  it("lists 5/10/15/30s options and marks the current one checked", () => {
+    renderBar({ skipSeconds: 10 });
+    openSettings();
+    fireEvent.click(screen.getByText("Skip"));
+    const labels = screen
+      .getAllByRole("menuitemradio")
+      .map((el) => el.getAttribute("aria-label"));
+    expect(labels).toEqual([
+      "Set skip interval to 5 seconds",
+      "Set skip interval to 10 seconds",
+      "Set skip interval to 15 seconds",
+      "Set skip interval to 30 seconds",
+    ]);
+    expect(
+      screen.getByRole("menuitemradio", { name: "Set skip interval to 10 seconds" }),
+    ).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("calls onSkipSecondsChange with the chosen value and closes the menu", () => {
+    const onSkipSecondsChange = vi.fn();
+    renderBar({ skipSeconds: 5, onSkipSecondsChange });
+    openSettings();
+    fireEvent.click(screen.getByText("Skip"));
+    fireEvent.click(
+      screen.getByRole("menuitemradio", { name: "Set skip interval to 30 seconds" }),
+    );
+    expect(onSkipSecondsChange).toHaveBeenCalledWith(30);
+    expect(
+      screen.queryByRole("menuitemradio", { name: "Set skip interval to 30 seconds" }),
+    ).toBeNull();
+  });
+});
+
+// ===========================================================================
+// CB10 — Menu dismissal (pointerdown / Escape)
+//
+// Regression guard for the bug where drilling into a sub-panel closed the whole
+// gear menu: the outside-click detector listened on `click`, but tapping a root
+// row unmounts that row, so by the time the click reached document the target
+// was detached and contains() returned false → the menu closed. The fix detects
+// outside interactions on `pointerdown` (before the row's onClick re-renders).
+// These tests assert the pointerdown-based dismissal directly; the existing
+// CB8/CB9 navigation tests assert that clicking a row reaches its sub-panel.
+// ===========================================================================
+
+describe("ControlBar — menu dismissal (CB10)", () => {
+  const LEVELS: QualityLevel[] = [
+    { index: 0, height: 480 },
+    { index: 1, height: 1080 },
+  ];
+
+  function openSettings() {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  }
+
+  it("gear menu closes on an outside pointerdown", () => {
+    renderBar();
+    openSettings();
+    expect(screen.getByText("Keyboard shortcuts")).toBeInTheDocument();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByText("Keyboard shortcuts")).toBeNull();
+  });
+
+  it("gear menu stays open on a pointerdown inside the menu", () => {
+    renderBar();
+    openSettings();
+    fireEvent.pointerDown(screen.getByText("Keyboard shortcuts"));
+    expect(screen.getByText("Keyboard shortcuts")).toBeInTheDocument();
+  });
+
+  it("gear menu closes on Escape", () => {
+    renderBar();
+    openSettings();
+    expect(screen.getByText("Keyboard shortcuts")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByText("Keyboard shortcuts")).toBeNull();
+  });
+
+  it("drilling into a sub-panel (pointerdown then click) keeps the menu open", () => {
+    // Mirrors the real browser order: pointerdown lands while the row is still
+    // mounted, then the click navigates. The menu must survive and show the
+    // sub-panel rather than dismissing.
+    renderBar({ qualityLevels: LEVELS });
+    openSettings();
+    const quality = screen.getByText("Quality");
+    fireEvent.pointerDown(quality);
+    fireEvent.click(quality);
+    expect(
+      screen.getByRole("menuitemradio", { name: "Set quality to Auto" }),
+    ).toBeInTheDocument();
+  });
+
+  it("speed panel closes on an outside pointerdown", () => {
+    renderBar();
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    expect(
+      screen.getAllByRole("slider", { name: "Playback speed" }).length,
+    ).toBeGreaterThanOrEqual(1);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryAllByRole("slider", { name: "Playback speed" })).toHaveLength(0);
+  });
+
+  it("speed panel closes on Escape", () => {
+    renderBar();
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    expect(
+      screen.getAllByRole("slider", { name: "Playback speed" }).length,
+    ).toBeGreaterThanOrEqual(1);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryAllByRole("slider", { name: "Playback speed" })).toHaveLength(0);
   });
 });

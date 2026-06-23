@@ -90,6 +90,7 @@ vi.mock("@/features/video-protect/hls-loader", () => ({
 const mockHlsLoadSource = vi.fn();
 const mockHlsAttachMedia = vi.fn();
 const mockHlsDestroy = vi.fn();
+const mockHlsOn = vi.fn();
 
 vi.mock("hls.js", () => {
   // Must use a real function (not arrow) so `new MockHls(...)` works.
@@ -98,8 +99,16 @@ vi.mock("hls.js", () => {
       loadSource: mockHlsLoadSource,
       attachMedia: mockHlsAttachMedia,
       destroy: mockHlsDestroy,
+      on: mockHlsOn,
+      currentLevel: -1,
+      levels: [],
     };
   }
+  // Event-name constants read by CoursePlayer (hls.on(Hls.Events.*)).
+  MockHls.Events = {
+    MANIFEST_PARSED: "hlsManifestParsed",
+    LEVEL_SWITCHED: "hlsLevelSwitched",
+  };
   return { default: MockHls };
 });
 
@@ -183,13 +192,17 @@ beforeEach(() => {
   mockHlsLoadSource.mockClear();
   mockHlsAttachMedia.mockClear();
   mockHlsDestroy.mockClear();
+  mockHlsOn.mockClear();
   _latestStatusCallback = undefined;
+  // Speed preference persists to localStorage; isolate each test.
+  window.localStorage.clear();
   // Default fetch: 200 ok.
   global.fetch = vi.fn(() => Promise.resolve(mintOkResponse()));
 });
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
 });
 
 // ---------------------------------------------------------------------------
@@ -263,8 +276,12 @@ describe("CoursePlayer — canPlay composition (CP1)", () => {
       _latestStatusCallback?.("ok");
     });
 
-    const playBtn = screen.getByRole("button", { name: /play/i });
-    expect(playBtn).not.toBeDisabled();
+    // With the gate open and the video paused there are now TWO play controls:
+    // the control-bar button and the center click-layer button. Both should be
+    // enabled.
+    const playButtons = screen.getAllByRole("button", { name: /play/i });
+    expect(playButtons.length).toBeGreaterThan(0);
+    for (const btn of playButtons) expect(btn).not.toBeDisabled();
   });
 });
 
@@ -538,29 +555,79 @@ describe("CoursePlayer — speed controls (CP6)", () => {
     expect(pill.textContent).toContain("1×");
   });
 
-  it("speed option buttons are NOT visible before the pill is clicked", async () => {
+  it("the speed panel is not rendered before the pill is clicked", async () => {
     await act(async () => {
       render(<CoursePlayer {...VALID_PROPS} />);
     });
 
-    expect(screen.queryByRole("button", { name: "Set speed to 0.5" })).toBeNull();
+    expect(
+      screen.queryAllByRole("slider", { name: "Playback speed" }),
+    ).toHaveLength(0);
   });
 
-  it("opens the popover and shows all 5 speed options when the pill is clicked", async () => {
+  it("opens the rich panel with the five preset chips when the pill is clicked", async () => {
     await act(async () => {
       render(<CoursePlayer {...VALID_PROPS} />);
     });
 
-    // Click the pill to open the popover.
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Speed" }));
     });
 
-    for (const rate of ["0.5", "1", "1.25", "1.5", "2"]) {
+    // The panel renders in two responsive containers (popover + mobile sheet),
+    // so each control appears more than once — assert at least one of each.
+    expect(
+      screen.getAllByRole("slider", { name: "Playback speed" }).length,
+    ).toBeGreaterThanOrEqual(1);
+    for (const rate of ["1", "1.25", "1.5", "2", "3"]) {
       expect(
-        screen.getByRole("button", { name: `Set speed to ${rate}` }),
-      ).toBeInTheDocument();
+        screen.getAllByRole("button", { name: `Set speed to ${rate}` }).length,
+      ).toBeGreaterThanOrEqual(1);
     }
+    // The old 0.5 option no longer exists.
+    expect(screen.queryByRole("button", { name: "Set speed to 0.5" })).toBeNull();
+  });
+
+  it("hydrates the initial rate from localStorage", async () => {
+    window.localStorage.setItem("player:playbackRate", "1.5");
+
+    await act(async () => {
+      render(<CoursePlayer {...VALID_PROPS} />);
+    });
+
+    // The pill reflects the stored rate after the post-mount hydrate effect.
+    expect(
+      screen.getByRole("button", { name: "Speed" }).textContent,
+    ).toContain("1.5×");
+  });
+
+  it("ignores an out-of-range stored rate and falls back to 1×", async () => {
+    window.localStorage.setItem("player:playbackRate", "9");
+
+    await act(async () => {
+      render(<CoursePlayer {...VALID_PROPS} />);
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Speed" }).textContent,
+    ).toContain("1×");
+  });
+
+  it("persists a newly selected rate to localStorage", async () => {
+    await act(async () => {
+      render(<CoursePlayer {...VALID_PROPS} />);
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Speed" }));
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getAllByRole("button", { name: "Set speed to 1.5" })[0],
+      );
+    });
+
+    expect(window.localStorage.getItem("player:playbackRate")).toBe("1.5");
   });
 });
 
@@ -577,9 +644,12 @@ describe("CoursePlayer — play/pause label toggle (CP7)", () => {
       _latestStatusCallback?.("ok");
     });
 
-    // Confirm the play button is present and enabled (tests CP1/CP2 gate).
-    const playBtn = screen.getByRole("button", { name: /play/i });
-    expect(playBtn).not.toBeDisabled();
+    // Confirm play controls are present and enabled (tests CP1/CP2 gate). With
+    // the gate open and paused, both the control-bar and center play buttons
+    // exist; assert all are enabled.
+    const playButtons = screen.getAllByRole("button", { name: /play/i });
+    expect(playButtons.length).toBeGreaterThan(0);
+    for (const btn of playButtons) expect(btn).not.toBeDisabled();
 
     // Dispatch a native "play" event on the video element so usePlayerControls
     // mirrors isPlaying → true and the aria-label flips to "Pause".
@@ -591,5 +661,151 @@ describe("CoursePlayer — play/pause label toggle (CP7)", () => {
 
     // The button should now be labelled "Pause".
     expect(screen.getByRole("button", { name: /pause/i })).toBeInTheDocument();
+  });
+});
+
+// ===========================================================================
+// CP8 — Seek flash routed through the single choke point
+// ===========================================================================
+
+describe("CoursePlayer — seek flash (CP8)", () => {
+  it("a keyboard seek shows the seek flash when the gate is open", async () => {
+    await renderAndWaitForBootstrap();
+    // Open the gate (watermark ready + status ok).
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    expect(video).not.toBeNull();
+    const container = video!.parentElement as HTMLElement;
+
+    await act(async () => {
+      // Handler matches e.code (layout-independent), not e.key.
+      fireEvent.keyDown(container, { code: "ArrowRight" });
+    });
+
+    const flash = screen.getByTestId("player-flash");
+    expect(flash).toHaveAttribute("data-flash", "seek-forward");
+  });
+
+  it("a letter shortcut fires under a non-Latin layout (Thai: e.key is a Thai char, e.code is KeyL)", async () => {
+    // Regression: the handler used to match e.key, so the physical L key under a
+    // Thai layout (which emits e.key "ด", never "l") silently did nothing.
+    // Matching e.code makes the shortcut layout-independent.
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    await act(async () => {
+      fireEvent.keyDown(container, { key: "ด", code: "KeyL" });
+    });
+
+    const flash = screen.getByTestId("player-flash");
+    expect(flash).toHaveAttribute("data-flash", "seek-forward");
+  });
+
+  it("does NOT flash while the gate is closed (status idle)", async () => {
+    // Bootstrap succeeds but no "ok" status → canPlay stays false.
+    await renderAndWaitForBootstrap();
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowLeft" });
+    });
+
+    expect(screen.queryByTestId("player-flash")).toBeNull();
+  });
+});
+
+// ===========================================================================
+// CP9 — Control bar auto-hide is decoupled from play/pause
+// ===========================================================================
+
+describe("CoursePlayer — control bar auto-hide (CP9)", () => {
+  it("the bar is visible once the gate opens while paused", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "true",
+    );
+  });
+
+  it("mouse-leave hides the bar even while paused (decoupled from play state)", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    // Paused + gate open: bar starts visible.
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "true",
+    );
+
+    // A mouse (non-touch) leave hides it immediately — proving the bar no longer
+    // force-stays-visible while paused.
+    await act(async () => {
+      fireEvent.pointerLeave(container, { pointerType: "mouse" });
+    });
+
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+  });
+
+  it("a touch pointerleave does NOT hide the bar (touch uses tap-toggle)", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    await act(async () => {
+      fireEvent.pointerLeave(container, { pointerType: "touch" });
+    });
+
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "true",
+    );
+  });
+
+  it("the center ▶ play button persists when paused even after the bar hides", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    await act(async () => {
+      fireEvent.pointerLeave(container, { pointerType: "mouse" });
+    });
+
+    // Bar hidden, but a Play affordance remains (the center button is rendered
+    // by CenterControls independently of bar visibility while paused).
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+    expect(screen.getAllByRole("button", { name: /play/i }).length).toBeGreaterThan(0);
   });
 });

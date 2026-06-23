@@ -9,12 +9,14 @@
 //
 // Test plan:
 //   SC1 — Mounts and renders a range input with aria-label="Seek".
-//   SC2 — timeupdate + loadedmetadata events update the range value and time readout.
+//   SC2 — timeupdate + loadedmetadata events update the range value.
 //   SC3 — Buffered shading width reflects mocked buffered ranges.
 //   SC4 — Changing the range input fires onSeek with the numeric value.
 //   SC5 — disabled prop disables the range input.
-//   SC6 — Shows the formatTime readout "currentTime / duration".
-//   SC7 — Cleans up event listeners on unmount.
+//   SC6 — Cleans up event listeners on unmount.
+//
+// The "currentTime / duration" readout moved out of the Scrubber into the
+// isolated <TimeReadout> leaf (see time-readout.test.tsx).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, act, fireEvent } from "@testing-library/react";
@@ -91,17 +93,10 @@ describe("Scrubber — mounting (SC1)", () => {
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
     expect(screen.getByRole("slider", { name: "Seek" })).toBeInTheDocument();
   });
-
-  it("shows '0:00 / 0:00' when video has no metadata yet", () => {
-    const ref = buildVideoRef({});
-    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
-    // Should display "0:00 / 0:00" (no metadata yet)
-    expect(screen.getByText(/0:00\s*\/\s*0:00/)).toBeInTheDocument();
-  });
 });
 
 // ---------------------------------------------------------------------------
-// SC2 — timeupdate / loadedmetadata events update range and readout.
+// SC2 — timeupdate / loadedmetadata events update the range.
 // ---------------------------------------------------------------------------
 
 describe("Scrubber — event-driven updates (SC2)", () => {
@@ -136,23 +131,7 @@ describe("Scrubber — event-driven updates (SC2)", () => {
     expect(Number(slider.max)).toBe(120);
   });
 
-  it("shows formatted time readout after timeupdate", async () => {
-    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
-    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
-
-    (ref.current as HTMLVideoElement & { currentTime: number }).currentTime = 30;
-    await act(async () => {
-      ref.current!.dispatchEvent(new Event("timeupdate"));
-    });
-    await act(async () => {
-      ref.current!.dispatchEvent(new Event("loadedmetadata"));
-    });
-
-    // 30 / 120 → "0:30 / 2:00"
-    expect(screen.getByText(/0:30\s*\/\s*2:00/)).toBeInTheDocument();
-  });
-
-  it("updates readout after durationchange", async () => {
+  it("updates range max after durationchange", async () => {
     const ref = buildVideoRef({ duration: 0, currentTime: 0 });
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
 
@@ -164,7 +143,8 @@ describe("Scrubber — event-driven updates (SC2)", () => {
       ref.current!.dispatchEvent(new Event("durationchange"));
     });
 
-    expect(screen.getByText(/0:00\s*\/\s*1:05/)).toBeInTheDocument();
+    const slider = screen.getByRole("slider", { name: "Seek" }) as HTMLInputElement;
+    expect(Number(slider.max)).toBe(65);
   });
 });
 
@@ -267,29 +247,10 @@ describe("Scrubber — disabled state (SC5)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// SC6 — Time readout "currentTime / duration" lives in the Scrubber.
+// SC6 — Cleanup: event listeners removed on unmount.
 // ---------------------------------------------------------------------------
 
-describe("Scrubber — time readout (SC6)", () => {
-  it("shows formatted time text with a slash separator", async () => {
-    const ref = buildVideoRef({ duration: 3661, currentTime: 5 });
-    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
-
-    await act(async () => {
-      ref.current!.dispatchEvent(new Event("loadedmetadata"));
-      ref.current!.dispatchEvent(new Event("timeupdate"));
-    });
-
-    // "0:05 / 1:01:01"
-    expect(screen.getByText(/0:05\s*\/\s*1:01:01/)).toBeInTheDocument();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// SC7 — Cleanup: event listeners removed on unmount.
-// ---------------------------------------------------------------------------
-
-describe("Scrubber — cleanup (SC7)", () => {
+describe("Scrubber — cleanup (SC6)", () => {
   it("removes event listeners on unmount (no stale-closure errors)", async () => {
     const ref = buildVideoRef({ duration: 120, currentTime: 10 });
     const { unmount } = render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);

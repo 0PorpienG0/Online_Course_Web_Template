@@ -15,13 +15,13 @@ import { prisma } from "@/shared/db/client";
 
 // Lane E — gated watch route (E4). Three-way on access:
 //   logged-out        -> /login?returnTo=/watch/[lessonId] (and back after login)
-//   enrolled (active)  -> the placeholder watermarked player, fed real identity
+//   enrolled (active)  -> the real watermarked CoursePlayer, fed real identity
 //   not enrolled / etc -> a plain "no access" message (no buy flow — Phase 4)
 //
-// The player is a stand-in (LE-4) — the real Bunny player + Lane D watermark
-// replace it at this exact route when integration lands. The gate, however, is
-// real: sessionGuard (B3) + the shared getActiveEnrollment (LE-1, the same gate
-// Lane C's mintToken will consume).
+// Integration has landed: this route renders the real <CoursePlayer> (Lane D
+// watermark overlay + Lane C Bunny mint/heartbeat protection), no longer the
+// PlayerMock stand-in. The gate is the same one Lane C's mintToken consumes:
+// sessionGuard (B3) + the shared getActiveEnrollment (LE-1).
 
 // Prisma-backed enrollment store for the pure getActiveEnrollment gate. The
 // select projects exactly EnrollmentRow's shape.

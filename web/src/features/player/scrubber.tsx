@@ -15,12 +15,14 @@
 //   loadedmetadata → duration, currentTime
 //   durationchange → duration
 //
-// The time readout ("currentTime / duration") lives inside the Scrubber
-// because currentTime is only available here.
+// The "currentTime / duration" readout used to live here, but the approved
+// chrome puts it inline in the button row. It now lives in <TimeReadout>
+// (time-readout.tsx) — a separate isolated subscriber that follows this same
+// pattern so the 4 Hz re-renders stay scoped without forcing the readout under
+// the scrubber track.
 
 import { useEffect, useState } from "react";
 import type React from "react";
-import { formatTime } from "./format-time";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -124,21 +126,35 @@ export function Scrubber({ videoRef, onSeek, disabled = false }: ScrubberProps) 
   // ---------------------------------------------------------------------------
 
   return (
-    <div className="relative flex flex-1 flex-col gap-0.5">
-      {/* ---- Seek bar track + layers ---- */}
-      <div className="relative h-1.5 w-full rounded-full bg-white/20">
+    <div className="group/scrub relative w-full">
+      {/* ---- Seek bar track + layers (broadcast: brand-red fill + knob) ----
+          The track is a thin 4px bar that grows to 6px on hover, mirroring the
+          familiar broadcast/YouTube scrubber feel from the approved chrome.
+
+          NOTE: the "currentTime / duration" readout used to live here, but the
+          approved chrome puts it inline in the button row. It now lives in the
+          isolated <TimeReadout> leaf (see time-readout.tsx) so the 4 Hz
+          re-renders stay scoped without the readout sitting under the track. */}
+      <div className="relative h-1 w-full bg-white/[0.28] transition-[height] duration-150 group-hover/scrub:h-1.5">
         {/* Buffered layer (behind played) */}
         <div
           data-testid="buffered-bar"
-          className="absolute inset-y-0 left-0 rounded-full bg-white/30"
+          className="absolute inset-y-0 left-0 bg-white/40"
           style={{ width: `${bufferedPct}%` }}
         />
 
-        {/* Played progress layer */}
+        {/* Played progress layer — brand red (#ff3b30) */}
         <div
           data-testid="played-bar"
-          className="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-primary"
+          className="pointer-events-none absolute inset-y-0 left-0 bg-[#ff3b30]"
           style={{ width: `${playedPct}%` }}
+        />
+
+        {/* Playhead knob — brand red, 13px round, sits at the played edge. */}
+        <div
+          data-testid="scrub-knob"
+          className="pointer-events-none absolute top-1/2 h-[13px] w-[13px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ff3b30]"
+          style={{ left: `${playedPct}%` }}
         />
 
         {/* Accessible range input — overlaid on the visual track */}
@@ -153,11 +169,6 @@ export function Scrubber({ videoRef, onSeek, disabled = false }: ScrubberProps) 
           onChange={(e) => onSeek(Number(e.target.value))}
           className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed"
         />
-      </div>
-
-      {/* ---- Time readout ---- */}
-      <div className="flex items-center text-[0.65rem] tabular-nums text-muted-foreground">
-        <span>{formatTime(currentTime)} / {formatTime(duration)}</span>
       </div>
     </div>
   );
