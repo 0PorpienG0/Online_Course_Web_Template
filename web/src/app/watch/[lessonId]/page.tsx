@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
-import { PlayerMock, maskedSampleId } from "@/features/course-site/player-mock";
+import { CoursePlayer } from "@/features/player/course-player";
+import { maskedSampleId } from "@/features/player/identity";
 import { SiteNav } from "@/features/marketing/site-nav";
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import {
@@ -14,13 +15,13 @@ import { prisma } from "@/shared/db/client";
 
 // Lane E — gated watch route (E4). Three-way on access:
 //   logged-out        -> /login?returnTo=/watch/[lessonId] (and back after login)
-//   enrolled (active)  -> the placeholder watermarked player, fed real identity
+//   enrolled (active)  -> the real watermarked CoursePlayer, fed real identity
 //   not enrolled / etc -> a plain "no access" message (no buy flow — Phase 4)
 //
-// The player is a stand-in (LE-4) — the real Bunny player + Lane D watermark
-// replace it at this exact route when integration lands. The gate, however, is
-// real: sessionGuard (B3) + the shared getActiveEnrollment (LE-1, the same gate
-// Lane C's mintToken will consume).
+// Integration has landed: this route renders the real <CoursePlayer> (Lane D
+// watermark overlay + Lane C Bunny mint/heartbeat protection), no longer the
+// PlayerMock stand-in. The gate is the same one Lane C's mintToken consumes:
+// sessionGuard (B3) + the shared getActiveEnrollment (LE-1).
 
 // Prisma-backed enrollment store for the pure getActiveEnrollment gate. The
 // select projects exactly EnrollmentRow's shape.
@@ -105,7 +106,14 @@ export default async function WatchPage({
     );
   }
 
-  // Enrolled and active -> the placeholder player with the viewer's identity.
+  // Fetch the resume point (not part of EnrollmentRow; the shared gate type
+  // does not carry it — read it alongside with a narrow select).
+  const resumeRow = await prisma.enrollment.findUnique({
+    where: { id: access.enrollment.id },
+    select: { lastPositionSeconds: true },
+  });
+
+  // Enrolled and active -> the real player with the viewer's identity.
   return (
     <WatchShell>
       <div className="mb-4">
@@ -116,11 +124,13 @@ export default async function WatchPage({
           ← {lesson.course.title}
         </Link>
       </div>
-      <PlayerMock
+      <CoursePlayer
+        lessonId={lessonId}
         name={guard.user.name || guard.user.email}
         email={guard.user.email}
         maskedId={maskedSampleId(guard.user.email)}
-        lessonTitle={lesson.title}
+        seed={guard.session.id}
+        initialPositionSeconds={resumeRow?.lastPositionSeconds ?? 0}
       />
     </WatchShell>
   );

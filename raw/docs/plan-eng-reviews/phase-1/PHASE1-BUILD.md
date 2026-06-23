@@ -133,16 +133,41 @@ Numbered by lane (A→E + integration). Within a lane, top-to-bottom. `[P1]` blo
 
 ### Lane C — Video-protect (long pole)  ·  `features/video-protect`  (after B3)
 
-- [ ] **C1 [P1]** **Bunny spike**: account, upload one video, mint a short-TTL signed token URL, play in bare HTML.
-  Set allowed-referrer (+ `localhost`, see `[TODOS.md](TODOS.md)`). Derisks the one hard dependency.
-- [ ] **C2 [P1]** `mintToken(enrollmentId, session)`: `sessionGuard` (401 if revoked) → enrollment active (not `expiresAt`-past)
-  → cap check (`watchCapSeconds!=null && watchSecondsUsed>=watchCapSeconds` → refuse) → else short-TTL Bunny URL.
-- [ ] **C3 [P1]** `heartbeat(enrollmentId)` endpoint: `sessionGuard`; `credited = min(now - lastBeatAt, MAX_INTERVAL)`
+> **Grilled 2026-06-13** ([notes](2026-06-13-lane-c-video-protect.md)). Delivery = **direct HLS via
+> hls.js** (not the iframe embed); token is **directory-scoped** (one `{token,expires}` covers
+> playlist + segments); re-mint = **ref-swap via an hls.js loader**, never `video.src`. Endpoints
+> take **`lessonId` only** (enrollment resolved server-side — no client `enrollmentId` IDOR).
+> Tunables: `BEAT=15s`, `MAX_INTERVAL=30s`, `TTL=300s`. Transport = **route handlers** under
+> `app/api/`. Mechanism lives in `video-protect`; the player page (Integration) is assembly.
+
+- [~] **C1 [P1]** **Bunny spike** (disposable): upload one video, mint a short-TTL **directory-scoped**
+  signed token, play the `.m3u8` in **hls.js** in a bare `/dev` page. Set allowed-referrer (+ `localhost`,
+  see `[TODOS.md](TODOS.md)`). Output = knowledge + the pure signer + env wiring (not UI). Derisks the one hard dependency.
+  > **Durable output landed (2026-06-14):** pure HMAC `signer.ts` (Bunny HMAC-SHA256 `HS256-` scheme,
+  > golden-vector tested) + `BUNNY_STREAM_CDN_HOSTNAME` env wiring. **Live half still owed (human + Bunny creds):**
+  > real upload, browser playtest, allowed-referrer config, and confirming the signer against a real `.m3u8`. The
+  > throwaway `/dev` page was not built — the pure signer is what survives, and it's wired into C2/C3 already.
+- [x] **C2 [P1]** `mintToken(lessonId)`: resolve `lessonId → ContentNode (bunnyVideoId, courseId)`; `sessionGuard`
+  (401 if revoked) → `getActiveEnrollment(session.user.id, courseId)` (reason-typed refuse) → else sign a short-TTL
+  directory-scoped token → return **`{ token, expires, hlsUrl }`**. (No client `enrollmentId` — IDOR.)
+- [x] **C3 [P1]** `heartbeat(lessonId)` route handler — **four outcomes, ordered 401-before-credit, credit-before-cap**:
+  `sessionGuard` 401 short-circuits before crediting; else `credited = min(now - lastBeatAt, MAX_INTERVAL)`
   (first beat `lastBeatAt==null` → credit 0, set `lastBeatAt`); `watchSecondsUsed += credited`; `lastBeatAt = now`;
-  if cap hit → signal stop. Re-mints a fresh token per beat (D6). Verify: ★★★ unit suite.
-- [ ] **C4 [P1]** Client heartbeat loop: POST every N s while `playing && visibilityState==='visible'`;
-  401 → "logged out elsewhere"; cap-stop → "watch time used up"; network error → retry + "reconnecting…" (never silent freeze).
-- [ ] **C5 [P1]** Tests: heartbeat clock-math branches, cap boundary, mint gating (Vitest ★★★); re-mint-failure path (integration).
+  then if `used >= cap` (inclusive, `cap!=null`) → **refuse the re-mint** (`{ok:false, reason:'capped'}`, no token);
+  else re-mint per beat (D6) → `{ok:true, token, expires}`. Verify: ★★★ unit suite.
+- [x] **C4 [P1]** **Headless protection controller** (player-agnostic, in `video-protect`) + **hls.js token-loader
+  factory** (appends `?token&expires` from a ref). Re-mint is **event-driven (`play`, `visibilitychange→visible`) +
+  interval** — not interval-alone — so a post-TTL resume doesn't 403-stall. Exposes status
+  (`ok | reconnecting | capped | loggedout`): 401 → "logged out elsewhere"; capped → "watch time used up";
+  network error → retry + backoff + "reconnecting…" (never silent freeze). Consumed by Integration (`features/player`).
+- [~] **C5 [P1]** Tests (**hermetic**, no live Bunny): heartbeat clock-math branches, cap boundary, mint gating,
+  pure HMAC signer with a known vector (Vitest ★★★); client loop over mocked `fetch`; gap-free re-mint (E2E flow 5)
+  against a **local fake HLS** (static `.m3u8` + token-checking route). Real Bunny only in the manual DP4 smoke.
+  > **Vitest layer landed (2026-06-14):** 101 tests green — heartbeat branches, inclusive cap boundary, signer
+  > golden vector, authorizeLesson gating, loader ref-freshness, controller four-outcome loop, event-driven beats,
+  > tunable invariant. **E2E flow 5 (gap-free re-mint vs local-fake HLS) deferred to Player Integration** — it needs
+  > the real `<video>`+hls.js assembly (P-lane, "after C+D"), which does not exist yet. The ref-swap *plumbing* it
+  > would exercise is already unit-proven (TC4 + controller tests).
 
 ### Lane D — Watermark  ·  `features/player`  (after A, parallel to B/C)
 
@@ -315,15 +340,121 @@ Lane B and Lane C also touch — coordinate those.
 - **Converge:** T6 waits on T1+T2+T4. T8 waits on T5+T6. Run α/β/γ/δ in parallel worktrees; merge; then T6; then T8.
 - **Conflict flag:** T2 and T3 both edit `auth-form.tsx` → keep sequential. T1 lands in `shared/auth/` which Lane C will import — merge T1 before starting C2.
 
+## Lane C eng-review (2026-06-13) — locked decisions
+
+> `/plan-eng-review phase 1 lane c`. Scope accepted **full Lane C (C1–C5)** as-is
+> (already grilled — [notes](2026-06-13-lane-c-video-protect.md)). 6 issues raised across
+> Architecture / Code Quality / Test, all resolved at the complete option. Outside voice skipped
+> (Codex unavailable). No critical gaps.
+
+| #    | Decision                  | Choice                                                                                                                              | Source     |
+| ---- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| CC-1 | Heartbeat core            | **Extract pure `applyHeartbeat(state, now)`** in `video-protect`; route handler is a thin adapter (guard→authorize→apply→mint). Mirrors `validateSession`/`getActiveEnrollment`, so the ★★★ clock/cap/401 branches test offline. | Arch 1     |
+| CC-2 | Shared resolve+gate       | **One `authorizeLesson(store, session, lessonId)`** → `{bunnyVideoId, courseId, enrollment}` \| typed refusal. **C2 and C3 both consume it** — single-sources the IDOR-safe path (Decision 5). | Arch 2     |
+| CC-3 | hls.js dependency         | **Add + version-pin `hls.js` (+types)**; load **client-only** (dynamic import / `window` guard — browser-only in Next 16 RSC); confirm import shape vs `node_modules/next/dist/docs` in C1. | Code 3     |
+| CC-4 | Loader ref-freshness test | **Unit test**: overwrite the token ref → next request carries the **new** token. Deterministically kills the stale-closure re-mint bug. | Test 4     |
+| CC-5 | Event-driven beat test    | **Unit test**: `play` and `visibilitychange→visible` each fire an **immediate** beat; a capped/401 resume-beat routes to those states. Guards Decision 4's post-TTL-resume 403-stall avoidance. | Test 5     |
+| CC-6 | Tunable invariant test    | **Unit test**: assert `BEAT ≤ MAX_INTERVAL` and headroom `MAX_INTERVAL*2 ≤ TTL` over the real constants. A future constant edit can't silently break gap-free. | Test 6     |
+| CC-7 | Phase-4 lesson→course cache | **Deferred to [TODOS.md](TODOS.md)** — heartbeat re-reads the immutable `lessonId→course` map every beat; cache only when Phase-4 concurrency arrives. | Perf       |
+
+### Spec corrections (apply to Lane C task list, C1–C5)
+
+- **C1:** add the `hls.js` install + version pin + client-only loading + Next-docs import-shape check (CC-3).
+- **C2/C3:** both call the shared `authorizeLesson` helper (CC-2); the heartbeat handler wraps the pure `applyHeartbeat` core (CC-1) — route handler holds no clock/cap logic of its own.
+- **C5:** add three tests — loader ref-freshness (CC-4), event-driven beat (CC-5), tunable invariant (CC-6) — plus orphan/non-lesson `lessonId` → typed refusal/404 (folds into `authorizeLesson`).
+
+### What already exists (reuse map)
+
+| Lane C needs                 | Already in repo                                              | Verdict                            |
+| ---------------------------- | ----------------------------------------------------------- | ---------------------------------- |
+| Session gate                 | `sessionGuard()` (`features/auth/session-guard.server.ts`)  | **Reuse as-is** → `{session,user}` |
+| Enrollment-active + cap gate | `getActiveEnrollment()` (`shared/auth/enrollment-guard.ts`) | **Reuse verbatim** in C2 (inclusive cap matches heartbeat) |
+| Pure-gate + injected-store test pattern | `validateSession` + `session-guard.test.ts` (★★★)| **Mirror** for `applyHeartbeat`    |
+| Enrollment fields            | `lastBeatAt?`, `watchSecondsUsed`, `watchCapSeconds?`, `lastPositionSeconds` | **Reuse** — no migration |
+| `ContentNode.bunnyVideoId`   | present (`String?`)                                         | **Reuse** — no migration           |
+| hls.js                       | — not installed —                                           | **Add** (CC-3)                     |
+
+### NOT in scope (Lane C addendum)
+
+Real Bunny in CI (only the manual DP4 smoke) · re-mint cadence near-expiry optimization (Phase 4) ·
+Phase-4 lesson→course cache (CC-7 / TODOS) · burned-in/forensic watermark, hardware DRM, anomaly
+detection (Phase 8) · pause bookkeeping (Decision 4: no resetting `lastBeatAt` on pause) ·
+per-lesson resume (flat course — one `lastPositionSeconds` per enrollment suffices).
+
+### Failure modes (Lane C codepaths)
+
+| Codepath                          | Realistic failure                                  | Test?              | Error handling                  | Silent? |
+| --------------------------------- | -------------------------------------------------- | ------------------ | ------------------------------- | ------- |
+| ref-swap loader                   | stale closure → keeps sending dead token → 403s    | ✅ CC-4 + E2E flow5 | n/a (correctness)               | was silent→fixed |
+| event scheduler                   | post-TTL resume 403-stalls (no immediate beat)     | ✅ CC-5             | immediate beat on play/visible  | was silent→fixed |
+| `applyHeartbeat` 401-before-credit | booted session accrues watch time                 | ✅ CC-1             | 401 short-circuits before write | no      |
+| cap boundary (`used==cap`)        | off-by-one lets a capped user keep watching        | ✅ CC-1             | inclusive `>=` refuse           | no      |
+| mint with misconfigured Bunny key | every segment 403s → infinite "reconnecting…"      | ⚠️ DP4 smoke only  | retry/backoff "reconnecting…"   | no (visible) |
+| tunable constants drift           | TTL lowered → gap-free breaks                       | ✅ CC-6             | n/a                             | was silent→fixed |
+
+No critical gap remains (none left with *no test AND no error handling AND silent*).
+
+### Data flow — gap-free re-mint (ref-swap)
+
+```
+                                  heartbeat response {ok, token', expires'}
+                                                │ overwrites
+        ┌───────────────┐    reads EACH call ┌──▼───────────┐
+        │ hls.js loader │ ─────────────────▶ │  token ref   │
+        │   (xhrSetup)  │                    │ {token,exp}  │
+        └──────┬────────┘                    └──────────────┘
+               │ appends ?token&expires
+               ▼
+        GET /{videoId}/seg-N.ts ──▶ Bunny CDN  (dir-scoped token authorizes playlist + all segs)
+               │
+   next segment silently uses token'  —  video.src NEVER changes → no reload, no gap
+```
+
+### Implementation Tasks (Lane C)
+
+Synthesized from this review's findings. P1 blocks the demo; P2 should land same phase.
+
+- [x] **TC1 (P1, human: ~3h / CC: ~25min)** — `features/video-protect` — Pure `applyHeartbeat(state,now)` core + ★★★ suite; route handler = thin adapter.
+  - Surfaced by: Arch CC-1 — hermetic core needs a pure fn, not logic inside the route handler.
+  - Files: `heartbeat-core.ts`, `heartbeat-core.test.ts`, `app/api/video-protect/heartbeat/route.ts`
+  - Verify: `vitest` green — first-beat / clamp / inclusive-cap / cap==null / 401-before-credit branches, offline.
+- [x] **TC2 (P1, human: ~2h / CC: ~15min)** — `features/video-protect` — Shared `authorizeLesson` helper (C2+C3) + orphan/non-lesson test.
+  - Surfaced by: Arch CC-2 — mint + heartbeat share an IDOR-safe resolve+gate prefix that could drift.
+  - Files: `authorize-lesson.ts`, `authorize-lesson.test.ts`
+  - Verify: returns `{bunnyVideoId,courseId,enrollment}` for active; typed refusal for none/expired/capped; 404/refusal for bad lessonId.
+- [x] **TC3 (P1, human: ~1h / CC: ~10min)** — web/deps — Pin `hls.js` (+types), client-only loading, Next-docs import check in C1.
+  - Surfaced by: Code CC-3 — core delivery dep unlisted + browser-only in RSC.
+  - Files: `web/package.json`, `hls-loader.ts`
+  - Verify: build passes; no SSR evaluation of hls.js; spike + real player use the same pinned version.
+- [x] **TC4 (P1, human: ~30min / CC: ~8min)** — `features/video-protect` — Loader ref-freshness unit test.
+  - Surfaced by: Test CC-4 — stale-closure is the #1 gap-free failure mode.
+  - Files: `hls-loader.test.ts`
+  - Verify: overwrite ref → next request carries the new token, not the old.
+- [x] **TC5 (P1, human: ~1h / CC: ~12min)** — `features/video-protect` — Event-driven beat unit test (play / visibilitychange→visible).
+  - Surfaced by: Test CC-5 — Decision 4 event triggers untested; only the interval was covered.
+  - Files: `controller.test.ts`
+  - Verify: each event fires an immediate beat; capped/401 resume-beat routes to those states, not "playing".
+- [x] **TC6 (P2, human: ~15min / CC: ~5min)** — `features/video-protect` — Tunable invariant unit test.
+  - Surfaced by: Test CC-6 — `BEAT≤MAX_INTERVAL≪TTL` is comment-only; a constant edit silently breaks gap-free.
+  - Files: `constants.test.ts`
+  - Verify: asserts `BEAT <= MAX_INTERVAL` and `MAX_INTERVAL*2 <= TTL` over the real constants.
+
+### Worktree parallelization (Lane C)
+
+Sequential implementation, no parallelization opportunity within the lane: C1 (spike) → C2 (mint) →
+C3 (heartbeat) → C4 (controller) → C5 (tests), each building on the prior. One cross-lane pre-req:
+**`shared/auth/getActiveEnrollment` (LE-1/T1) must be merged before C2** — C2 imports the tested gate.
+The independent tests (CC-4/CC-5/CC-6) are written alongside their target unit, not as a separate lane.
+
 ## GSTACK REVIEW REPORT
 
 | Review | Trigger | Why | Runs | Status | Findings |
 |--------|---------|-----|------|--------|----------|
 | CEO Review | `/plan-ceo-review` | Scope & strategy | 0 | — | — |
 | Codex Review | `/codex review` | Independent 2nd opinion | 0 | — | — |
-| Eng Review | `/plan-eng-review` | Architecture & tests (required) | 1 | CLEAR (PLAN) | 8 issues, 0 critical gaps |
+| Eng Review | `/plan-eng-review` | Architecture & tests (required) | 2 | CLEAR (PLAN) | Lane E: 8 issues; Lane C: 6 issues, 0 critical gaps |
 | Design Review | `/plan-design-review` | UI/UX gaps | 0 | — | — |
 | DX Review | `/plan-devex-review` | Developer experience gaps | 0 | — | — |
 
 - **UNRESOLVED:** 0 — every issue was decided.
-- **VERDICT:** ENG CLEARED (PLAN) — ready to implement. Lane E is UI-heavy; consider `/plan-design-review` before the pitch. CEO review optional (scope unchanged from the locked reframe).
+- **VERDICT:** ENG CLEARED (PLAN) — Lane C ready to implement. Outside voice skipped (Codex unavailable). Lane E is UI-heavy; consider `/plan-design-review` before the pitch. CEO review optional (scope unchanged).

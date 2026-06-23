@@ -1,0 +1,81 @@
+"use server";
+
+// Lane D — savePosition server action.
+//
+// Thin glue layer: wires sessionGuard + authorizeLesson + resolveSavePosition
+// (all the testable branching logic) to the Prisma write. No business logic
+// lives here; everything testable is in save-position-core.ts.
+//
+// POST semantics (invoked as a Server Action from a Client Component):
+//   - Best-effort resume: never throw to the client. A failed save is silently
+//     ignored — the player still works, the user just won't resume from the
+//     exact position on reload.
+//   - Returns { ok: boolean } so the caller can optionally log failures without
+//     coupling to implementation details.
+//
+// Security invariants (proven by save-position-core.test.ts):
+//   - sessionGuard() runs first — 401 is gated before any DB access.
+//   - authorizeLesson() resolves enrollmentId server-side from the session user
+//     and the server-authoritative lesson row — the client never supplies an
+//     enrollmentId (IDOR-safe).
+//   - seconds is clamped to [0, duration] via clampPosition — the client value
+//     is never written raw.
+
+import { sessionGuard } from "@/features/auth/session-guard.server";
+import { authorizeLesson } from "@/features/video-protect/authorize-lesson";
+import {
+  lessonStore,
+  enrollmentStore,
+} from "@/features/video-protect/stores";
+import { prisma } from "@/shared/db/client";
+import { resolveSavePosition } from "./save-position-core";
+
+export interface SavePositionResult {
+  ok: boolean;
+}
+
+/**
+ * Persist the viewer's current playback position for resumption on next load.
+ *
+ * @param lessonId  The lesson being watched (used to resolve enrollment server-side).
+ * @param seconds   Client-supplied position in seconds. Clamped to [0, duration].
+ * @param duration  Server-known video duration, or null when unavailable.
+ */
+export async function savePosition(
+  lessonId: string,
+  seconds: number,
+  duration: number | null,
+): Promise<SavePositionResult> {
+  try {
+    // 1. Authenticate.
+    const guard = await sessionGuard();
+
+    // 2. Authorise — resolves lesson → enrollment and checks access gate.
+    //    Pass the guard regardless; resolveSavePosition handles the !ok case.
+    const authorize = await authorizeLesson(
+      lessonStore,
+      enrollmentStore,
+      guard.ok ? guard.user.id : "",
+      lessonId,
+    );
+
+    // 3. Pure decision: combine guard + authorize + clamp into a write/skip verdict.
+    const verdict = resolveSavePosition({ guard, authorize, seconds, duration });
+
+    if (!verdict.write) {
+      // Gate refused or session invalid — silently skip.
+      return { ok: false };
+    }
+
+    // 4. Persist to the server-resolved enrollment row (never a client id).
+    await prisma.enrollment.update({
+      where: { id: verdict.enrollmentId },
+      data: { lastPositionSeconds: verdict.seconds },
+    });
+
+    return { ok: true };
+  } catch {
+    // Best-effort: swallow all errors so a failed save never breaks the player.
+    return { ok: false };
+  }
+}

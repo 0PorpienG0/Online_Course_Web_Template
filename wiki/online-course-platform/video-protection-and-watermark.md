@@ -1,6 +1,6 @@
 ---
 Title: Video Protection & Watermark
-Updated: 2026-06-05
+Updated: 2026-06-14
 Sources: CONTEXT.md §§8,10,11 (living spec); /office-hours design session, 2026-06-04; PRD-01 video-protect notes
 Raw: [CONTEXT.md](../../raw/CONTEXT.md); [design-big-ideas](../../raw/docs/design-big-ideas-2026-06-04.md); [PRD-01](../../raw/docs/PRD-01-core-watch-path.md)
 ---
@@ -19,8 +19,11 @@ product**; see [Business Strategy & the Wedge](business-strategy-and-wedge.md).
 A **moving CSS-overlay watermark** showing **student name + email + masked citizen-ID** (e.g.
 `1-2345-xxxxx-67-8`). It:
 
-- **drifts / repositions every few seconds** to defeat fixed-corner cropping;
-- is **session-seeded** (a per-session path) for a weak fingerprint;
+- **drifts / repositions every few seconds** to defeat fixed-corner cropping — Lane D builds this as
+  a **JS seeded-PRNG path** (next position every ~4–6s via `transform`), *not* a CSS keyframe loop
+  (which is identical for every viewer, so it carries no fingerprint);
+- is **session-seeded** (a per-session path) for a weak fingerprint — the seed is **`session.id`**,
+  which also makes the PRNG pure and unit-testable;
 - is a DOM layer *over* `<video>`, independent of the player foundation — so a later burned-in
   version is a pure addition with no rework.
 
@@ -28,7 +31,11 @@ It doesn't prevent capture; it makes a leak traceable to the buyer — the real 
 Bioiui / SmartMathPro lean on. **Fail-closed:** the Phase 1 eng-review made watermark rendering a
 hard gate — if the overlay fails to render, playback must **not** start, because video playing
 *unmarked* silently destroys the product's entire value (see
-[Phase 1 Build Plan](phase-1-build-plan.md)). **Citizen-ID** is collected at **checkout** (not signup), **stored
+[Phase 1 Build Plan](phase-1-build-plan.md)). The Lane D grill (2026-06-14) locked the **mechanism**:
+a single derived `canPlay = watermarkReady && status === "ok"` gates `play()`, with three layers that
+each keep it false — missing identity (guard before mount), a render throw (error boundary →
+not-ready), and never-signaled-ready (readiness defaults to `false`, so failure fails closed by
+default rather than by catching). **Citizen-ID** is collected at **checkout** (not signup), **stored
 full + encrypted at rest**, **displayed masked** — full traceability without a leaked recording
 broadcasting the victim's national ID. **PDPA obligations accepted** (consent at capture,
 encryption, restricted access). *At the Phase 1 demo stage, use name + email + a masked **sample**

@@ -1,0 +1,1220 @@
+"use client";
+
+// Lane D — CoursePlayer: real player assembly (integration capstone).
+//
+// Composes:
+//   - WatermarkOverlay (identity + drift)
+//   - <video> element
+//   - ProtectionController (heartbeat, watch-cap)
+//   - hls.js (dynamic-imported in a mount effect — browser-only, never SSR)
+//   - savePosition (resume, debounced)
+//   - usePlayerControls (media state + gated commands)
+//   - useFullscreen (native / pseudo fullscreen)
+//   - ControlBar (presentational bottom bar)
+//
+// Fail-closed design (three independent layers, any one blocks play):
+//   1. Overlay signals onError (missing identity) → watermarkReady stays false.
+//   2. Overlay render throws → WatermarkErrorBoundary catches → watermarkReady=false.
+//   3. Default: watermarkReady = false (never-signalled default).
+//   canPlay = watermarkReady && status === "ok"
+//
+// hls.js is NEVER imported at module top level — it is browser-only and would
+// break SSR/RSC. The import lives inside a mount useEffect.
+//
+// Bootstrap sequence:
+//   Mount → POST /api/video-protect/mint → on 200:
+//     createTokenRef → createTokenLoaderConfig → new Hls({ loader }) →
+//     hls.loadSource(hlsUrl) → hls.attachMedia(video) →
+//     createProtectionController → controller.attach(video) → controller.start()
+//   On non-200: render terminal message + keep overlay over static poster.
+//
+// Resume: on loadedmetadata → seek to initialPositionSeconds (if > 0 and not near end).
+// Position save: debounced 10 s during play + flush on pagehide / visibility=hidden.
+// Speed: ephemeral pill-and-popover speed control in the ControlBar.
+//
+// Z-order layers (decision D3):
+//   z-0  video (base)
+//   z-10 WatermarkOverlay (ALWAYS rendered — E2E contract)
+//   z-20 ControlBar wrapper (auto-hidden; opacity/pointer-events transition)
+//   z-30 terminal overlay / reconnecting banner / spinner / pseudo-fs exit button
+//   z-50 pseudo-fullscreen container (applied to the outer frame when active)
+
+import {
+  Component,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { Loader2, X } from "lucide-react";
+
+import { WatermarkOverlay } from "./watermark-overlay";
+import { CenterControls } from "./center-controls";
+import { SeekFlash, SEEK_FLASH_DURATION_MS, type SeekFlashState } from "./seek-flash";
+import { VolumeFlash, VOLUME_FLASH_DURATION_MS, type VolumeFlashState } from "./volume-flash";
+import {
+  ControlBar,
+  SKIP_SECONDS_OPTIONS,
+  DEFAULT_SKIP_SECONDS,
+  type QualityLevel,
+} from "./control-bar";
+import { usePlayerControls } from "./use-player-controls";
+import { useFullscreen } from "./use-fullscreen";
+import { savePosition } from "./save-position";
+import { createProtectionController } from "@/features/video-protect/controller";
+import { createTokenRef } from "@/features/video-protect/token-ref";
+import { createTokenLoaderConfig } from "@/features/video-protect/hls-loader";
+import type { ProtectionStatus } from "@/features/video-protect/controller";
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export interface CoursePlayerProps {
+  lessonId: string;
+  name: string;
+  email: string;
+  maskedId: string;
+  seed: string;
+  initialPositionSeconds: number;
+}
+
+// Mint API response shapes.
+interface MintOkResponse {
+  token: string;
+  expires: number;
+  hlsUrl: string;
+}
+
+type BootstrapFailReason =
+  | "misconfigured" // 500
+  | "capped" // 403 capped
+  | "expired" // 403 expired
+  | "none" // 403 none
+  | "loggedout"; // 401
+
+// Terminal messages per failure reason.
+const BOOTSTRAP_MESSAGES: Record<BootstrapFailReason, string> = {
+  misconfigured: "Video unavailable",
+  capped: "You've used up your watch time",
+  expired: "Your access has expired",
+  none: "No access",
+  loggedout: "You've been logged out",
+};
+
+// Status messages during playback (non-bootstrap).
+const STATUS_TERMINAL_MESSAGES: Partial<Record<ProtectionStatus, string>> = {
+  loggedout: "You've been logged out",
+  capped: "You've used up your watch time",
+  ended: "Your access has ended",
+};
+
+// Standard rendition ladder Bunny encodes, as (vertical height, horizontal
+// width) pairs. Bunny's manifest reports the *width* in the field hls.js
+// surfaces as `level.height` (e.g. 1920 for a 1080p rendition), so the manual
+// Quality chooser would otherwise read "1920p / 1280p / …" instead of the
+// canonical "1080p / 720p / …". normalizeHeight() snaps whatever dimension the
+// manifest reports — width or height — to the canonical vertical resolution.
+const STANDARD_RESOLUTIONS: ReadonlyArray<{ height: number; width: number }> = [
+  { height: 240, width: 352 },
+  { height: 360, width: 640 },
+  { height: 480, width: 854 },
+  { height: 720, width: 1280 },
+  { height: 1080, width: 1920 },
+  { height: 1440, width: 2560 },
+  { height: 2160, width: 3840 },
+];
+
+/**
+ * Map a reported rendition dimension (which may be either the height or the
+ * width depending on how the manifest labels it) to its canonical vertical
+ * resolution, by snapping to the nearest standard ladder entry. Returns the
+ * input unchanged if nothing is reasonably close (non-standard encodings).
+ */
+function normalizeHeight(reported: number): number {
+  if (!reported) return reported;
+  let best = STANDARD_RESOLUTIONS[0];
+  let bestDelta = Infinity;
+  for (const res of STANDARD_RESOLUTIONS) {
+    const delta = Math.min(
+      Math.abs(reported - res.height),
+      Math.abs(reported - res.width),
+    );
+    if (delta < bestDelta) {
+      bestDelta = delta;
+      best = res;
+    }
+  }
+  return best.height;
+}
+
+// ---------------------------------------------------------------------------
+// WatermarkErrorBoundary — catches overlay render throws (fail-closed layer 2)
+// ---------------------------------------------------------------------------
+
+interface WatermarkBoundaryProps {
+  onError: () => void;
+  children: ReactNode;
+}
+
+interface WatermarkBoundaryState {
+  hasError: boolean;
+}
+
+class WatermarkErrorBoundary extends Component<
+  WatermarkBoundaryProps,
+  WatermarkBoundaryState
+> {
+  constructor(props: WatermarkBoundaryProps) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): WatermarkBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(): void {
+    this.props.onError();
+  }
+
+  render(): ReactNode {
+    if (this.state.hasError) {
+      return (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "rgba(0,0,0,0.6)",
+            color: "#fff",
+            fontSize: "0.875rem",
+          }}
+        >
+          Watermark unavailable
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+const SAVE_DEBOUNCE_MS = 10_000;
+/** Hide controls 2.5 s after last pointer activity (while playing). */
+const CONTROLS_HIDE_DELAY_MS = 2500;
+
+/**
+ * Playback-rate persistence (decision: persist to localStorage so a chosen
+ * speed follows the user across lessons / reloads on this device). The bounds
+ * mirror the ControlBar's slider (0.25×–3.0×); a stored value outside them, or
+ * any non-numeric junk, is ignored and we fall back to the 1.0× default.
+ */
+const PLAYBACK_RATE_STORAGE_KEY = "player:playbackRate";
+const PLAYBACK_RATE_MIN = 0.25;
+const PLAYBACK_RATE_MAX = 3.0;
+const DEFAULT_PLAYBACK_RATE = 1.0;
+
+// ---------------------------------------------------------------------------
+// Playback-rate store (localStorage-backed, read via useSyncExternalStore)
+//
+// We read the persisted rate with useSyncExternalStore rather than hydrating in
+// a mount effect. Two payoffs:
+//   • SSR-safe: getServerSnapshot returns the default, and React applies the
+//     client value after hydration WITHOUT a mismatch warning (the documented
+//     behaviour of useSyncExternalStore) — and with no 1×→1.5× flash.
+//   • Lint-clean: no synchronous setState inside an effect body
+//     (react-hooks/set-state-in-effect), which this file otherwise avoids.
+// ---------------------------------------------------------------------------
+
+const rateListeners = new Set<() => void>();
+
+/** Read + validate the stored rate (client only). Falls back to the default. */
+function getPlaybackRateSnapshot(): number {
+  try {
+    const stored = window.localStorage.getItem(PLAYBACK_RATE_STORAGE_KEY);
+    if (stored !== null) {
+      const rate = Number(stored);
+      if (
+        Number.isFinite(rate) &&
+        rate >= PLAYBACK_RATE_MIN &&
+        rate <= PLAYBACK_RATE_MAX
+      ) {
+        return rate;
+      }
+    }
+  } catch {
+    // localStorage unavailable (private mode / disabled) — use the default.
+  }
+  return DEFAULT_PLAYBACK_RATE;
+}
+
+/** Server render always sees the default (no localStorage on the server). */
+function getPlaybackRateServerSnapshot(): number {
+  return DEFAULT_PLAYBACK_RATE;
+}
+
+/** Subscribe to rate changes — our own writes plus cross-tab storage events. */
+function subscribePlaybackRate(onChange: () => void): () => void {
+  rateListeners.add(onChange);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === PLAYBACK_RATE_STORAGE_KEY) onChange();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    rateListeners.delete(onChange);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+/** Persist a new rate and notify subscribers in this tab. */
+function writePlaybackRate(rate: number): void {
+  try {
+    window.localStorage.setItem(PLAYBACK_RATE_STORAGE_KEY, String(rate));
+  } catch {
+    // Ignore persistence failures — the in-memory rate still applies below.
+  }
+  rateListeners.forEach((cb) => cb());
+}
+
+// ---------------------------------------------------------------------------
+// Skip-interval store (localStorage-backed, read via useSyncExternalStore)
+//
+// The seconds a ±skip seeks by — applied to EVERY relative-seek source
+// (keyboard ←/→ + J/L, the control-bar Back/Forward buttons, and the touch edge
+// double-tap). Modelled exactly on the playback-rate store above: SSR-safe
+// (getServerSnapshot returns the default), no setState-in-effect, and cross-tab
+// sync via the `storage` event. A stored value outside SKIP_SECONDS_OPTIONS, or
+// any non-numeric junk, is ignored and falls back to DEFAULT_SKIP_SECONDS.
+// ---------------------------------------------------------------------------
+
+const SKIP_SECONDS_STORAGE_KEY = "player:skipSeconds";
+
+const skipListeners = new Set<() => void>();
+
+/** Read + validate the stored interval (client only). Falls back to the default. */
+function getSkipSecondsSnapshot(): number {
+  try {
+    const stored = window.localStorage.getItem(SKIP_SECONDS_STORAGE_KEY);
+    if (stored !== null) {
+      const seconds = Number(stored);
+      if (
+        Number.isFinite(seconds) &&
+        (SKIP_SECONDS_OPTIONS as readonly number[]).includes(seconds)
+      ) {
+        return seconds;
+      }
+    }
+  } catch {
+    // localStorage unavailable (private mode / disabled) — use the default.
+  }
+  return DEFAULT_SKIP_SECONDS;
+}
+
+/** Server render always sees the default (no localStorage on the server). */
+function getSkipSecondsServerSnapshot(): number {
+  return DEFAULT_SKIP_SECONDS;
+}
+
+/** Subscribe to interval changes — our own writes plus cross-tab storage events. */
+function subscribeSkipSeconds(onChange: () => void): () => void {
+  skipListeners.add(onChange);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === SKIP_SECONDS_STORAGE_KEY) onChange();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    skipListeners.delete(onChange);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+/** Persist a new interval and notify subscribers in this tab. */
+function writeSkipSeconds(seconds: number): void {
+  try {
+    window.localStorage.setItem(SKIP_SECONDS_STORAGE_KEY, String(seconds));
+  } catch {
+    // Ignore persistence failures — the in-memory value still applies.
+  }
+  skipListeners.forEach((cb) => cb());
+}
+
+// ---------------------------------------------------------------------------
+// Coarse-pointer (touch) store, read via useSyncExternalStore.
+//
+// `(pointer: coarse)` is true on touch-primary devices (phones/tablets, and
+// Chrome DevTools Device Mode). It selects the touch gesture model in
+// CenterControls: body taps toggle the chrome and a centre ⏸ button appears
+// while playing. We read it the same SSR-safe way as the playback rate —
+// getServerSnapshot returns false — so there's no setState-in-effect and no
+// hydration mismatch. matchMedia(...).matches returns a stable boolean, so
+// getSnapshot is safe to call on every render.
+// ---------------------------------------------------------------------------
+
+const COARSE_POINTER_QUERY = "(pointer: coarse)";
+
+function getCoarsePointerSnapshot(): boolean {
+  return window.matchMedia(COARSE_POINTER_QUERY).matches;
+}
+
+function getCoarsePointerServerSnapshot(): boolean {
+  return false;
+}
+
+function subscribeCoarsePointer(onChange: () => void): () => void {
+  const mq = window.matchMedia(COARSE_POINTER_QUERY);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+
+// ---------------------------------------------------------------------------
+// CoursePlayer
+// ---------------------------------------------------------------------------
+
+export function CoursePlayer({
+  lessonId,
+  name,
+  email,
+  maskedId,
+  seed,
+  initialPositionSeconds,
+}: CoursePlayerProps) {
+  // --- Fail-closed state ---
+  const [watermarkReady, setWatermarkReady] = useState(false);
+  const [status, setStatus] = useState<ProtectionStatus>("idle");
+
+  // Derived gate: BOTH required.
+  const canPlay = watermarkReady && status === "ok";
+
+  // --- Bootstrap state ---
+  const [bootstrapFailReason, setBootstrapFailReason] =
+    useState<BootstrapFailReason | null>(null);
+
+  // --- Speed state ---
+  // playbackRate is sourced from the localStorage-backed store (above) so a
+  // chosen speed persists across lessons/reloads. setPlaybackRate writes through
+  // to localStorage and notifies subscribers, which re-renders with the new rate.
+  const playbackRate = useSyncExternalStore(
+    subscribePlaybackRate,
+    getPlaybackRateSnapshot,
+    getPlaybackRateServerSnapshot,
+  );
+  const setPlaybackRate = useCallback((rate: number) => {
+    writePlaybackRate(rate);
+  }, []);
+
+  // --- Skip-interval state ---
+  // The seconds every relative seek moves by, sourced from the localStorage-
+  // backed store (above) so the chosen interval persists across lessons/reloads.
+  const skipSeconds = useSyncExternalStore(
+    subscribeSkipSeconds,
+    getSkipSecondsSnapshot,
+    getSkipSecondsServerSnapshot,
+  );
+  const setSkipSeconds = useCallback((seconds: number) => {
+    writeSkipSeconds(seconds);
+  }, []);
+
+  // Touch-primary device? Selects CenterControls' touch gesture model.
+  const isTouch = useSyncExternalStore(
+    subscribeCoarsePointer,
+    getCoarsePointerSnapshot,
+    getCoarsePointerServerSnapshot,
+  );
+
+  // --- Quality state (D-UI quality) ---
+  // levels come from the HLS manifest; currentQuality is the user's selection
+  // (-1 = Auto/ABR). The live Hls instance is held in a ref so onQualityChange
+  // can drive hls.currentLevel without re-running the bootstrap effect.
+  const [qualityLevels, setQualityLevels] = useState<QualityLevel[]>([]);
+  const [currentQuality, setCurrentQuality] = useState<number>(-1);
+  // The level ABR is actually playing (from LEVEL_SWITCHED). -1 until the first
+  // switch. Only used to annotate the Auto row as "Auto (1080p)".
+  const [activeQuality, setActiveQuality] = useState<number>(-1);
+  const hlsRef = useRef<{ currentLevel: number } | null>(null);
+
+  // --- Auto-hide controls ---
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // --- Refs ---
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  // Track save-position debounce timer.
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Live mirror of the control bar's computed visibility. Read by CenterControls
+  // at pointerdown (before the activity handler reveals the bar) for the touch
+  // reveal-first rule. Assigned during render below, just after barVisible.
+  const barVisibleRef = useRef(false);
+
+  // ---------------------------------------------------------------------------
+  // Real hooks — wire media state + fullscreen
+  // ---------------------------------------------------------------------------
+
+  const { state, controls } = usePlayerControls(videoRef, { canPlay });
+  const fullscreen = useFullscreen(containerRef);
+
+  // ---------------------------------------------------------------------------
+  // Seek flash: single choke point for every discrete relative seek.
+  //
+  // The "«N / N»" confirmation flash used to live inside CenterControls and so
+  // only fired for the touch edge double-tap. It now flashes for EVERY seek
+  // source — keyboard (←/→, j/l), the control-bar Back/Forward buttons, and the
+  // touch double-tap — by routing all three through seekByWithFlash. The seek
+  // magnitude (skipSeconds, configurable in the gear menu) flows through this one
+  // path, so the flash glyph always matches the actual jump. Continuous
+  // scrubber drags (controls.seek) deliberately bypass this: they have their own
+  // live knob/fill feedback and would otherwise strobe.
+  //
+  // The flash is set here, inside an event handler (not an effect), so it never
+  // trips the react-hooks/set-state-in-effect rule this file otherwise honours.
+  // ---------------------------------------------------------------------------
+
+  const [seekFlash, setSeekFlash] = useState<SeekFlashState | null>(null);
+  const seekFlashKeyRef = useRef(0);
+  const seekFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const seekByWithFlash = useCallback(
+    (seconds: number) => {
+      controls.seekBy(seconds);
+      // Gate closed → controls.seekBy is a no-op, so suppress the flash too.
+      if (!canPlay) return;
+      seekFlashKeyRef.current += 1;
+      setSeekFlash({
+        dir: seconds < 0 ? "back" : "forward",
+        seconds: Math.abs(seconds),
+        key: seekFlashKeyRef.current,
+      });
+      if (seekFlashTimerRef.current !== null) clearTimeout(seekFlashTimerRef.current);
+      seekFlashTimerRef.current = setTimeout(() => {
+        setSeekFlash(null);
+        seekFlashTimerRef.current = null;
+      }, SEEK_FLASH_DURATION_MS);
+    },
+    [controls, canPlay],
+  );
+
+  // Clear a pending seek-flash timer on unmount.
+  useEffect(() => {
+    return () => {
+      if (seekFlashTimerRef.current !== null) clearTimeout(seekFlashTimerRef.current);
+    };
+  }, []);
+
+  // ---------------------------------------------------------------------------
+  // Volume flash: top-centre "🔊 70%" HUD for keyboard volume/mute changes.
+  //
+  // Mirrors the seek-flash choke point: the keyboard shortcuts (↑/↓ volume, M
+  // mute) route through changeVolumeWithFlash / toggleMuteWithFlash so every
+  // keyboard volume change pulses the HUD. The control-bar slider deliberately
+  // bypasses this (it has its own live thumb feedback and would strobe).
+  //
+  // We compute the post-change values here rather than reading state.volume,
+  // which lags by one render (it only updates on the element's volumechange
+  // event). The timer is re-armed on every change, so holding the key keeps the
+  // HUD up and ticking instead of flickering.
+  // ---------------------------------------------------------------------------
+
+  const [volumeFlash, setVolumeFlash] = useState<VolumeFlashState | null>(null);
+  const volumeFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flashVolume = useCallback((next: VolumeFlashState) => {
+    setVolumeFlash(next);
+    if (volumeFlashTimerRef.current !== null) clearTimeout(volumeFlashTimerRef.current);
+    volumeFlashTimerRef.current = setTimeout(() => {
+      setVolumeFlash(null);
+      volumeFlashTimerRef.current = null;
+    }, VOLUME_FLASH_DURATION_MS);
+  }, []);
+
+  const changeVolumeWithFlash = useCallback(
+    (delta: number) => {
+      const next = Math.max(0, Math.min(1, state.volume + delta));
+      controls.setVolume(next);
+      // setVolume unmutes whenever the resulting level is > 0.
+      flashVolume({ volume: next, muted: next === 0 ? state.muted : false });
+    },
+    [controls, state.volume, state.muted, flashVolume],
+  );
+
+  const toggleMuteWithFlash = useCallback(() => {
+    controls.toggleMute();
+    const nextMuted = !state.muted;
+    flashVolume({ volume: state.volume, muted: nextMuted });
+  }, [controls, state.muted, state.volume, flashVolume]);
+
+  // Clear a pending volume-flash timer on unmount.
+  useEffect(() => {
+    return () => {
+      if (volumeFlashTimerRef.current !== null) clearTimeout(volumeFlashTimerRef.current);
+    };
+  }, []);
+
+  // ---------------------------------------------------------------------------
+  // Auto-hide: the control bar is now FULLY decoupled from play/pause — a paused
+  // bar can hide too. It shows on pointer activity and hides after idle (or, on
+  // desktop, immediately on mouse-leave). Touch reveals/hides it via body taps
+  // (onToggleControls). The only force-visible term left is the gate: while
+  // !canPlay the spinner/terminal own the frame, so we keep the bar pinned on.
+  //
+  // controlsHiddenByTimer: true once the hide timer fires (or a mouse-leave /
+  // touch tap hides). The computed barVisible below short-circuits to visible
+  // when !canPlay, so we never call setState inside a useEffect body
+  // (lint: react-hooks/set-state-in-effect).
+  // ---------------------------------------------------------------------------
+
+  const [controlsHiddenByTimer, setControlsHiddenByTimer] = useState(false);
+
+  // Cancel any in-flight timer when the gate closes (and on unmount). We no
+  // longer cancel on pause — the timer runs regardless of play state.
+  useEffect(() => {
+    if (!canPlay) {
+      if (hideTimerRef.current !== null) {
+        clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+      // No setControlsHiddenByTimer here (would be setState-in-effect); barVisible
+      // short-circuits to true while !canPlay, so any stale value is irrelevant.
+    }
+    return () => {
+      if (hideTimerRef.current !== null) {
+        clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+    };
+  }, [canPlay]);
+
+  const resetHideTimer = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    // Show controls immediately.
+    setControlsHiddenByTimer(false);
+    // Arm auto-hide whenever the gate is open — playing OR paused.
+    if (canPlay) {
+      hideTimerRef.current = setTimeout(() => {
+        setControlsHiddenByTimer(true);
+        hideTimerRef.current = null;
+      }, CONTROLS_HIDE_DELAY_MS);
+    }
+  }, [canPlay]);
+
+  // Hide the bar now (mouse-leave, or a touch tap on a visible bar).
+  const hideControlsNow = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    setControlsHiddenByTimer(true);
+  }, []);
+
+  // ---------------------------------------------------------------------------
+  // Pointer activity on container: reveal the bar + re-arm auto-hide.
+  // ---------------------------------------------------------------------------
+
+  const handlePointerActivity = useCallback(() => {
+    resetHideTimer();
+  }, [resetHideTimer]);
+
+  // Mouse-leave hides the bar immediately. Gated to non-touch: a touch's
+  // pointerleave (which fires right after a tap lifts) must NOT insta-hide and
+  // fight the tap-toggle / 2.5 s model.
+  const handlePointerLeave = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.pointerType === "touch") return;
+      hideControlsNow();
+    },
+    [hideControlsNow],
+  );
+
+  // Touch body-tap toggles the chrome. CenterControls only calls this when its
+  // pre-reveal snapshot was VISIBLE (→ hide); the show case is handled by the
+  // container's pointer-activity reveal, so reading the live bar state here
+  // (which the reveal has already flipped to visible) is safe.
+  const handleToggleControls = useCallback(() => {
+    if (barVisibleRef.current) {
+      hideControlsNow();
+    } else {
+      resetHideTimer();
+    }
+  }, [hideControlsNow, resetHideTimer]);
+
+  // ---------------------------------------------------------------------------
+  // Keyboard handler — scoped to the container (decision D2)
+  // ---------------------------------------------------------------------------
+
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      // Typing guard: if focus is inside an editable element, pass through.
+      const target = e.target as HTMLElement;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target.isContentEditable
+      ) {
+        return;
+      }
+
+      // Match on e.code (physical key position), NOT e.key. e.key returns the
+      // CHARACTER the key produces under the active input layout, so the letter
+      // shortcuts (k/j/l/m/f) silently broke under non-Latin layouts: a Thai
+      // keyboard emits e.key "ก" for the physical K key, never "k". e.code is
+      // layout-independent ("KeyK" regardless of language), so the shortcuts
+      // work the same in every language. Space/arrows already had stable e.key
+      // values; switching them to e.code too keeps one consistent scheme.
+      switch (e.code) {
+        case "Space":
+        case "KeyK":
+          e.preventDefault();
+          controls.togglePlay();
+          break;
+        case "ArrowRight":
+        case "KeyL":
+          seekByWithFlash(skipSeconds);
+          break;
+        case "ArrowLeft":
+        case "KeyJ":
+          seekByWithFlash(-skipSeconds);
+          break;
+        case "ArrowUp":
+          e.preventDefault();
+          changeVolumeWithFlash(0.05);
+          break;
+        case "ArrowDown":
+          e.preventDefault();
+          changeVolumeWithFlash(-0.05);
+          break;
+        case "KeyM":
+          toggleMuteWithFlash();
+          break;
+        case "KeyF":
+          fullscreen.toggle();
+          break;
+        default:
+          break;
+      }
+    },
+    [
+      controls,
+      fullscreen,
+      seekByWithFlash,
+      skipSeconds,
+      changeVolumeWithFlash,
+      toggleMuteWithFlash,
+    ],
+  );
+
+  // ---------------------------------------------------------------------------
+  // Watermark callbacks (stable via useCallback)
+  // ---------------------------------------------------------------------------
+
+  const handleOverlayReady = useCallback(() => {
+    setWatermarkReady(true);
+  }, []);
+
+  const handleOverlayError = useCallback(() => {
+    setWatermarkReady(false);
+  }, []);
+
+  // ---------------------------------------------------------------------------
+  // Save-position helpers
+  // ---------------------------------------------------------------------------
+
+  const flushSavePosition = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || video.currentTime === 0) return;
+    // Fire-and-forget; savePosition never throws.
+    void savePosition(lessonId, video.currentTime, video.duration || null);
+  }, [lessonId]);
+
+  const scheduleSavePosition = useCallback(() => {
+    // Throttle, not debounce: timeupdate fires ~4×/sec, so clearing and
+    // re-arming on every tick would mean the timer never elapses during
+    // continuous playback. Instead, if a save is already pending, let it run —
+    // this guarantees a flush every SAVE_DEBOUNCE_MS while playing.
+    if (saveTimerRef.current !== null) {
+      return;
+    }
+    saveTimerRef.current = setTimeout(() => {
+      flushSavePosition();
+      saveTimerRef.current = null;
+    }, SAVE_DEBOUNCE_MS);
+  }, [flushSavePosition]);
+
+  // ---------------------------------------------------------------------------
+  // Mount effect: mint-bootstrap + HLS setup + protection controller
+  // ---------------------------------------------------------------------------
+
+  useEffect(() => {
+    let cancelled = false;
+    let hlsInstance: { loadSource: (url: string) => void; attachMedia: (el: HTMLVideoElement) => void; destroy: () => void } | null = null;
+    let detachController: (() => void) | null = null;
+    let controllerInstance: ReturnType<typeof createProtectionController> | null = null;
+
+    async function bootstrap() {
+      const video = videoRef.current;
+      if (!video) return;
+
+      // POST /api/video-protect/mint
+      let mintResponse: Response;
+      try {
+        mintResponse = await fetch("/api/video-protect/mint", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lessonId }),
+        });
+      } catch {
+        if (!cancelled) setBootstrapFailReason("misconfigured");
+        return;
+      }
+
+      if (cancelled) return;
+
+      if (!mintResponse.ok) {
+        // Parse the failure reason.
+        let reason: BootstrapFailReason = "misconfigured";
+        if (mintResponse.status === 401) {
+          reason = "loggedout";
+        } else if (mintResponse.status === 403) {
+          try {
+            const body = (await mintResponse.json()) as { reason?: string };
+            if (body.reason === "capped") reason = "capped";
+            else if (body.reason === "expired") reason = "expired";
+            else if (body.reason === "none") reason = "none";
+          } catch {
+            // fallthrough — use default "misconfigured"
+          }
+        }
+        if (!cancelled) setBootstrapFailReason(reason);
+        return;
+      }
+
+      // 200 OK — parse the token/hlsUrl.
+      let mintBody: MintOkResponse;
+      try {
+        mintBody = (await mintResponse.json()) as MintOkResponse;
+      } catch {
+        if (!cancelled) setBootstrapFailReason("misconfigured");
+        return;
+      }
+
+      if (cancelled) return;
+
+      // Build the token ref and HLS loader config.
+      const tokenRef = createTokenRef({ token: mintBody.token, expires: mintBody.expires });
+
+      // Dynamic import of hls.js — MUST be inside the effect, never at module top.
+      const { default: Hls } = await import("hls.js");
+      if (cancelled) return;
+
+      const loaderConfig = await createTokenLoaderConfig(tokenRef);
+      if (cancelled) return;
+
+      // Create and wire HLS instance.
+      const hls = new Hls({ loader: loaderConfig.loader });
+      hlsInstance = hls;
+      hlsRef.current = hls;
+
+      // Surface the manifest's renditions to the control bar's quality menu.
+      // currentQuality stays the user's selection (-1 = Auto); we only read
+      // heights here. A single-level manifest leaves the menu hidden.
+      hls.on(Hls.Events.MANIFEST_PARSED, (...args: unknown[]) => {
+        if (cancelled) return;
+        const data = args[1] as { levels?: Array<{ height?: number }> };
+        const levels = (data.levels ?? []).map((l, index) => ({
+          index,
+          // Bunny reports the rendition's width here; snap to the canonical
+          // vertical resolution so the chooser reads 360p / 720p / 1080p.
+          height: normalizeHeight(l.height ?? 0),
+        }));
+        setQualityLevels(levels);
+      });
+
+      // Track the rendition ABR actually switches to, so the Auto row can read
+      // "Auto (1080p)". Fires on every adaptive switch while on Auto.
+      hls.on(Hls.Events.LEVEL_SWITCHED, (...args: unknown[]) => {
+        if (cancelled) return;
+        const data = args[1] as { level?: number };
+        if (typeof data.level === "number") setActiveQuality(data.level);
+      });
+
+      hls.loadSource(mintBody.hlsUrl);
+      hls.attachMedia(video);
+
+      // Create and wire protection controller.
+      const controller = createProtectionController({
+        lessonId,
+        tokenRef,
+        onStatusChange: (s) => {
+          if (!cancelled) setStatus(s);
+        },
+      });
+      controllerInstance = controller;
+      detachController = controller.attach(video);
+      // Fire one access-check beat so access is confirmed (status → "ok") right
+      // away. Without it, status stays "idle" and the play button — gated on
+      // status==="ok" — is disabled, so the player looks broken (black box, no
+      // way to start). accessCheck() resets the server clock to null instead of
+      // advancing it to now, so the idle gap between mount and the first play is
+      // never credited (the first play beat then hits the lastBeatAt==null →
+      // credit 0 path). It still retries/surfaces "reconnecting" on error.
+      //
+      // We deliberately do NOT arm the heartbeat interval here. The interval is
+      // play-driven: attach() wires the `play` event → onPlay (which arms it)
+      // and `pause` → onPause (which tears it down). Arming it at mount is what
+      // used to drain watch time before playback ever started.
+      void controller.accessCheck();
+    }
+
+    void bootstrap();
+
+    return () => {
+      cancelled = true;
+      hlsInstance?.destroy();
+      hlsRef.current = null;
+      detachController?.();
+      controllerInstance?.stop();
+      if (saveTimerRef.current !== null) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [lessonId]);
+
+  // ---------------------------------------------------------------------------
+  // Video event handlers
+  // ---------------------------------------------------------------------------
+
+  const handleLoadedMetadata = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (initialPositionSeconds > 0) {
+      const duration = video.duration;
+      // Guard against seeking past duration. Use a 5 s buffer from end.
+      const seekTarget =
+        !isNaN(duration) && initialPositionSeconds > duration - 5
+          ? 0
+          : initialPositionSeconds;
+      if (seekTarget > 0) {
+        video.currentTime = seekTarget;
+      }
+    }
+  }, [initialPositionSeconds]);
+
+  const handleTimeUpdate = useCallback(() => {
+    scheduleSavePosition();
+  }, [scheduleSavePosition]);
+
+  // ---------------------------------------------------------------------------
+  // Flush on pagehide and visibilitychange (hidden).
+  // Do NOT use beforeunload — spec-prohibited on mobile.
+  // ---------------------------------------------------------------------------
+
+  useEffect(() => {
+    function handlePageHide() {
+      flushSavePosition();
+    }
+    function handleVisibilityChange() {
+      if (document.visibilityState === "hidden") {
+        flushSavePosition();
+      }
+    }
+
+    window.addEventListener("pagehide", handlePageHide);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [flushSavePosition]);
+
+  // ---------------------------------------------------------------------------
+  // Speed control: sync playbackRate to <video>. Persistence is handled by the
+  // localStorage-backed store (see writePlaybackRate); here we only mirror the
+  // current rate onto the media element, including on first mount so a restored
+  // rate applies as soon as the element exists.
+  // ---------------------------------------------------------------------------
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    // Mirror the user's rate onto the element, surviving the resets MSE/hls.js
+    // inflict. Two failure modes are handled here:
+    //
+    //   1. Reset-on-load. Per the HTML spec, loading a resource resets
+    //      playbackRate to defaultPlaybackRate — hls.js triggers this as it
+    //      (re)inits the source buffer, which happens MORE at high rates (the
+    //      buffer drains faster and ABR re-switches). Setting defaultPlaybackRate
+    //      too, and reasserting on the load-lifecycle events, covers it.
+    //
+    //   2. Assignment throws. A UA may reject an out-of-range rate with
+    //      NotSupportedError. The prior code set defaultPlaybackRate FIRST and
+    //      unguarded, so a throw there aborted the effect and left
+    //      defaultPlaybackRate stale at 1 — so the next source re-init snapped
+    //      playback back to 1× (the "3× reverts to 1×" bug). Each assignment is
+    //      now isolated in try/catch: a rejected rate degrades to the UA's nearest
+    //      supported value instead of silently reverting the whole player.
+    const apply = () => {
+      try {
+        if (video.playbackRate !== playbackRate) video.playbackRate = playbackRate;
+      } catch {
+        // UA rejected this rate — leave the element at its current (clamped) rate.
+      }
+      try {
+        video.defaultPlaybackRate = playbackRate;
+      } catch {
+        // Same: keep whatever default the UA will accept.
+      }
+    };
+
+    // Restore the rate if the media silently reset it, but NOT mid-seek/stall:
+    // hls.js nudges playbackRate during buffering recovery, and force-correcting
+    // every ratechange there fought it in a feedback loop (the 3× freeze). Only
+    // act once the element is progressing again and the rate has actually drifted.
+    const restoreIfReset = () => {
+      if (video.seeking) return;
+      if (video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
+      if (video.playbackRate !== playbackRate) apply();
+    };
+
+    apply();
+    video.addEventListener("loadeddata", apply);
+    video.addEventListener("play", apply);
+    video.addEventListener("ratechange", restoreIfReset);
+
+    return () => {
+      video.removeEventListener("loadeddata", apply);
+      video.removeEventListener("play", apply);
+      video.removeEventListener("ratechange", restoreIfReset);
+    };
+  }, [playbackRate]);
+
+  // ---------------------------------------------------------------------------
+  // Quality control: drive hls.currentLevel (-1 = Auto/ABR) from the menu.
+  // ---------------------------------------------------------------------------
+
+  const handleQualityChange = useCallback((level: number) => {
+    if (hlsRef.current) {
+      hlsRef.current.currentLevel = level;
+    }
+    setCurrentQuality(level);
+  }, []);
+
+  // ---------------------------------------------------------------------------
+  // Render helpers
+  // ---------------------------------------------------------------------------
+
+  // Status-driven terminal message (during playback, after bootstrap success).
+  const statusTerminalMessage =
+    bootstrapFailReason === null
+      ? STATUS_TERMINAL_MESSAGES[status] ?? null
+      : null;
+
+  // Bootstrap failure message.
+  const bootstrapMessage =
+    bootstrapFailReason !== null ? BOOTSTRAP_MESSAGES[bootstrapFailReason] : null;
+
+  const showTerminalOverlay = bootstrapMessage !== null || statusTerminalMessage !== null;
+  const terminalText = bootstrapMessage ?? statusTerminalMessage;
+
+  // Reconnecting banner (non-blocking — do NOT pause).
+  const showReconnecting =
+    bootstrapFailReason === null && status === "reconnecting";
+
+  // Centered spinner: gate pending (not terminal) OR mid-playback stall.
+  const showSpinner =
+    (!canPlay && !showTerminalOverlay) ||
+    (canPlay && state.isBuffering && state.isPlaying);
+
+  // Pseudo-fullscreen layout swap (decision D1 + D-UI-4).
+  const isPseudoFullscreen =
+    fullscreen.mode === "pseudo" && fullscreen.isFullscreen;
+
+  // Container class: pseudo-fullscreen swaps aspect-video for fixed inset-0.
+  const containerClass = isPseudoFullscreen
+    ? "fixed inset-0 z-50 h-screen w-screen overflow-hidden bg-black"
+    : "relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black shadow-sm";
+
+  // ControlBar wrapper visibility (decision D-UI-7 auto-hide).
+  // Decoupled from play state: a paused bar can hide too. Force visible only
+  // while the gate is pending (short-circuits timer state). When terminal: the
+  // bar is still in the DOM (tests query it) but at z-20, visually covered by
+  // the terminal overlay at z-30.
+  const barVisible =
+    !showTerminalOverlay && (!canPlay || !controlsHiddenByTimer);
+
+  // CenterControls is active only when the gate is open and no terminal overlay
+  // is showing (the spinner / terminal overlay at z-30 own those moments).
+  const centerActive = canPlay && !showTerminalOverlay;
+
+  // Mirror barVisible into a ref (after-commit) so CenterControls can snapshot
+  // the pre-interaction value at pointerdown for the touch reveal-first rule.
+  useEffect(() => {
+    barVisibleRef.current = barVisible;
+  });
+
+  // ---------------------------------------------------------------------------
+  // Render
+  // ---------------------------------------------------------------------------
+
+  return (
+    <div
+      className="w-full"
+      // Player chrome font matches the mockup: Roboto with the same fallback
+      // stack. var(--font-roboto) is registered on <html> by next/font.
+      style={{
+        fontFamily:
+          "var(--font-roboto), 'Segoe UI', Arial, sans-serif",
+      }}
+    >
+      {/* ---- Video frame container ---- */}
+      <div
+        ref={containerRef}
+        className={containerClass}
+        tabIndex={0}
+        onKeyDown={handleKeyDown}
+        onPointerMove={handlePointerActivity}
+        onPointerDown={handlePointerActivity}
+        onPointerLeave={handlePointerLeave}
+      >
+        {/* The real <video> element — z-0 (base layer) */}
+        <video
+          ref={videoRef}
+          className="h-full w-full"
+          playsInline
+          disablePictureInPicture
+          controlsList="nodownload"
+          onLoadedMetadata={handleLoadedMetadata}
+          onTimeUpdate={handleTimeUpdate}
+        />
+
+        {/* Watermark overlay — z-10. ALWAYS rendered (E2E contract).
+            Wraps in error boundary (fail-closed layer 2).
+            WatermarkOverlay itself sets zIndex: 10 via inline style. */}
+        <WatermarkErrorBoundary onError={handleOverlayError}>
+          <WatermarkOverlay
+            name={name}
+            email={email}
+            maskedId={maskedId}
+            seed={seed}
+            onReady={handleOverlayReady}
+            onError={handleOverlayError}
+          />
+        </WatermarkErrorBoundary>
+
+        {/* Center click-layer — z-15 (between watermark z-10 and control bar
+            z-20). Owns click-to-toggle, the persistent center play button, the
+            action/seek flash, desktop double-click fullscreen, and touch
+            reveal-first + edge double-tap seek. Inert unless centerActive. */}
+        <CenterControls
+          active={centerActive}
+          isPlaying={state.isPlaying}
+          isTouch={isTouch}
+          controlsVisible={barVisible}
+          onTogglePlay={controls.togglePlay}
+          onToggleControls={handleToggleControls}
+          onSeekBy={seekByWithFlash}
+          skipSeconds={skipSeconds}
+          onFullscreen={fullscreen.toggle}
+        />
+
+        {/* Seek flash — z-15, decorative, pointer-events-none. Pulsed by
+            seekByWithFlash for every discrete ±5s seek (keyboard / Back-Forward
+            buttons / touch double-tap). Renders nothing when idle. */}
+        <SeekFlash flash={seekFlash} />
+
+        {/* Volume flash — z-15, decorative, pointer-events-none. Pulsed by
+            changeVolumeWithFlash / toggleMuteWithFlash for keyboard volume (↑/↓)
+            and mute (M). Top-centre HUD. Renders nothing when idle. */}
+        <VolumeFlash flash={volumeFlash} />
+
+        {/* ControlBar wrapper — z-20. Auto-hidden while playing after idle.
+            When terminal overlay is active (z-30) it visually covers this bar,
+            but the bar stays in the DOM so tests can query the disabled play button.
+            pointer-events:none while terminal to prevent accidental interaction. */}
+        <div
+          data-testid="control-bar-wrap"
+          data-visible={barVisible ? "true" : "false"}
+          className={`absolute inset-x-0 bottom-0 z-20 transition-opacity duration-300 ${
+            barVisible
+              ? "opacity-100 pointer-events-auto"
+              : "opacity-0 pointer-events-none"
+          }`}
+        >
+          <ControlBar
+            videoRef={videoRef}
+            state={state}
+            controls={controls}
+            onSkip={seekByWithFlash}
+            skipSeconds={skipSeconds}
+            onSkipSecondsChange={setSkipSeconds}
+            fullscreen={fullscreen}
+            canPlay={canPlay}
+            playbackRate={playbackRate}
+            onPlaybackRateChange={setPlaybackRate}
+            qualityLevels={qualityLevels}
+            currentQuality={currentQuality}
+            onQualityChange={handleQualityChange}
+            activeQuality={activeQuality}
+          />
+        </div>
+
+        {/* Terminal overlay — z-30: bootstrap failure OR session terminal status */}
+        {showTerminalOverlay && terminalText !== null && (
+          <div
+            className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-background/80 text-center"
+            role="status"
+            aria-live="assertive"
+          >
+            <p className="px-6 text-sm font-medium text-foreground">
+              {terminalText}
+            </p>
+          </div>
+        )}
+
+        {/* Reconnecting banner — z-30: non-blocking toast at top */}
+        {showReconnecting && (
+          <div
+            className="absolute inset-x-0 top-0 z-30 flex items-center justify-center bg-yellow-500/80 px-3 py-1 text-xs font-medium text-black"
+            role="status"
+            aria-live="polite"
+          >
+            Reconnecting…
+          </div>
+        )}
+
+        {/* Centered buffering / gate spinner — z-30. Never auto-hidden.
+            Shown during gate pending (non-terminal) or mid-playback stall. */}
+        {showSpinner && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center pointer-events-none">
+            <Loader2 className="size-10 animate-spin text-white/70" aria-hidden />
+          </div>
+        )}
+
+        {/* Pseudo-fullscreen exit button — z-30. ALWAYS visible (exempt from auto-hide).
+            Only rendered when pseudo-fullscreen is active. */}
+        {isPseudoFullscreen && (
+          <button
+            type="button"
+            aria-label="Exit fullscreen"
+            onClick={fullscreen.exit}
+            className="absolute right-3 top-3 z-30 flex size-9 cursor-pointer items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/70"
+          >
+            <X className="size-5" aria-hidden />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
