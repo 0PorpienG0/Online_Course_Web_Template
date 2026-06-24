@@ -31,9 +31,19 @@
 //     - Five quiet text presets: 1× / 1.25× / 1.5× / 2× / 3× (active = solid
 //       white; snap-to shortcuts). The −/+ steppers were dropped — the slider
 //       handles fine adjustment.
-//   On mobile (< 640px) the same content renders as a full-width bottom-sheet
-//   (grip + header + close) with a dark scrim. Both dismiss via outside click /
-//   Escape.
+//   The same anchored popover is used at ALL widths (the earlier mobile
+//   bottom-sheet was removed — decision D9). It is width-capped and anchored at
+//   bottom-[52px] so it fits inside the short, overflow-hidden portrait frame.
+//   Dismisses via outside click / Escape.
+//
+//   Phone player (decision D4–D8): on a TOUCH device whose player FRAME is
+//   < 480px wide (measured via the `@container/player` container query on the
+//   frame, gated by the isTouch prop), the bar drops the bottom play/pause,
+//   back, forward and the entire volume control (mute button + level slider)
+//   (their fallbacks are the center play/pause + edge double-tap seek + hardware
+//   volume/mute) and grows the surviving icon buttons + scrubber hit area to
+//   comfortable touch targets. Dropped controls stay MOUNTED and are CSS-hidden
+//   only, so DOM-querying tests pass.
 //
 // Settings gear (the remix's "real settings menu"):
 //   A root list whose rows drill into nested sub-panels (panel state):
@@ -188,6 +198,16 @@ export interface ControlBarProps {
   state: PlayerControlsState;
   /** Gated imperative commands from usePlayerControls. */
   controls: PlayerControls;
+  /**
+   * Coarse-pointer (touch) device, from CoursePlayer's pointer store. Gates the
+   * "phone player" treatment: at container widths < 480px on a touch device the
+   * bar drops redundant transport/volume controls (their fallbacks are the
+   * center play/pause + edge double-tap seek + hardware volume, all touch-only)
+   * and enlarges the survivors' touch targets. A narrow *desktop* window keeps
+   * the full bar — it has no gesture fallbacks and the bar fits down to ~440px.
+   * SSR/default false, so phone treatment applies only post-hydration.
+   */
+  isTouch: boolean;
   /**
    * Relative skip for the Back/Forward buttons (± the configured skipSeconds).
    * Distinct from controls.seekBy so it can route through CoursePlayer's seek
@@ -373,6 +393,7 @@ export function ControlBar({
   videoRef,
   state,
   controls,
+  isTouch,
   onSkip,
   skipSeconds,
   onSkipSecondsChange,
@@ -500,6 +521,22 @@ export function ControlBar({
   const iconBtn =
     "flex h-[38px] w-[38px] shrink-0 cursor-pointer items-center justify-center rounded text-white transition-colors hover:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-40";
 
+  // ---- Phone-player treatment (decisions D4–D8) -----------------------------
+  // The "phone player" = a touch device whose PLAYER FRAME (not viewport) is
+  // narrower than 480px. Measured via the container query `@max-[480px]/player:`
+  // against `@container/player` on the frame in course-player.tsx. All three
+  // fragments are EMPTY when !isTouch, so a narrow desktop window keeps the full
+  // bar (no fallbacks there, and it fits to ~440px).
+  //
+  // phoneHide  — drop a low-value control (kept MOUNTED, CSS-hidden only, so the
+  //              existing tests that query bar buttons keep passing — D6).
+  // phoneBig   — grow a surviving icon button (settings/fullscreen) to 44px
+  //              (D8 touch target).
+  const phoneHide = isTouch ? " @max-[480px]/player:hidden" : "";
+  const phoneBig = isTouch
+    ? " @max-[480px]/player:h-11 @max-[480px]/player:w-11"
+    : "";
+
   // Text-button styling — matches the mockup's .txtbtn (13px, 7px/9px padding).
   const txtBtn =
     "cursor-pointer rounded px-[9px] py-[7px] text-[13px] leading-none text-white transition-colors hover:bg-white/[0.12]";
@@ -520,7 +557,7 @@ export function ControlBar({
   return (
     <div className="flex w-full flex-col gap-1.5 bg-gradient-to-t from-black/[0.78] via-black/40 to-transparent px-3 pb-2 pt-6">
       {/* ---- Row 1: full-width scrubber ---- */}
-      <Scrubber videoRef={videoRef} onSeek={controls.seek} disabled={!canPlay} />
+      <Scrubber videoRef={videoRef} onSeek={controls.seek} disabled={!canPlay} isTouch={isTouch} />
 
       {/* ---- Row 2: transport + controls (40px tall, 6px gaps — per mockup) ----
           Transport order (decision D-UI): play · back-5s · forward-5s. */}
@@ -531,7 +568,7 @@ export function ControlBar({
           aria-label={state.isPlaying ? "Pause" : "Play"}
           disabled={!canPlay}
           onClick={controls.togglePlay}
-          className={iconBtn}
+          className={`${iconBtn}${phoneHide}`}
         >
           {state.isPlaying ? <IconPause /> : <IconPlay />}
         </button>
@@ -542,7 +579,7 @@ export function ControlBar({
           aria-label={`Back ${skipSeconds} seconds`}
           disabled={!canPlay}
           onClick={() => onSkip(-skipSeconds)}
-          className={iconBtn}
+          className={`${iconBtn}${phoneHide}`}
         >
           <IconBack5 />
         </button>
@@ -553,13 +590,17 @@ export function ControlBar({
           aria-label={`Forward ${skipSeconds} seconds`}
           disabled={!canPlay}
           onClick={() => onSkip(skipSeconds)}
-          className={iconBtn}
+          className={`${iconBtn}${phoneHide}`}
         >
           <IconForward5 />
         </button>
 
-        {/* ---- Volume: mute button + expanding slider ---- */}
-        <div className="group/vol flex shrink-0 items-center">
+        {/* ---- Volume: mute button + expanding slider ----
+            The WHOLE control (mute + level slider) drops on the phone player —
+            level and mute are the hardware's job there. phoneHide on the wrapper
+            removes both at once (and avoids a leftover flex gap). Children stay
+            MOUNTED, CSS-hidden only (D6). */}
+        <div className={`group/vol flex shrink-0 items-center${phoneHide}`}>
           <button
             type="button"
             aria-label={isMuted ? "Unmute" : "Mute"}
@@ -588,12 +629,10 @@ export function ControlBar({
         <span className="ml-auto" />
 
         {/* ---- Speed pill + rich panel ----------------------------------------
-            Desktop (≥ sm): ~280px popover pinned to the player's bottom-right corner.
-            Mobile (< sm):  full-width bottom-sheet with a dark scrim.
-
-            The same <SpeedPanelContent> renders in both containers so logic
-            lives in one place. The desktop wrapper uses `hidden sm:block`; the
-            mobile scrim + sheet uses `block sm:hidden`.
+            A SINGLE anchored popover at ALL widths (decision D9 — the mobile
+            bottom-sheet + scrim were deleted). Pinned to the player's
+            bottom-right corner and width-capped so it fits inside the
+            `overflow-hidden` frame even on a narrow portrait phone.
         ---- */}
         {/* The pill wrapper is intentionally NOT `relative`: that lets the
             desktop popover below anchor to the nearest positioned ancestor —
@@ -615,13 +654,15 @@ export function ControlBar({
             {playbackRate}×
           </button>
 
-          {/* ---- Desktop popover (hidden below sm breakpoint) ----
+          {/* ---- Anchored popover (all widths) ----
               Anchored to the player's bottom-right corner (see wrapper note
               above). mr-3 insets it to match the control bar's px-3 padding;
-              bottom-16 sits it just above the control row (≈row height + pb-2)
-              rather than above the whole bar. */}
+              bottom-[52px] sits it just above the 40px control row + padding
+              (the lower anchor + width-cap keep the ~116px-tall panel inside the
+              short, `overflow-hidden` portrait frame — D9). Width caps at 280px
+              but shrinks to the frame width minus 1.5rem on narrow players. */}
           {speedOpen && (
-            <div className={`hidden sm:block absolute bottom-16 right-0 mr-3 w-[280px] overflow-hidden ${menuPanel}`}>
+            <div className={`absolute bottom-[52px] right-0 mr-3 w-[min(280px,calc(100%-1.5rem))] overflow-hidden ${menuPanel}`}>
               <SpeedPanelContent
                 playbackRate={playbackRate}
                 onPlaybackRateChange={onPlaybackRateChange}
@@ -631,52 +672,12 @@ export function ControlBar({
           )}
         </div>
 
-        {/* ---- Mobile bottom-sheet (shown below sm breakpoint) ---- */}
-        {speedOpen && (
-          <>
-            {/* Dark scrim — tapping dismisses the sheet. It is a <button> so
-                keyboard and screen-reader users can dismiss without focusing the ✕. */}
-            <button
-              type="button"
-              aria-label="Close speed panel"
-              onClick={() => setSpeedOpen(false)}
-              className="fixed inset-0 z-40 cursor-pointer bg-black/60 sm:hidden"
-            />
-            {/* Sheet — slides up from the viewport bottom. */}
-            <div
-              className={`fixed inset-x-0 bottom-0 z-50 sm:hidden w-full overflow-hidden ${menuPanel} rounded-b-none`}
-            >
-              {/* Grab handle */}
-              <div className="mx-auto mt-2.5 h-1 w-[34px] rounded-full bg-white/20" />
-              {/* Header with close button */}
-              <div className="flex items-center justify-between px-[18px] pb-0 pt-3">
-                <span className="text-[13px] font-semibold text-[#f4f5f7]">Playback speed</span>
-                <button
-                  type="button"
-                  aria-label="Close"
-                  onClick={() => setSpeedOpen(false)}
-                  className="flex h-7 w-7 items-center justify-center rounded text-[#9aa0ad] cursor-pointer transition-colors hover:bg-white/[0.07] hover:text-white"
-                >
-                  <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden>
-                    <path d="M18 6L6 18M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-              <SpeedPanelContent
-                playbackRate={playbackRate}
-                onPlaybackRateChange={onPlaybackRateChange}
-                onClose={() => setSpeedOpen(false)}
-              />
-            </div>
-          </>
-        )}
-
         {/* ---- Settings gear + nested menu (quality / shortcuts) ----
             Speed has been removed from this menu. Quality lives ONLY here.
 
             Like the speed pill, this wrapper is intentionally NOT `relative`:
             the menu panels below anchor to the full-width control-bar wrapper
-            instead, so `bottom-16 right-0 mr-3` pins them to the player's
+            instead, so `bottom-[52px] right-0 mr-3` pins them to the player's
             bottom-right corner — the same position as the speed popover.
             settingsWrapRef still wraps the gear + panels in the DOM, so the
             outside-click containment check is unaffected. */}
@@ -690,7 +691,7 @@ export function ControlBar({
               setSettingsOpen((prev) => !prev);
               setPanel("root");
             }}
-            className={iconBtn}
+            className={`${iconBtn}${phoneBig}`}
           >
             <IconSettings />
           </button>
@@ -699,7 +700,7 @@ export function ControlBar({
           {settingsOpen && panel === "root" && (
             <div
               role="menu"
-              className={`absolute bottom-16 right-0 mr-3 w-[232px] overflow-hidden p-1.5 ${menuPanel}`}
+              className={`absolute bottom-[52px] right-0 mr-3 w-[min(232px,calc(100%-1.5rem))] overflow-hidden p-1.5 ${menuPanel}`}
             >
               {hasQuality && (
                 <button
@@ -740,7 +741,7 @@ export function ControlBar({
           {settingsOpen && panel === "quality" && (
             <div
               role="menu"
-              className={`absolute bottom-16 right-0 mr-3 w-[232px] overflow-hidden p-1.5 ${menuPanel}`}
+              className={`absolute bottom-[52px] right-0 mr-3 w-[min(232px,calc(100%-1.5rem))] overflow-hidden p-1.5 ${menuPanel}`}
             >
               <button
                 type="button"
@@ -795,7 +796,7 @@ export function ControlBar({
           {settingsOpen && panel === "skip" && (
             <div
               role="menu"
-              className={`absolute bottom-16 right-0 mr-3 w-[232px] overflow-hidden p-1.5 ${menuPanel}`}
+              className={`absolute bottom-[52px] right-0 mr-3 w-[min(232px,calc(100%-1.5rem))] overflow-hidden p-1.5 ${menuPanel}`}
             >
               <button
                 type="button"
@@ -832,7 +833,7 @@ export function ControlBar({
 
           {/* Keyboard shortcuts sub-panel. */}
           {settingsOpen && panel === "shortcuts" && (
-            <div className={`absolute bottom-16 right-0 mr-3 w-64 overflow-hidden p-1.5 ${menuPanel}`}>
+            <div className={`absolute bottom-[52px] right-0 mr-3 w-[min(16rem,calc(100%-1.5rem))] overflow-hidden p-1.5 ${menuPanel}`}>
               <button
                 type="button"
                 onClick={() => setPanel("root")}
@@ -875,7 +876,7 @@ export function ControlBar({
             fullscreen.isFullscreen ? "Exit fullscreen" : "Enter fullscreen"
           }
           onClick={fullscreen.toggle}
-          className={iconBtn}
+          className={`${iconBtn}${phoneBig}`}
         >
           {fullscreen.isFullscreen ? <IconExitFullscreen /> : <IconFullscreen />}
         </button>

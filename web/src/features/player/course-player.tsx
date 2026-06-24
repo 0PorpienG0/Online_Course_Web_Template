@@ -1107,7 +1107,7 @@ export function CoursePlayer({
       {/* ---- Video frame container ---- */}
       <div
         ref={containerRef}
-        className={`${containerClass}${cursorHidden ? " cursor-none" : ""}`}
+        className={`@container/player ${containerClass}${cursorHidden ? " cursor-none" : ""}`}
         tabIndex={0}
         onKeyDown={handleKeyDown}
         onPointerMove={handlePointerActivity}
@@ -1182,6 +1182,7 @@ export function CoursePlayer({
             videoRef={videoRef}
             state={state}
             controls={controls}
+            isTouch={isTouch}
             onSkip={seekByWithFlash}
             skipSeconds={skipSeconds}
             onSkipSecondsChange={setSkipSeconds}

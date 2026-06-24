@@ -35,6 +35,13 @@ export interface ScrubberProps {
   onSeek(seconds: number): void;
   /** When true the range input is disabled and ignores pointer events. */
   disabled?: boolean;
+  /**
+   * Coarse-pointer (touch) device. On a phone-width player the scrubber becomes
+   * the primary seek control, so its transparent hit area is grown vertically
+   * (the 4px visual track is unchanged). Gated on touch so a narrow desktop
+   * window keeps the precise 4px target. SSR/default false.
+   */
+  isTouch?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -46,7 +53,7 @@ export interface ScrubberProps {
  * Isolated from the rest of the player to limit 4×/sec re-renders to this
  * subtree only (decision D6).
  */
-export function Scrubber({ videoRef, onSeek, disabled = false }: ScrubberProps) {
+export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }: ScrubberProps) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
@@ -167,7 +174,14 @@ export function Scrubber({ videoRef, onSeek, disabled = false }: ScrubberProps) 
           step="any"
           disabled={disabled}
           onChange={(e) => onSeek(Number(e.target.value))}
-          className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed"
+          // Hit area: by default h-full matches the 4px track height. On a
+          // phone-width touch player the transparent input is centered on the
+          // track and grown to ~20px tall (@max-[480px]/player:h-5) so a thumb can
+          // grab it — the visible 4px rail/knob above are untouched. Centered via
+          // top-1/2 + -translate-y-1/2 so the taller hit zone straddles the track.
+          className={`absolute left-0 top-1/2 h-full w-full -translate-y-1/2 cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed${
+            isTouch ? " @max-[480px]/player:h-5" : ""
+          }`}
         />
       </div>
     </div>
