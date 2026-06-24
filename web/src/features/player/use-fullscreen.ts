@@ -60,19 +60,61 @@ export interface UseFullscreenResult {
 }
 
 // ---------------------------------------------------------------------------
-// Feature detection — called inside an effect so it is SSR-safe.
+// WebKit-prefixed fullscreen typing.
+//
+// iPadOS 13–16.3 (and old desktop Safari) expose the ELEMENT Fullscreen API
+// only under the `webkit` prefix: `webkitRequestFullscreen` on elements,
+// `webkitExitFullscreen` / `webkitFullscreenElement` / `webkitFullscreenEnabled`
+// on document, and the `webkitfullscreenchange` event. These are absent from the
+// standard DOM lib types, so we declare a minimal local surface and cast at the
+// boundary — keeping the non-standard knowledge contained to this file (no `any`,
+// no global augmentation).
+//
+// IMPORTANT: this is the element-level API. iPhone exposes ONLY
+// `HTMLVideoElement.prototype.webkitEnterFullscreen` (video-only), which would
+// strip the watermark overlay — we deliberately never detect that, so iPhone
+// stays in pseudo mode.
+
+/** Which native API variant won detection. Internal — not part of the contract. */
+type NativeApi = "standard" | "webkit";
+
+type WebkitElement = HTMLElement & {
+  webkitRequestFullscreen?: () => void;
+};
+
+type WebkitDocument = Document & {
+  webkitExitFullscreen?: () => void;
+  webkitFullscreenElement?: Element | null;
+  webkitFullscreenEnabled?: boolean;
+};
+
+// ---------------------------------------------------------------------------
+// Feature detection — SSR-safe (returns null when document is absent).
+//
+// Precedence: standard API first (modern iPad 16.4+ and everything else), then
+// the webkit element API (older iPad), else null → pseudo. Returns which native
+// API variant to use, or null when there is no element-level fullscreen at all.
 // ---------------------------------------------------------------------------
 
-function detectMode(): FullscreenMode {
+function detectNativeApi(): NativeApi | null {
+  if (typeof document === "undefined" || typeof HTMLElement === "undefined") {
+    return null;
+  }
   if (
-    typeof document !== "undefined" &&
     document.fullscreenEnabled &&
-    typeof HTMLElement !== "undefined" &&
     typeof HTMLElement.prototype.requestFullscreen === "function"
   ) {
-    return "native";
+    return "standard";
   }
-  return "pseudo";
+  const doc = document as WebkitDocument;
+  if (
+    doc.webkitFullscreenEnabled &&
+    typeof (HTMLElement.prototype as WebkitElement).webkitRequestFullscreen ===
+      "function"
+  ) {
+    return "webkit";
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -90,13 +132,17 @@ function detectMode(): FullscreenMode {
 export function useFullscreen(
   containerRef: React.RefObject<HTMLElement | null>,
 ): UseFullscreenResult {
-  // Determined once at mount; never changes. Computed via a lazy initializer:
-  // detectMode() is SSR-safe (returns "pseudo" when document is absent), so the
-  // server renders "pseudo" and the client computes the real value on its first
+  // Which native API variant won detection ("standard" | "webkit"); null in
+  // pseudo mode. Determined once at mount via a lazy initializer; never changes.
+  // detectNativeApi() is SSR-safe (returns null when document is absent), so the
+  // server renders pseudo and the client computes the real value on its first
   // render. `mode` is not reflected in the initial markup (fullscreen is off at
   // mount), so there is no hydration mismatch — and we avoid a setState-in-effect
-  // cascading render.
-  const [mode] = useState<FullscreenMode>(detectMode);
+  // cascading render. Drives which request/exit methods and change-event the
+  // native branches use; not exposed (consumers only care native-vs-pseudo).
+  // `mode` is fully derived from it — single detection call, single source of truth.
+  const [nativeApi] = useState<NativeApi | null>(detectNativeApi);
+  const mode: FullscreenMode = nativeApi === null ? "pseudo" : "native";
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   // Store prior body overflow so pseudo-mode can restore it precisely.
@@ -107,24 +153,29 @@ export function useFullscreen(
   // ---------------------------------------------------------------------------
 
   useEffect(() => {
-    if (mode !== "native") return;
+    if (mode !== "native" || nativeApi === null) return;
+
+    const eventName =
+      nativeApi === "webkit" ? "webkitfullscreenchange" : "fullscreenchange";
 
     function handleFullscreenChange() {
       const container = containerRef.current;
-      setIsFullscreen(
-        // Some browsers set fullscreenElement to any element; we accept any
-        // truthy value (matches spec: "fullscreenElement is set" means we are
-        // in fullscreen on this page). We could compare to the container but
-        // that would break if the consumer replaces the ref element.
-        document.fullscreenElement === container || !!document.fullscreenElement,
-      );
+      // Exact-match: isFullscreen means OUR container is the fullscreen element,
+      // not just "something on the page is fullscreen". This is what every
+      // consumer wants (button icon, pseudo-layout swap) and avoids reporting
+      // true when an unrelated element goes fullscreen.
+      const fsEl =
+        document.fullscreenElement ??
+        (document as WebkitDocument).webkitFullscreenElement ??
+        null;
+      setIsFullscreen(fsEl === container);
     }
 
-    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    document.addEventListener(eventName, handleFullscreenChange);
     return () => {
-      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      document.removeEventListener(eventName, handleFullscreenChange);
     };
-  }, [mode, containerRef]);
+  }, [mode, nativeApi, containerRef]);
 
   // ---------------------------------------------------------------------------
   // Pseudo mode: scroll-lock and Esc listener cleanup on unmount.
@@ -165,7 +216,13 @@ export function useFullscreen(
 
   const exit = useCallback(() => {
     if (mode === "native") {
-      if (document.fullscreenElement) {
+      if (nativeApi === "webkit") {
+        const doc = document as WebkitDocument;
+        if (doc.webkitFullscreenElement) {
+          // webkitExitFullscreen is synchronous (returns void, never rejects).
+          doc.webkitExitFullscreen?.();
+        }
+      } else if (document.fullscreenElement) {
         document.exitFullscreen().catch(() => {
           // Swallow rejection (e.g. not in fullscreen). State will sync via
           // the fullscreenchange event anyway.
@@ -177,7 +234,7 @@ export function useFullscreen(
       document.body.style.overflow = savedBodyOverflow.current;
       removeEscListener();
     }
-  }, [mode, removeEscListener]);
+  }, [mode, nativeApi, removeEscListener]);
 
   // ---------------------------------------------------------------------------
   // Pseudo mode: Esc key listener — added on enter, removed on exit/unmount.
@@ -200,7 +257,16 @@ export function useFullscreen(
       const container = containerRef.current;
       if (!container) return;
 
-      if (document.fullscreenElement) {
+      if (nativeApi === "webkit") {
+        const doc = document as WebkitDocument;
+        if (doc.webkitFullscreenElement) {
+          // Currently fullscreen → exit (synchronous, returns void).
+          doc.webkitExitFullscreen?.();
+        } else {
+          // Not fullscreen → enter (synchronous, returns void).
+          (container as WebkitElement).webkitRequestFullscreen?.();
+        }
+      } else if (document.fullscreenElement) {
         // Currently fullscreen → exit.
         document.exitFullscreen().catch(() => {
           // Swallow — fullscreenchange will update state.
@@ -233,7 +299,7 @@ export function useFullscreen(
         document.addEventListener("keydown", listener);
       }
     }
-  }, [mode, isFullscreen, containerRef]);
+  }, [mode, nativeApi, isFullscreen, containerRef]);
 
   // ---------------------------------------------------------------------------
   // Unmount cleanup for pseudo mode: restore overflow + remove Esc listener.
