@@ -481,3 +481,214 @@ describe("useFullscreen — native mode exit() (FS7)", () => {
     unmount();
   });
 });
+
+// ===========================================================================
+// WebKit-prefixed native mode (older iPad: iPadOS 13–16.3).
+//
+// jsdom has no fullscreen API of any kind, so — exactly as with the standard
+// native mocks — we install webkit-prefixed globals and tear them down per
+// group. `any` casts are used because these props are not in the DOM lib types
+// (the hook itself declares a typed local surface; tests stay terse).
+// ===========================================================================
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+let _webkitFullscreenElement: Element | null = null;
+const _webkitRequestMock = vi.fn();
+const _webkitExitMock = vi.fn();
+
+function enableWebkitMocks() {
+  // Standard API stays absent (jsdom default) so the webkit branch wins.
+  Object.defineProperty(document, "webkitFullscreenEnabled", {
+    configurable: true,
+    get: () => true,
+  });
+  (HTMLElement.prototype as any).webkitRequestFullscreen = _webkitRequestMock;
+  (document as any).webkitExitFullscreen = _webkitExitMock;
+  _webkitFullscreenElement = null;
+  Object.defineProperty(document, "webkitFullscreenElement", {
+    configurable: true,
+    get: () => _webkitFullscreenElement,
+  });
+}
+
+function setWebkitFullscreenElement(el: Element | null) {
+  _webkitFullscreenElement = el;
+}
+
+function disableWebkitMocks() {
+  Object.defineProperty(document, "webkitFullscreenEnabled", {
+    configurable: true,
+    get: () => undefined,
+  });
+  delete (HTMLElement.prototype as any).webkitRequestFullscreen;
+  delete (document as any).webkitExitFullscreen;
+  Object.defineProperty(document, "webkitFullscreenElement", {
+    configurable: true,
+    get: () => null,
+  });
+  _webkitFullscreenElement = null;
+  _webkitRequestMock.mockClear();
+  _webkitExitMock.mockClear();
+}
+
+// ===========================================================================
+// FS8 — WebKit detection
+// ===========================================================================
+
+describe("useFullscreen — webkit detection (FS8)", () => {
+  afterEach(() => {
+    disableWebkitMocks();
+  });
+
+  it("mode is 'native' when only the webkit element API is present", () => {
+    enableWebkitMocks();
+    const { result, unmount } = renderWithContainer();
+    expect(result.current.mode).toBe<FullscreenMode>("native");
+    unmount();
+  });
+});
+
+// ===========================================================================
+// FS9 — Precedence: standard API wins when both are present
+// ===========================================================================
+
+describe("useFullscreen — detection precedence (FS9)", () => {
+  afterEach(() => {
+    disableNativeMocks();
+    disableWebkitMocks();
+  });
+
+  it("uses the standard API (not webkit) when both are present", async () => {
+    enableNativeMocks();
+    enableWebkitMocks();
+    const { result, unmount } = renderWithContainer();
+    expect(result.current.mode).toBe("native");
+
+    await act(async () => {
+      result.current.toggle();
+    });
+
+    // Standard requestFullscreen is called; webkit one is not.
+    expect(_requestFullscreenMock).toHaveBeenCalledTimes(1);
+    expect(_webkitRequestMock).not.toHaveBeenCalled();
+    unmount();
+  });
+});
+
+// ===========================================================================
+// FS10 — iPhone safety: video-only webkitEnterFullscreen must NOT count.
+//
+// This is the regression guard for the watermark guarantee. iPhone exposes only
+// HTMLVideoElement.prototype.webkitEnterFullscreen (fullscreens the bare <video>,
+// stripping the overlay). The hook must stay in pseudo mode there.
+// ===========================================================================
+
+describe("useFullscreen — iPhone safety (FS10)", () => {
+  afterEach(() => {
+    // Clean up the video-only stub.
+    delete (HTMLVideoElement.prototype as any).webkitEnterFullscreen;
+  });
+
+  it("mode is 'pseudo' when only video-only webkitEnterFullscreen exists", () => {
+    // Present the iPhone API surface: video-only fullscreen, NO element API.
+    (HTMLVideoElement.prototype as any).webkitEnterFullscreen = vi.fn();
+    // Ensure the element-level webkit API is absent.
+    expect(
+      (HTMLElement.prototype as any).webkitRequestFullscreen,
+    ).toBeUndefined();
+
+    const { result, unmount } = renderWithContainer();
+    expect(result.current.mode).toBe<FullscreenMode>("pseudo");
+    unmount();
+  });
+});
+
+// ===========================================================================
+// FS11 — WebKit native mode: toggle / change / exit
+// ===========================================================================
+
+describe("useFullscreen — webkit toggle, change, exit (FS11)", () => {
+  afterEach(() => {
+    disableWebkitMocks();
+  });
+
+  it("toggle() calls webkitRequestFullscreen when not fullscreen", async () => {
+    enableWebkitMocks();
+    const { result, unmount } = renderWithContainer();
+    expect(result.current.mode).toBe("native");
+
+    await act(async () => {
+      result.current.toggle();
+    });
+
+    expect(_webkitRequestMock).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("webkitfullscreenchange + webkitFullscreenElement === container flips isFullscreen", async () => {
+    enableWebkitMocks();
+    const { result, unmount, container } = renderWithContainer();
+
+    await act(async () => {
+      result.current.toggle();
+      setWebkitFullscreenElement(container);
+      document.dispatchEvent(new Event("webkitfullscreenchange"));
+    });
+
+    expect(result.current.isFullscreen).toBe(true);
+    unmount();
+  });
+
+  it("toggle() and exit() call webkitExitFullscreen when fullscreen", async () => {
+    enableWebkitMocks();
+    const { result, unmount, container } = renderWithContainer();
+
+    await act(async () => {
+      setWebkitFullscreenElement(container);
+      document.dispatchEvent(new Event("webkitfullscreenchange"));
+    });
+    expect(result.current.isFullscreen).toBe(true);
+
+    await act(async () => {
+      result.current.toggle();
+    });
+    expect(_webkitExitMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      result.current.exit();
+    });
+    expect(_webkitExitMock).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+});
+
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+// ===========================================================================
+// FS12 — Tightened isFullscreen: an unrelated fullscreen element stays false
+// ===========================================================================
+
+describe("useFullscreen — exact-match isFullscreen (FS12)", () => {
+  afterEach(() => {
+    disableNativeMocks();
+  });
+
+  it("isFullscreen stays false when a DIFFERENT element is fullscreen", async () => {
+    enableNativeMocks();
+    const { result, unmount } = renderWithContainer();
+
+    // Some other element on the page goes fullscreen — not our container.
+    const other = document.createElement("div");
+    document.body.appendChild(other);
+
+    await act(async () => {
+      setFullscreenElement(other);
+      document.dispatchEvent(new Event("fullscreenchange"));
+    });
+
+    expect(result.current.isFullscreen).toBe(false);
+    other.remove();
+    unmount();
+  });
+});

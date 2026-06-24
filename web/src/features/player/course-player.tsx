@@ -62,6 +62,7 @@ import {
 } from "./control-bar";
 import { usePlayerControls } from "./use-player-controls";
 import { useFullscreen } from "./use-fullscreen";
+import { useWakeLock } from "./use-wake-lock";
 import { savePosition } from "./save-position";
 import { createProtectionController } from "@/features/video-protect/controller";
 import { createTokenRef } from "@/features/video-protect/token-ref";
@@ -459,6 +460,12 @@ export function CoursePlayer({
 
   const { state, controls } = usePlayerControls(videoRef, { canPlay });
   const fullscreen = useFullscreen(containerRef);
+
+  // Keep the screen awake while playing (Screen Wake Lock API; no-op where
+  // unsupported, e.g. iOS Safari / non-secure contexts). The hook re-acquires
+  // on tab re-focus, since the browser auto-releases the lock when the document
+  // is hidden.
+  useWakeLock(state.isPlaying);
 
   // ---------------------------------------------------------------------------
   // Seek flash: single choke point for every discrete relative seek.
@@ -1042,9 +1049,21 @@ export function CoursePlayer({
     fullscreen.mode === "pseudo" && fullscreen.isFullscreen;
 
   // Container class: pseudo-fullscreen swaps aspect-video for fixed inset-0.
+  // Native fullscreen keeps the windowed class but strips the windowed chrome
+  // (border / rounded / shadow / aspect-ratio) via the CSS `:fullscreen`
+  // pseudo-class. Driving this from CSS rather than React state means it tracks
+  // the browser's actual fullscreen transition synchronously — no one-frame
+  // flash of the bordered frame, and no dependence on the hook's isFullscreen.
+  // Without this the 1px `border-border` is stretched to the screen edges and
+  // shows as a thin white frame around the video in fullscreen.
+  //
+  // The `:-webkit-full-screen` variants mirror the `:fullscreen` set for older
+  // iPad (iPadOS 13–16.3), whose webkit-prefixed fullscreen does NOT match the
+  // unprefixed `:fullscreen` pseudo-class — without them iPad gets the white
+  // frame back. Both strips are CSS-only and thus real-browser-verified, not jsdom.
   const containerClass = isPseudoFullscreen
     ? "fixed inset-0 z-50 h-screen w-screen overflow-hidden bg-black"
-    : "relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black shadow-sm";
+    : "relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black shadow-sm [&:fullscreen]:aspect-auto [&:fullscreen]:h-full [&:fullscreen]:w-full [&:fullscreen]:rounded-none [&:fullscreen]:border-0 [&:fullscreen]:shadow-none [&:-webkit-full-screen]:aspect-auto [&:-webkit-full-screen]:h-full [&:-webkit-full-screen]:w-full [&:-webkit-full-screen]:rounded-none [&:-webkit-full-screen]:border-0 [&:-webkit-full-screen]:shadow-none";
 
   // ControlBar wrapper visibility (decision D-UI-7 auto-hide).
   // Decoupled from play state: a paused bar can hide too. Force visible only
@@ -1053,6 +1072,13 @@ export function CoursePlayer({
   // the terminal overlay at z-30.
   const barVisible =
     !showTerminalOverlay && (!canPlay || !controlsHiddenByTimer);
+
+  // Cursor-hide rides the same inactivity signal as the bar: when the chrome is
+  // hidden by the auto-hide timer (playing + idle), hide the cursor too — both
+  // windowed and fullscreen (the YouTube/Netflix feel). Any pointer activity
+  // re-reveals both. Excludes the terminal-overlay case so its buttons stay
+  // usable, which is why this keys off the timer rather than !barVisible.
+  const cursorHidden = canPlay && controlsHiddenByTimer && !showTerminalOverlay;
 
   // CenterControls is active only when the gate is open and no terminal overlay
   // is showing (the spinner / terminal overlay at z-30 own those moments).
@@ -1081,7 +1107,7 @@ export function CoursePlayer({
       {/* ---- Video frame container ---- */}
       <div
         ref={containerRef}
-        className={containerClass}
+        className={`${containerClass}${cursorHidden ? " cursor-none" : ""}`}
         tabIndex={0}
         onKeyDown={handleKeyDown}
         onPointerMove={handlePointerActivity}
