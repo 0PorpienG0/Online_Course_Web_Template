@@ -31,10 +31,11 @@
 //     - Five quiet text presets: 1× / 1.25× / 1.5× / 2× / 3× (active = solid
 //       white; snap-to shortcuts). The −/+ steppers were dropped — the slider
 //       handles fine adjustment.
-//   The same anchored popover is used at ALL widths (the earlier mobile
-//   bottom-sheet was removed — decision D9). It is width-capped and anchored at
-//   bottom-[52px] so it fits inside the short, overflow-hidden portrait frame.
-//   Dismisses via outside click / Escape.
+//   Decision D10 (reverses D9): on a TOUCH device in WINDOWED mode the panel
+//   renders as a BottomSheet portalled to document.body (escaping the
+//   overflow-hidden @container/player frame). On NON-touch OR in fullscreen the
+//   existing anchored popover is used: width-capped, bottom-[52px], fits inside
+//   the short portrait frame. Dismisses via outside click / Escape / scrim tap.
 //
 //   Phone player (decision D4–D8): on a TOUCH device whose player FRAME is
 //   < 480px wide (measured via the `@container/player` container query on the
@@ -59,6 +60,7 @@ import type { UseFullscreenResult } from "./use-fullscreen";
 import { Scrubber } from "./scrubber";
 import { TimeReadout } from "./time-readout";
 import { VolumeGlyph } from "./volume-glyph";
+import { BottomSheet } from "./bottom-sheet";
 
 // ---------------------------------------------------------------------------
 // Icons — inline SVGs traced 1:1 from the approved mockup
@@ -250,6 +252,13 @@ export interface ControlBarProps {
    * selection.
    */
   activeQuality: number;
+  /**
+   * Called whenever the derived value `useSheet && (speedOpen || settingsOpen)`
+   * transitions. Fires true when any sheet opens, false when all sheets close.
+   * Only fires when actually using the bottom-sheet path (touch + windowed);
+   * never fires on the popover path.
+   */
+  onSheetOpenChange?: (open: boolean) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -405,6 +414,7 @@ export function ControlBar({
   currentQuality,
   onQualityChange,
   activeQuality,
+  onSheetOpenChange,
 }: ControlBarProps): React.JSX.Element {
   // Speed panel open/closed state — local UI state only.
   const [speedOpen, setSpeedOpen] = useState(false);
@@ -460,6 +470,31 @@ export function ControlBar({
     setPanel("root");
   };
 
+  // Gate: use BottomSheet on a touch device in windowed (non-fullscreen) mode.
+  const useSheet = isTouch && !fullscreen.isFullscreen;
+
+  // Notify parent when a sheet opens or closes. Keyed on the derived boolean so
+  // it fires exactly on transitions, not on every render.
+  const sheetIsOpen = useSheet && (speedOpen || settingsOpen);
+  useEffect(() => {
+    onSheetOpenChange?.(sheetIsOpen);
+  }, [sheetIsOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // When entering fullscreen, close any open panel so a windowed sheet doesn't
+  // linger — or, worse, re-render as an in-frame popover once `useSheet` flips
+  // false. Done as a render-phase adjustment (React's documented "adjust state
+  // when a prop changes" pattern) rather than an effect, to avoid the
+  // setState-in-effect cascading-render lint this file honours.
+  const [wasFullscreen, setWasFullscreen] = useState(fullscreen.isFullscreen);
+  if (fullscreen.isFullscreen !== wasFullscreen) {
+    setWasFullscreen(fullscreen.isFullscreen);
+    if (fullscreen.isFullscreen) {
+      setSpeedOpen(false);
+      setSettingsOpen(false);
+      setPanel("root");
+    }
+  }
+
   // Close the gear menu (resetting to root) on outside click / Escape.
   //
   // We detect outside clicks on `pointerdown`, NOT `click`. This is load-bearing:
@@ -472,6 +507,11 @@ export function ControlBar({
   // containment is evaluated while the node is still mounted.
   useEffect(() => {
     if (!settingsOpen) return;
+    // On the sheet path the menu is PORTALLED to document.body, so it lives
+    // outside settingsWrapRef — every tap inside it would read as "outside" and
+    // close the sheet before a row's onClick can drill in. The BottomSheet owns
+    // its own dismissal (scrim tap + Escape), so skip this listener entirely.
+    if (useSheet) return;
 
     function onPointerDown(e: PointerEvent) {
       if (!settingsWrapRef.current?.contains(e.target as Node)) {
@@ -490,12 +530,16 @@ export function ControlBar({
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [settingsOpen]);
+  }, [settingsOpen, useSheet]);
 
   // Same outside-dismiss for the inline speed panel. Uses `pointerdown` for
   // consistency with the gear menu above.
   useEffect(() => {
     if (!speedOpen) return;
+    // Same portal caveat as the gear menu above: the sheet self-dismisses, so
+    // this document listener must NOT run on the sheet path (it would treat a
+    // tap on the portalled slider/presets as an outside click and close it).
+    if (useSheet) return;
 
     function onPointerDown(e: PointerEvent) {
       if (!speedWrapRef.current?.contains(e.target as Node)) {
@@ -514,7 +558,7 @@ export function ControlBar({
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [speedOpen]);
+  }, [speedOpen, useSheet]);
 
   // Shared icon-button styling — matches the mockup's .iconbtn exactly:
   // 38×38, 4px radius, bare icon that lights up to rgba(255,255,255,.12) on hover.
@@ -629,10 +673,9 @@ export function ControlBar({
         <span className="ml-auto" />
 
         {/* ---- Speed pill + rich panel ----------------------------------------
-            A SINGLE anchored popover at ALL widths (decision D9 — the mobile
-            bottom-sheet + scrim were deleted). Pinned to the player's
-            bottom-right corner and width-capped so it fits inside the
-            `overflow-hidden` frame even on a narrow portrait phone.
+            On a touch device in windowed mode (useSheet), the panel renders
+            inside a BottomSheet portalled to document.body. In fullscreen or
+            on non-touch, the existing anchored popover is used unchanged.
         ---- */}
         {/* The pill wrapper is intentionally NOT `relative`: that lets the
             desktop popover below anchor to the nearest positioned ancestor —
@@ -654,26 +697,47 @@ export function ControlBar({
             {playbackRate}×
           </button>
 
-          {/* ---- Anchored popover (all widths) ----
-              Anchored to the player's bottom-right corner (see wrapper note
-              above). mr-3 insets it to match the control bar's px-3 padding;
-              bottom-[52px] sits it just above the 40px control row + padding
-              (the lower anchor + width-cap keep the ~116px-tall panel inside the
-              short, `overflow-hidden` portrait frame — D9). Width caps at 280px
-              but shrinks to the frame width minus 1.5rem on narrow players. */}
-          {speedOpen && (
-            <div className={`absolute bottom-[52px] right-0 mr-3 w-[min(280px,calc(100%-1.5rem))] overflow-hidden ${menuPanel}`}>
+          {/* Shared inner content extracted so it renders identically in both paths. */}
+          {(() => {
+            const speedInner = (
               <SpeedPanelContent
                 playbackRate={playbackRate}
                 onPlaybackRateChange={onPlaybackRateChange}
                 onClose={() => setSpeedOpen(false)}
               />
-            </div>
-          )}
+            );
+            return useSheet ? (
+              <BottomSheet
+                open={speedOpen}
+                onClose={() => setSpeedOpen(false)}
+                title="Playback speed"
+              >
+                {speedInner}
+              </BottomSheet>
+            ) : (
+              /* ---- Anchored popover (non-touch or fullscreen — decision D10) ----
+                  Used when useSheet is false (non-touch device or fullscreen).
+                  Anchored to the player's bottom-right corner (see wrapper note
+                  above). mr-3 insets it to match the control bar's px-3 padding;
+                  bottom-[52px] sits it just above the 40px control row + padding
+                  (lower anchor + width-cap keep the ~116px-tall panel inside the
+                  short `overflow-hidden` portrait frame). Width caps at 280px
+                  but shrinks to the frame width minus 1.5rem on narrow players. */
+              speedOpen ? (
+                <div className={`absolute bottom-[52px] right-0 mr-3 w-[min(280px,calc(100%-1.5rem))] overflow-hidden ${menuPanel}`}>
+                  {speedInner}
+                </div>
+              ) : null
+            );
+          })()}
         </div>
 
         {/* ---- Settings gear + nested menu (quality / shortcuts) ----
             Speed has been removed from this menu. Quality lives ONLY here.
+
+            On a touch device in windowed mode (useSheet), the panels render
+            inside a BottomSheet. On non-touch or fullscreen, the existing
+            anchored popovers are used unchanged.
 
             Like the speed pill, this wrapper is intentionally NOT `relative`:
             the menu panels below anchor to the full-width control-bar wrapper
@@ -696,177 +760,248 @@ export function ControlBar({
             <IconSettings />
           </button>
 
-          {/* Root panel: rows that drill into sub-panels. */}
-          {settingsOpen && panel === "root" && (
-            <div
-              role="menu"
-              className={`absolute bottom-[52px] right-0 mr-3 w-[min(232px,calc(100%-1.5rem))] overflow-hidden p-1.5 ${menuPanel}`}
-            >
-              {hasQuality && (
+          {(() => {
+            // --------------- shared sub-panel content -------------------------
+
+            // Root panel rows (shared between sheet and popover).
+            // On the sheet path, the "Keyboard shortcuts" row is dropped.
+            const rootPanelRows = (
+              <>
+                {hasQuality && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setPanel("quality")}
+                    className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
+                  >
+                    <span>Quality</span>
+                    <span className="text-[#9aa0ad]">{currentQualityLabel} ›</span>
+                  </button>
+                )}
+                {/* Skip interval — always available (no manifest dependency). */}
                 <button
                   type="button"
                   role="menuitem"
-                  onClick={() => setPanel("quality")}
+                  onClick={() => setPanel("skip")}
                   className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
                 >
+                  <span>Skip</span>
+                  <span className="text-[#9aa0ad]">{skipSeconds}s ›</span>
+                </button>
+              </>
+            );
+
+            // The separator + "Keyboard shortcuts" row only appear on the popover path.
+            const shortcutsRow = (
+              <>
+                {/* Separator between the choosers and the reference card. */}
+                <div className="mx-1.5 my-[5px] h-px bg-white/10" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setPanel("shortcuts")}
+                  className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
+                >
+                  <span>Keyboard shortcuts</span>
+                  <span className="text-[#9aa0ad]">?</span>
+                </button>
+              </>
+            );
+
+            // Quality sub-panel inner content (shared).
+            const qualityPanelInner = (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPanel("root")}
+                  className="mb-1 flex w-full items-center gap-2 rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
+                >
+                  <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden>
+                    <path d="M15 6l-6 6 6 6" />
+                  </svg>
                   <span>Quality</span>
-                  <span className="text-[#9aa0ad]">{currentQualityLabel} ›</span>
                 </button>
-              )}
-              {/* Skip interval — always available (no manifest dependency). */}
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => setPanel("skip")}
-                className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
-              >
-                <span>Skip</span>
-                <span className="text-[#9aa0ad]">{skipSeconds}s ›</span>
-              </button>
-              {/* Separator between the choosers and the reference card. */}
-              <div className="mx-1.5 my-[5px] h-px bg-white/10" />
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => setPanel("shortcuts")}
-                className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
-              >
-                <span>Keyboard shortcuts</span>
-                <span className="text-[#9aa0ad]">?</span>
-              </button>
-            </div>
-          )}
-
-          {/* Quality sub-panel: each rendition (lowest first) then Auto last. */}
-          {settingsOpen && panel === "quality" && (
-            <div
-              role="menu"
-              className={`absolute bottom-[52px] right-0 mr-3 w-[min(232px,calc(100%-1.5rem))] overflow-hidden p-1.5 ${menuPanel}`}
-            >
-              <button
-                type="button"
-                onClick={() => setPanel("root")}
-                className="mb-1 flex w-full items-center gap-2 rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
-              >
-                <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden>
-                  <path d="M15 6l-6 6 6 6" />
-                </svg>
-                <span>Quality</span>
-              </button>
-              <div className="mx-1.5 mb-1 h-px bg-white/10" />
-              {qualitySorted.map((level) => (
-                <button
-                  key={level.index}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={level.index === currentQuality}
-                  aria-label={`Set quality to ${level.height}p`}
-                  onClick={() => {
-                    onQualityChange(level.index);
-                    closeSettings();
-                  }}
-                  className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] ${
-                    level.index === currentQuality ? "text-white" : ""
-                  }`}
-                >
-                  <span>{level.height}p</span>
-                  {level.index === currentQuality && <span aria-hidden>✓</span>}
-                </button>
-              ))}
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={currentQuality === -1}
-                aria-label="Set quality to Auto"
-                onClick={() => {
-                  onQualityChange(-1);
-                  closeSettings();
-                }}
-                className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] ${
-                  currentQuality === -1 ? "text-white" : ""
-                }`}
-              >
-                <span>{autoLabel}</span>
-                {currentQuality === -1 && <span aria-hidden>✓</span>}
-              </button>
-            </div>
-          )}
-
-          {/* Skip-interval sub-panel: one radio row per SKIP_SECONDS_OPTIONS. */}
-          {settingsOpen && panel === "skip" && (
-            <div
-              role="menu"
-              className={`absolute bottom-[52px] right-0 mr-3 w-[min(232px,calc(100%-1.5rem))] overflow-hidden p-1.5 ${menuPanel}`}
-            >
-              <button
-                type="button"
-                onClick={() => setPanel("root")}
-                className="mb-1 flex w-full items-center gap-2 rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
-              >
-                <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden>
-                  <path d="M15 6l-6 6 6 6" />
-                </svg>
-                <span>Skip</span>
-              </button>
-              <div className="mx-1.5 mb-1 h-px bg-white/10" />
-              {SKIP_SECONDS_OPTIONS.map((seconds) => (
-                <button
-                  key={seconds}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={seconds === skipSeconds}
-                  aria-label={`Set skip interval to ${seconds} seconds`}
-                  onClick={() => {
-                    onSkipSecondsChange(seconds);
-                    closeSettings();
-                  }}
-                  className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] ${
-                    seconds === skipSeconds ? "text-white" : ""
-                  }`}
-                >
-                  <span>{seconds}s</span>
-                  {seconds === skipSeconds && <span aria-hidden>✓</span>}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Keyboard shortcuts sub-panel. */}
-          {settingsOpen && panel === "shortcuts" && (
-            <div className={`absolute bottom-[52px] right-0 mr-3 w-[min(16rem,calc(100%-1.5rem))] overflow-hidden p-1.5 ${menuPanel}`}>
-              <button
-                type="button"
-                onClick={() => setPanel("root")}
-                className="mb-1 flex w-full items-center gap-2 rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
-              >
-                <svg
-                  className="size-4"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                  aria-hidden
-                >
-                  <path d="M15 6l-6 6 6 6" />
-                </svg>
-                <span>Keyboard shortcuts</span>
-              </button>
-              <div className="mx-1.5 mb-1 h-px bg-white/10" />
-              <dl className="px-1 py-1">
-                {shortcuts.map((s) => (
-                  <div
-                    key={s.keys}
-                    className="flex items-center justify-between px-2 py-1 text-[13px]"
+                <div className="mx-1.5 mb-1 h-px bg-white/10" />
+                {qualitySorted.map((level) => (
+                  <button
+                    key={level.index}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={level.index === currentQuality}
+                    aria-label={`Set quality to ${level.height}p`}
+                    onClick={() => {
+                      onQualityChange(level.index);
+                      closeSettings();
+                    }}
+                    className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] ${
+                      level.index === currentQuality ? "text-white" : ""
+                    }`}
                   >
-                    <dt className="text-[#9aa0ad]">{s.action}</dt>
-                    <dd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-xs text-[#f4f5f7]">
-                      {s.keys}
-                    </dd>
-                  </div>
+                    <span>{level.height}p</span>
+                    {level.index === currentQuality && <span aria-hidden>✓</span>}
+                  </button>
                 ))}
-              </dl>
-            </div>
-          )}
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={currentQuality === -1}
+                  aria-label="Set quality to Auto"
+                  onClick={() => {
+                    onQualityChange(-1);
+                    closeSettings();
+                  }}
+                  className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] ${
+                    currentQuality === -1 ? "text-white" : ""
+                  }`}
+                >
+                  <span>{autoLabel}</span>
+                  {currentQuality === -1 && <span aria-hidden>✓</span>}
+                </button>
+              </>
+            );
+
+            // Skip sub-panel inner content (shared).
+            const skipPanelInner = (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPanel("root")}
+                  className="mb-1 flex w-full items-center gap-2 rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
+                >
+                  <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden>
+                    <path d="M15 6l-6 6 6 6" />
+                  </svg>
+                  <span>Skip</span>
+                </button>
+                <div className="mx-1.5 mb-1 h-px bg-white/10" />
+                {SKIP_SECONDS_OPTIONS.map((seconds) => (
+                  <button
+                    key={seconds}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={seconds === skipSeconds}
+                    aria-label={`Set skip interval to ${seconds} seconds`}
+                    onClick={() => {
+                      onSkipSecondsChange(seconds);
+                      closeSettings();
+                    }}
+                    className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] ${
+                      seconds === skipSeconds ? "text-white" : ""
+                    }`}
+                  >
+                    <span>{seconds}s</span>
+                    {seconds === skipSeconds && <span aria-hidden>✓</span>}
+                  </button>
+                ))}
+              </>
+            );
+
+            // Keyboard-shortcuts sub-panel inner content (popover path only).
+            const shortcutsPanelInner = (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPanel("root")}
+                  className="mb-1 flex w-full items-center gap-2 rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
+                >
+                  <svg
+                    className="size-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    aria-hidden
+                  >
+                    <path d="M15 6l-6 6 6 6" />
+                  </svg>
+                  <span>Keyboard shortcuts</span>
+                </button>
+                <div className="mx-1.5 mb-1 h-px bg-white/10" />
+                <dl className="px-1 py-1">
+                  {shortcuts.map((s) => (
+                    <div
+                      key={s.keys}
+                      className="flex items-center justify-between px-2 py-1 text-[13px]"
+                    >
+                      <dt className="text-[#9aa0ad]">{s.action}</dt>
+                      <dd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-xs text-[#f4f5f7]">
+                        {s.keys}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </>
+            );
+
+            // --------------- branch: sheet vs popover -------------------------
+
+            if (useSheet) {
+              // On touch + windowed: all settings sub-panels go into ONE BottomSheet.
+              // The sheet's children swap based on which `panel` is active.
+              const settingsInner =
+                panel === "quality" ? (
+                  <div role="menu" className="p-1.5">{qualityPanelInner}</div>
+                ) : panel === "skip" ? (
+                  <div role="menu" className="p-1.5">{skipPanelInner}</div>
+                ) : (
+                  // root (shortcuts row dropped on touch)
+                  <div role="menu" className="p-1.5">{rootPanelRows}</div>
+                );
+
+              return (
+                <BottomSheet
+                  open={settingsOpen}
+                  onClose={closeSettings}
+                  title="Settings"
+                >
+                  {settingsInner}
+                </BottomSheet>
+              );
+            }
+
+            // Non-touch or fullscreen: existing anchored absolute popovers.
+            return (
+              <>
+                {/* Root panel: rows that drill into sub-panels. */}
+                {settingsOpen && panel === "root" && (
+                  <div
+                    role="menu"
+                    className={`absolute bottom-[52px] right-0 mr-3 w-[min(232px,calc(100%-1.5rem))] overflow-hidden p-1.5 ${menuPanel}`}
+                  >
+                    {rootPanelRows}
+                    {shortcutsRow}
+                  </div>
+                )}
+
+                {/* Quality sub-panel: each rendition (lowest first) then Auto last. */}
+                {settingsOpen && panel === "quality" && (
+                  <div
+                    role="menu"
+                    className={`absolute bottom-[52px] right-0 mr-3 w-[min(232px,calc(100%-1.5rem))] overflow-hidden p-1.5 ${menuPanel}`}
+                  >
+                    {qualityPanelInner}
+                  </div>
+                )}
+
+                {/* Skip-interval sub-panel: one radio row per SKIP_SECONDS_OPTIONS. */}
+                {settingsOpen && panel === "skip" && (
+                  <div
+                    role="menu"
+                    className={`absolute bottom-[52px] right-0 mr-3 w-[min(232px,calc(100%-1.5rem))] overflow-hidden p-1.5 ${menuPanel}`}
+                  >
+                    {skipPanelInner}
+                  </div>
+                )}
+
+                {/* Keyboard shortcuts sub-panel. */}
+                {settingsOpen && panel === "shortcuts" && (
+                  <div className={`absolute bottom-[52px] right-0 mr-3 w-[min(16rem,calc(100%-1.5rem))] overflow-hidden p-1.5 ${menuPanel}`}>
+                    {shortcutsPanelInner}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         {/* ---- Fullscreen button ---- */}

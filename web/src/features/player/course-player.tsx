@@ -405,6 +405,10 @@ export function CoursePlayer({
   // D6: true while a fatal-NETWORK retry is in flight — reuses the reconnecting banner.
   const [hlsRecovering, setHlsRecovering] = useState(false);
 
+  // Tracks whether a BottomSheet is open (speed or settings). When true the
+  // control bar is force-pinned visible so the sheet has a visible host.
+  const [sheetOpen, setSheetOpen] = useState(false);
+
   // --- Speed state ---
   // playbackRate is sourced from the localStorage-backed store (above) so a
   // chosen speed persists across lessons/reloads. setPlaybackRate writes through
@@ -1165,12 +1169,13 @@ export function CoursePlayer({
     : "relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black shadow-sm [&:fullscreen]:aspect-auto [&:fullscreen]:h-full [&:fullscreen]:w-full [&:fullscreen]:rounded-none [&:fullscreen]:border-0 [&:fullscreen]:shadow-none [&:-webkit-full-screen]:aspect-auto [&:-webkit-full-screen]:h-full [&:-webkit-full-screen]:w-full [&:-webkit-full-screen]:rounded-none [&:-webkit-full-screen]:border-0 [&:-webkit-full-screen]:shadow-none";
 
   // ControlBar wrapper visibility (decision D-UI-7 auto-hide).
-  // Decoupled from play state: a paused bar can hide too. Force visible only
-  // while the gate is pending (short-circuits timer state). When terminal: the
-  // bar is still in the DOM (tests query it) but at z-20, visually covered by
-  // the terminal overlay at z-30.
+  // Decoupled from play state: a paused bar can hide too. Force visible while
+  // the gate is pending (short-circuits timer state) OR while a BottomSheet is
+  // open (sheetOpen), so the auto-hide timer can't pull the bar out from behind
+  // an open sheet. When terminal: the bar is still in the DOM (tests query it)
+  // but at z-20, visually covered by the terminal overlay at z-30.
   const barVisible =
-    !showTerminalOverlay && (!canPlay || !controlsHiddenByTimer);
+    !showTerminalOverlay && (sheetOpen || !canPlay || !controlsHiddenByTimer);
 
   // Cursor-hide rides the same inactivity signal as the bar: when the chrome is
   // hidden by the auto-hide timer (playing + idle), hide the cursor too — both
@@ -1293,6 +1298,7 @@ export function CoursePlayer({
             currentQuality={currentQuality}
             onQualityChange={handleQualityChange}
             activeQuality={activeQuality}
+            onSheetOpenChange={setSheetOpen}
           />
         </div>
 

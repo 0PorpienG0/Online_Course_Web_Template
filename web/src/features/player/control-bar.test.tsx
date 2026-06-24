@@ -86,6 +86,7 @@ function renderBar(opts: {
   currentQuality?: number;
   onQualityChange?: (level: number) => void;
   activeQuality?: number;
+  onSheetOpenChange?: (open: boolean) => void;
 } = {}) {
   const controls = buildControls(opts.controls);
   const isTouch = opts.isTouch ?? false;
@@ -101,6 +102,7 @@ function renderBar(opts: {
   const currentQuality = opts.currentQuality ?? -1;
   const onQualityChange = opts.onQualityChange ?? vi.fn();
   const activeQuality = opts.activeQuality ?? -1;
+  const onSheetOpenChange = opts.onSheetOpenChange;
   const videoRef = buildVideoRef();
 
   const { rerender, ...rest } = render(
@@ -120,6 +122,7 @@ function renderBar(opts: {
       currentQuality={currentQuality}
       onQualityChange={onQualityChange}
       activeQuality={activeQuality}
+      onSheetOpenChange={onSheetOpenChange}
     />,
   );
 
@@ -132,6 +135,7 @@ function renderBar(opts: {
     rerender,
     onPlaybackRateChange,
     onQualityChange,
+    videoRef,
     ...rest,
   };
 }
@@ -797,5 +801,205 @@ describe("ControlBar — phone-player touch gate (CB11)", () => {
     for (const name of ["Settings", "Enter fullscreen"]) {
       expect(screen.getByRole("button", { name }).className).not.toContain(BIG_H);
     }
+  });
+});
+
+// ===========================================================================
+// CB12 — bottom sheet on touch (windowed)
+//
+// Asserts the BottomSheet path: isTouch=true + non-fullscreen → useSheet=true.
+// All tests use the existing renderBar helper with isTouch:true.
+// ===========================================================================
+
+describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
+  const LEVELS: QualityLevel[] = [
+    { index: 0, height: 480 },
+    { index: 1, height: 1080 },
+  ];
+
+  // ---------------------------------------------------------------------------
+  // Speed sheet
+  // ---------------------------------------------------------------------------
+
+  it("clicking Speed opens a BottomSheet dialog (not a popover)", () => {
+    renderBar({ isTouch: true });
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toBeInTheDocument();
+    // BottomSheet portals to document.body
+    expect(document.body.contains(dialog)).toBe(true);
+  });
+
+  it("the speed slider is inside the sheet dialog", () => {
+    renderBar({ isTouch: true });
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    const dialog = screen.getByRole("dialog");
+    const slider = screen.getByRole("slider", { name: "Playback speed" });
+    expect(dialog.contains(slider)).toBe(true);
+  });
+
+  it("tapping the scrim dismisses the speed sheet", () => {
+    renderBar({ isTouch: true });
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("sheet-scrim"));
+    // The sheet plays its slide-out, then unmounts on transitionend.
+    fireEvent.transitionEnd(screen.getByRole("dialog"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("selecting a preset auto-closes the sheet and calls onPlaybackRateChange", () => {
+    const onPlaybackRateChange = vi.fn();
+    renderBar({ isTouch: true, onPlaybackRateChange });
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Set speed to 1.5" }));
+    expect(onPlaybackRateChange).toHaveBeenCalledWith(1.5);
+    fireEvent.transitionEnd(screen.getByRole("dialog"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("dragging the speed slider does NOT close the sheet", () => {
+    renderBar({ isTouch: true });
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    const slider = screen.getByRole("slider", { name: "Playback speed" });
+    fireEvent.change(slider, { target: { value: "1.35" } });
+    // Sheet must remain open after a slider drag
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  // ---------------------------------------------------------------------------
+  // Settings sheet
+  // ---------------------------------------------------------------------------
+
+  it("clicking Settings opens a BottomSheet dialog", () => {
+    renderBar({ isTouch: true });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("settings sheet root has NO Keyboard-shortcuts row on touch", () => {
+    renderBar({ isTouch: true });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.queryByText("Keyboard shortcuts")).toBeNull();
+  });
+
+  it("settings sheet root shows the Skip row", () => {
+    renderBar({ isTouch: true });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByText("Skip")).toBeInTheDocument();
+  });
+
+  it("settings Quality drill-down works in the sheet and closes on selection", () => {
+    const onQualityChange = vi.fn();
+    renderBar({ isTouch: true, qualityLevels: LEVELS, currentQuality: -1, onQualityChange });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    // Drill into Quality
+    fireEvent.click(screen.getByText("Quality"));
+    // The quality options appear inside the (still-open) sheet
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Set quality to 1080p" }));
+    expect(onQualityChange).toHaveBeenCalledWith(1);
+    // Sheet slides out, then unmounts on transitionend.
+    fireEvent.transitionEnd(screen.getByRole("dialog"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a pointerdown inside the sheet does NOT close it (portal regression)", () => {
+    // The reported bug: the sheet content is portalled to document.body, outside
+    // the gear's wrapper ref. The control-bar's document-level `pointerdown`
+    // outside-click listener therefore treated every tap inside the sheet as an
+    // outside click and slammed it shut before a row could drill in. The fix
+    // disables that listener on the sheet path. fireEvent.click never dispatches
+    // pointerdown, so this must fire pointerDown explicitly to guard the fix.
+    renderBar({ isTouch: true, qualityLevels: LEVELS, currentQuality: -1 });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const quality = screen.getByText("Quality");
+    fireEvent.pointerDown(quality);
+    // Sheet must still be open after a pointerdown on a row.
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    // And drilling in still works.
+    fireEvent.click(quality);
+    expect(
+      screen.getByRole("menuitemradio", { name: "Set quality to 1080p" }),
+    ).toBeInTheDocument();
+  });
+
+  it("settings Skip drill-down works in the sheet and closes on selection", () => {
+    const onSkipSecondsChange = vi.fn();
+    renderBar({ isTouch: true, skipSeconds: 5, onSkipSecondsChange });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByText("Skip"));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Set skip interval to 30 seconds" }));
+    expect(onSkipSecondsChange).toHaveBeenCalledWith(30);
+    fireEvent.transitionEnd(screen.getByRole("dialog"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("tapping the scrim dismisses the settings sheet", () => {
+    renderBar({ isTouch: true });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("sheet-scrim"));
+    fireEvent.transitionEnd(screen.getByRole("dialog"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // ---------------------------------------------------------------------------
+  // onSheetOpenChange callback
+  // ---------------------------------------------------------------------------
+
+  it("onSheetOpenChange fires true when speed sheet opens, false when it closes", () => {
+    const onSheetOpenChange = vi.fn();
+    renderBar({ isTouch: true, onSheetOpenChange });
+    // Open
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    expect(onSheetOpenChange).toHaveBeenCalledWith(true);
+    // Close via scrim
+    fireEvent.click(screen.getByTestId("sheet-scrim"));
+    expect(onSheetOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("onSheetOpenChange fires true when settings sheet opens, false when it closes", () => {
+    const onSheetOpenChange = vi.fn();
+    renderBar({ isTouch: true, onSheetOpenChange });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(onSheetOpenChange).toHaveBeenCalledWith(true);
+    fireEvent.click(screen.getByTestId("sheet-scrim"));
+    expect(onSheetOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  // ---------------------------------------------------------------------------
+  // Fullscreen edge case: useSheet becomes false → popover path
+  // ---------------------------------------------------------------------------
+
+  it("with isTouch=true and isFullscreen=true, speed click opens IN-FRAME popover (no dialog)", () => {
+    // When fullscreen, useSheet=false, so the anchored popover is used.
+    renderBar({ isTouch: true, fullscreen: { isFullscreen: true } });
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    // No dialog — the popover is an absolute <div>, not a role="dialog"
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // But the slider IS present (popover opened)
+    expect(screen.getByRole("slider", { name: "Playback speed" })).toBeInTheDocument();
+  });
+
+  // ---------------------------------------------------------------------------
+  // Sanity: non-touch uses popover (no dialog)
+  // ---------------------------------------------------------------------------
+
+  it("on non-touch (isTouch=false), speed click does NOT produce a dialog", () => {
+    renderBar({ isTouch: false });
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Slider is present via the absolute popover div
+    expect(screen.getByRole("slider", { name: "Playback speed" })).toBeInTheDocument();
+  });
+
+  it("on non-touch (isTouch=false), settings click does NOT produce a dialog", () => {
+    renderBar({ isTouch: false });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Keyboard shortcuts row IS present (popover path keeps it)
+    expect(screen.getByText("Keyboard shortcuts")).toBeInTheDocument();
   });
 });
