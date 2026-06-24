@@ -74,6 +74,7 @@ function buildFullscreen(overrides: Partial<UseFullscreenResult> = {}): UseFulls
 function renderBar(opts: {
   state?: Partial<PlayerControlsState>;
   controls?: Partial<PlayerControls>;
+  isTouch?: boolean;
   onSkip?: (seconds: number) => void;
   skipSeconds?: number;
   onSkipSecondsChange?: (seconds: number) => void;
@@ -87,6 +88,7 @@ function renderBar(opts: {
   activeQuality?: number;
 } = {}) {
   const controls = buildControls(opts.controls);
+  const isTouch = opts.isTouch ?? false;
   const onSkip = opts.onSkip ?? vi.fn();
   const skipSeconds = opts.skipSeconds ?? 10;
   const onSkipSecondsChange = opts.onSkipSecondsChange ?? vi.fn();
@@ -106,6 +108,7 @@ function renderBar(opts: {
       videoRef={videoRef}
       state={state}
       controls={controls}
+      isTouch={isTouch}
       onSkip={onSkip}
       skipSeconds={skipSeconds}
       onSkipSecondsChange={onSkipSecondsChange}
@@ -275,10 +278,9 @@ describe("ControlBar — volume slider (CB3)", () => {
 // ===========================================================================
 
 describe("ControlBar — speed control (CB4)", () => {
-  // The rich speed panel is rendered TWICE while open — once as the desktop
-  // popover (`hidden sm:block`) and once as the mobile bottom-sheet (`sm:hidden`).
-  // jsdom ignores those CSS visibility classes, so every control exists twice.
-  // We open via the pill and assert on the first copy (the desktop popover).
+  // The rich speed panel is a SINGLE anchored popover at all widths (the mobile
+  // bottom-sheet was removed — D9). The assertions below tolerate a count of one
+  // (`getAll(...).length >= 1` / `[0]`); they remain valid with the single copy.
   function openPanel() {
     fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
   }
@@ -737,5 +739,63 @@ describe("ControlBar — menu dismissal (CB10)", () => {
     ).toBeGreaterThanOrEqual(1);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryAllByRole("slider", { name: "Playback speed" })).toHaveLength(0);
+  });
+});
+
+// ===========================================================================
+// CB11 — Phone-player touch gate (decisions D4–D8)
+//
+// jsdom cannot evaluate the `@max-[480px]/player:` container query (no layout),
+// so the PIXEL threshold itself is verified only in a real browser / e2e. What
+// IS deterministic here is the *touch gate*: whether the hide/enlarge utility
+// classes are applied at all. They must be present only when isTouch is true.
+// Controls stay MOUNTED in both cases (CSS-hide only, D6) — so they remain
+// queryable by all the CB1–CB6 tests regardless of isTouch.
+// ===========================================================================
+
+describe("ControlBar — phone-player touch gate (CB11)", () => {
+  const HIDE = "@max-[480px]/player:hidden";
+  const BIG_H = "@max-[480px]/player:h-11";
+
+  it("on touch: play/back/forward carry the hide class; the whole volume control drops", () => {
+    renderBar({ isTouch: true, state: { isPlaying: false } });
+    for (const name of ["Play", "Back 10 seconds", "Forward 10 seconds"]) {
+      expect(screen.getByRole("button", { name }).className).toContain(HIDE);
+    }
+    // Mute + slider drop together via their shared wrapper (the mute button's
+    // parent), so the speaker icon disappears on the phone player too.
+    const volWrap = screen.getByRole("button", { name: "Mute" }).parentElement;
+    expect(volWrap?.className).toContain(HIDE);
+  });
+
+  it("on touch: the dropped controls are still MOUNTED (DOM-stable, CSS-hide only)", () => {
+    renderBar({ isTouch: true, state: { isPlaying: false } });
+    // Same queries the CB1/CB6 tests rely on — must still resolve.
+    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back 10 seconds" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Volume" })).toBeInTheDocument();
+  });
+
+  it("on non-touch: NONE of those controls carry the hide class (full bar retained)", () => {
+    renderBar({ isTouch: false, state: { isPlaying: false } });
+    for (const name of ["Play", "Back 10 seconds", "Forward 10 seconds"]) {
+      expect(screen.getByRole("button", { name }).className).not.toContain(HIDE);
+    }
+    const volWrap = screen.getByRole("button", { name: "Mute" }).parentElement;
+    expect(volWrap?.className).not.toContain(HIDE);
+  });
+
+  it("on touch: surviving icon buttons (settings/fullscreen) carry the 44px enlarge class", () => {
+    renderBar({ isTouch: true, state: { muted: false, volume: 0.8 } });
+    for (const name of ["Settings", "Enter fullscreen"]) {
+      expect(screen.getByRole("button", { name }).className).toContain(BIG_H);
+    }
+  });
+
+  it("on non-touch: survivors do NOT carry the enlarge class", () => {
+    renderBar({ isTouch: false, state: { muted: false, volume: 0.8 } });
+    for (const name of ["Settings", "Enter fullscreen"]) {
+      expect(screen.getByRole("button", { name }).className).not.toContain(BIG_H);
+    }
   });
 });
