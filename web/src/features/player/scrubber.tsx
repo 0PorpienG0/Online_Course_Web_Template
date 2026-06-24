@@ -20,9 +20,16 @@
 // (time-readout.tsx) — a separate isolated subscriber that follows this same
 // pattern so the 4 Hz re-renders stay scoped without forcing the readout under
 // the scrubber track.
+//
+// Decision D2 — Seek = commit-on-release:
+//   React's onChange prop maps to the DOM "input" event (fires every tick
+//   during a drag). To avoid seek-thrash (dozens of video.currentTime writes
+//   per drag), onChange only updates local dragValue state; the single real
+//   onSeek call fires on pointer/key/touch release.
 
 import { useEffect, useState } from "react";
 import type React from "react";
+import { formatTime } from "./format-time";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -57,6 +64,10 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
+
+  // D2 — commit-on-release drag state.
+  const [dragValue, setDragValue] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
 
   // ---------------------------------------------------------------------------
   // Subscribe to video element events. Reads videoRef.current at mount; the
@@ -121,11 +132,32 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
   }, [videoRef]);
 
   // ---------------------------------------------------------------------------
+  // D2 — Release handlers: commit the drag value as a single real seek.
+  // ---------------------------------------------------------------------------
+
+  function commitSeek() {
+    if (!isDragging) return;
+    onSeek(dragValue);
+    setIsDragging(false);
+  }
+
+  // Abandon an interrupted drag (pointer/touch cancel, or focus loss mid-drag —
+  // e.g. a system gesture or alt-tab). Without this, isDragging stays true and
+  // the scrubber freezes at dragValue while never committing a seek. Cancelling
+  // resets to live currentTime rather than seeking to an unintended spot.
+  function cancelDrag() {
+    setIsDragging(false);
+  }
+
+  // ---------------------------------------------------------------------------
   // Derived percentages for the visual layers.
+  // While dragging, drive layers from dragValue so the knob/fill follow the
+  // thumb and do not snap back to live currentTime on the next 4 Hz tick.
   // Guard against division by zero when duration is 0.
   // ---------------------------------------------------------------------------
 
-  const playedPct = duration > 0 ? (currentTime / duration) * 100 : 0;
+  const displayTime = isDragging ? dragValue : currentTime;
+  const playedPct = duration > 0 ? (displayTime / duration) * 100 : 0;
   const bufferedPct = duration > 0 ? (bufferedEnd / duration) * 100 : 0;
 
   // ---------------------------------------------------------------------------
@@ -164,16 +196,41 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
           style={{ left: `${playedPct}%` }}
         />
 
+        {/* D2 — Floating timestamp bubble: shown only while dragging.
+            Positioned above the knob at the drag percentage. */}
+        {isDragging && (
+          <div
+            data-testid="scrub-bubble"
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-full rounded bg-black/80 px-1.5 py-0.5 text-xs text-white"
+            style={{ left: `${playedPct}%`, bottom: "calc(100% + 8px)" }}
+          >
+            {formatTime(dragValue)}
+          </div>
+        )}
+
         {/* Accessible range input — overlaid on the visual track */}
         <input
           type="range"
           aria-label="Seek"
           min={0}
           max={duration || 0}
-          value={currentTime}
+          value={isDragging ? dragValue : currentTime}
           step="any"
           disabled={disabled}
-          onChange={(e) => onSeek(Number(e.target.value))}
+          // D2 — onChange fires on every drag tick (DOM "input" event).
+          // Only update local drag state; never call onSeek here.
+          onChange={(e) => {
+            setDragValue(Number(e.target.value));
+            setIsDragging(true);
+          }}
+          // D2 — Release events commit the single real seek.
+          onPointerUp={commitSeek}
+          onKeyUp={commitSeek}
+          onTouchEnd={commitSeek}
+          // D2 — Interrupted drag: abandon without seeking (no stuck knob).
+          onPointerCancel={cancelDrag}
+          onTouchCancel={cancelDrag}
+          onBlur={cancelDrag}
           // Hit area: by default h-full matches the 4px track height. On a
           // phone-width touch player the transparent input is centered on the
           // track and grown to ~20px tall (@max-[480px]/player:h-5) so a thumb can
