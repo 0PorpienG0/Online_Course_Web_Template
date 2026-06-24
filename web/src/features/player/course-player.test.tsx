@@ -809,3 +809,28 @@ describe("CoursePlayer — control bar auto-hide (CP9)", () => {
     expect(screen.getAllByRole("button", { name: /play/i }).length).toBeGreaterThan(0);
   });
 });
+
+// ===========================================================================
+// CP10 — Cursor-hide tracks the control-bar auto-hide timer
+// ===========================================================================
+
+describe("CoursePlayer — cursor-hide tracks the auto-hide timer (CP10)", () => {
+  it("hides the cursor when the bar auto-hides, keeps it while the bar is visible", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    // Gate open + paused → bar visible → cursor visible (no cursor-none).
+    expect(container.className).not.toContain("cursor-none");
+
+    // A mouse-leave hides the bar (controlsHiddenByTimer) → cursor hides too.
+    await act(async () => {
+      fireEvent.pointerLeave(container, { pointerType: "mouse" });
+    });
+    expect(container.className).toContain("cursor-none");
+  });
+});
