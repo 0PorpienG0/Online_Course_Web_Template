@@ -94,7 +94,8 @@ type BootstrapFailReason =
   | "capped" // 403 capped
   | "expired" // 403 expired
   | "none" // 403 none
-  | "loggedout"; // 401
+  | "loggedout" // 401
+  | "unsupported"; // D5: Hls.isSupported() returned false
 
 // Terminal messages per failure reason.
 const BOOTSTRAP_MESSAGES: Record<BootstrapFailReason, string> = {
@@ -103,6 +104,9 @@ const BOOTSTRAP_MESSAGES: Record<BootstrapFailReason, string> = {
   expired: "Your access has expired",
   none: "No access",
   loggedout: "You've been logged out",
+  // D5: honest message for pre-MMS iPhones / old browsers.
+  unsupported:
+    "Your browser can't play this video. Update iOS, or open it on a desktop or Android device.",
 };
 
 // Status messages during playback (non-bootstrap).
@@ -398,6 +402,9 @@ export function CoursePlayer({
   const [bootstrapFailReason, setBootstrapFailReason] =
     useState<BootstrapFailReason | null>(null);
 
+  // D6: true while a fatal-NETWORK retry is in flight — reuses the reconnecting banner.
+  const [hlsRecovering, setHlsRecovering] = useState(false);
+
   // --- Speed state ---
   // playbackRate is sourced from the localStorage-backed store (above) so a
   // chosen speed persists across lessons/reloads. setPlaybackRate writes through
@@ -439,10 +446,16 @@ export function CoursePlayer({
   // The level ABR is actually playing (from LEVEL_SWITCHED). -1 until the first
   // switch. Only used to annotate the Auto row as "Auto (1080p)".
   const [activeQuality, setActiveQuality] = useState<number>(-1);
-  const hlsRef = useRef<{ currentLevel: number } | null>(null);
+  // D3: nextLevel added — manual picks use nextLevel (no buffer flush).
+  const hlsRef = useRef<{ currentLevel: number; nextLevel: number } | null>(null);
 
   // --- Auto-hide controls ---
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // D6: retry-counter refs for the fatal-error recovery ladder.
+  // Reset on successful segment/level load; caps prevent infinite retry loops.
+  const hlsNetRetriesRef = useRef(0);
+  const hlsMediaRetriesRef = useRef(0);
 
   // --- Refs ---
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -822,11 +835,28 @@ export function CoursePlayer({
       const { default: Hls } = await import("hls.js");
       if (cancelled) return;
 
+      // D5: Guard against browsers where hls.js MSE is unavailable (pre-MMS iPhones,
+      // very old browsers). Show an honest message instead of a silent black box.
+      if (!Hls.isSupported()) {
+        setBootstrapFailReason("unsupported");
+        return;
+      }
+
       const loaderConfig = await createTokenLoaderConfig(tokenRef);
       if (cancelled) return;
 
-      // Create and wire HLS instance.
-      const hls = new Hls({ loader: loaderConfig.loader });
+      // D4: Tuned config — stability > bandwidth. Bigger forward buffer prevents
+      // the brief stalls that interrupt lecture viewing on slow/variable connections.
+      // abrEwmaDefaultEstimate seeds the ABR estimator with a realistic 1 Mbps
+      // cold-start guess instead of hls.js's very conservative default, so the
+      // first segment selection isn't ugly-low on a good connection.
+      const hls = new Hls({
+        loader: loaderConfig.loader,
+        maxBufferLength: 60,          // seconds of forward buffer (stock: 30)
+        maxMaxBufferLength: 600,      // hard cap (stock: 600, explicit for clarity)
+        abrEwmaDefaultEstimate: 1_000_000, // 1 Mbps cold-start guess (bits/s)
+        maxBufferHole: 0.5,           // gap-jump tolerance (stock: 0.1) — reduces stutter
+      });
       hlsInstance = hls;
       hlsRef.current = hls;
 
@@ -851,6 +881,67 @@ export function CoursePlayer({
         if (cancelled) return;
         const data = args[1] as { level?: number };
         if (typeof data.level === "number") setActiveQuality(data.level);
+      });
+
+      // D6: Fatal-error recovery ladder.
+      // non-fatal → hls.js self-heals, no-op.
+      // fatal NETWORK → bounded startLoad() retries (reuses Reconnecting banner),
+      //   then destroy + terminal.
+      // fatal MEDIA → recoverMediaError(); if it recurs, swapAudioCodec + recover;
+      //   if it STILL recurs, destroy + terminal. A terminal step is required —
+      //   without it a stream that never buffers loops swapAudioCodec() forever.
+      // otherwise fatal → destroy + terminal message.
+      const NET_RETRY_CAP = 4;
+      hls.on(Hls.Events.ERROR, (...args: unknown[]) => {
+        if (cancelled) return;
+        const data = args[1] as { type?: string; details?: string; fatal?: boolean };
+        if (data.fatal !== true) return; // non-fatal: hls.js self-heals
+
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          if (hlsNetRetriesRef.current < NET_RETRY_CAP) {
+            hlsNetRetriesRef.current += 1;
+            setHlsRecovering(true);
+            hls.startLoad();
+          } else {
+            // Retries exhausted — give up, show terminal.
+            hls.destroy();
+            setHlsRecovering(false);
+            setBootstrapFailReason("misconfigured");
+          }
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          if (hlsMediaRetriesRef.current === 0) {
+            // First recovery attempt: plain recoverMediaError().
+            hlsMediaRetriesRef.current += 1;
+            hls.recoverMediaError();
+          } else if (hlsMediaRetriesRef.current === 1) {
+            // Second attempt: swap audio codec then recover once more.
+            hlsMediaRetriesRef.current += 1;
+            hls.swapAudioCodec();
+            hls.recoverMediaError();
+          } else {
+            // Both recovery attempts failed — give up rather than loop forever.
+            hls.destroy();
+            setHlsRecovering(false);
+            setBootstrapFailReason("misconfigured");
+          }
+        } else {
+          // Unknown fatal — give up.
+          hls.destroy();
+          setBootstrapFailReason("misconfigured");
+        }
+      });
+
+      // Reset retry counters and clear the Reconnecting banner only once a segment
+      // actually buffers. FRAG_BUFFERED is the sole "we're playing again" signal —
+      // LEVEL_LOADED merely means the manifest parsed (fragments may still fail),
+      // so resetting on it would prematurely clear the banner and let the
+      // NETWORK_ERROR retry cap be bypassed.
+      hls.on(Hls.Events.FRAG_BUFFERED, (...args: unknown[]) => {
+        if (cancelled) return;
+        void args; // data not needed here
+        hlsNetRetriesRef.current = 0;
+        hlsMediaRetriesRef.current = 0;
+        setHlsRecovering(false);
       });
 
       hls.loadSource(mintBody.hlsUrl);
@@ -1011,9 +1102,16 @@ export function CoursePlayer({
   // Quality control: drive hls.currentLevel (-1 = Auto/ABR) from the menu.
   // ---------------------------------------------------------------------------
 
+  // D3: Manual picks use nextLevel (switches at next segment boundary, no buffer
+  // flush → no stall). Auto (-1) hands back to ABR via currentLevel = -1 — that
+  // is the one case where currentLevel is the correct API knob.
   const handleQualityChange = useCallback((level: number) => {
     if (hlsRef.current) {
-      hlsRef.current.currentLevel = level;
+      if (level === -1) {
+        hlsRef.current.currentLevel = -1; // restore ABR
+      } else {
+        hlsRef.current.nextLevel = level;  // graceful manual switch, no flush
+      }
     }
     setCurrentQuality(level);
   }, []);
@@ -1036,8 +1134,9 @@ export function CoursePlayer({
   const terminalText = bootstrapMessage ?? statusTerminalMessage;
 
   // Reconnecting banner (non-blocking — do NOT pause).
+  // D6: hlsRecovering reuses this banner for fatal-network startLoad() retries.
   const showReconnecting =
-    bootstrapFailReason === null && status === "reconnecting";
+    bootstrapFailReason === null && (status === "reconnecting" || hlsRecovering);
 
   // Centered spinner: gate pending (not terminal) OR mid-playback stall.
   const showSpinner =

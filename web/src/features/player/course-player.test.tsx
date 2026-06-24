@@ -91,23 +91,79 @@ const mockHlsLoadSource = vi.fn();
 const mockHlsAttachMedia = vi.fn();
 const mockHlsDestroy = vi.fn();
 const mockHlsOn = vi.fn();
+const mockHlsStartLoad = vi.fn();
+const mockHlsRecoverMediaError = vi.fn();
+const mockHlsSwapAudioCodec = vi.fn();
+// Spy on the constructor config (decision D4 — tuned hls.js config).
+const mockHlsConstructor = vi.fn();
+// isSupported gate (decision D5). Default true; tests flip it to false.
+const mockHlsIsSupported = vi.fn(() => true);
+// Tracks the last value written to currentLevel / nextLevel so D3 can assert
+// manual quality uses nextLevel (no-flush) and Auto uses currentLevel = -1.
+// The vi.fn setter spies let tests assert WHICH property was written (manual
+// pick must NOT touch currentLevel; Auto must write currentLevel = -1).
+const mockHlsLevelWrites = { currentLevel: -1, nextLevel: -1 };
+const mockSetCurrentLevel = vi.fn();
+const mockSetNextLevel = vi.fn();
+
+// A SINGLE shared instance so tests can observe property writes (nextLevel /
+// currentLevel) made by the component, which holds the instance in a private
+// ref. Reset in beforeEach.
+const mockHlsInstance = {
+  loadSource: mockHlsLoadSource,
+  attachMedia: mockHlsAttachMedia,
+  destroy: mockHlsDestroy,
+  on: mockHlsOn,
+  startLoad: mockHlsStartLoad,
+  recoverMediaError: mockHlsRecoverMediaError,
+  swapAudioCodec: mockHlsSwapAudioCodec,
+  levels: [] as unknown[],
+  get currentLevel() {
+    return mockHlsLevelWrites.currentLevel;
+  },
+  set currentLevel(v: number) {
+    mockHlsLevelWrites.currentLevel = v;
+    mockSetCurrentLevel(v);
+  },
+  get nextLevel() {
+    return mockHlsLevelWrites.nextLevel;
+  },
+  set nextLevel(v: number) {
+    mockHlsLevelWrites.nextLevel = v;
+    mockSetNextLevel(v);
+  },
+};
+
+/**
+ * Find and invoke the handler the component registered for a given Hls event
+ * via hls.on(eventName, handler). Returns false if no handler was registered.
+ */
+function fireHlsEvent(eventName: string, data: unknown): boolean {
+  const call = mockHlsOn.mock.calls.find((c) => c[0] === eventName);
+  if (!call) return false;
+  (call[1] as (event: string, data: unknown) => void)(eventName, data);
+  return true;
+}
 
 vi.mock("hls.js", () => {
   // Must use a real function (not arrow) so `new MockHls(...)` works.
-  function MockHls() {
-    return {
-      loadSource: mockHlsLoadSource,
-      attachMedia: mockHlsAttachMedia,
-      destroy: mockHlsDestroy,
-      on: mockHlsOn,
-      currentLevel: -1,
-      levels: [],
-    };
+  function MockHls(config?: unknown) {
+    mockHlsConstructor(config);
+    return mockHlsInstance;
   }
+  MockHls.isSupported = mockHlsIsSupported;
   // Event-name constants read by CoursePlayer (hls.on(Hls.Events.*)).
   MockHls.Events = {
     MANIFEST_PARSED: "hlsManifestParsed",
     LEVEL_SWITCHED: "hlsLevelSwitched",
+    ERROR: "hlsError",
+    FRAG_BUFFERED: "hlsFragBuffered",
+    LEVEL_LOADED: "hlsLevelLoaded",
+  };
+  MockHls.ErrorTypes = {
+    NETWORK_ERROR: "networkError",
+    MEDIA_ERROR: "mediaError",
+    OTHER_ERROR: "otherError",
   };
   return { default: MockHls };
 });
@@ -193,6 +249,16 @@ beforeEach(() => {
   mockHlsAttachMedia.mockClear();
   mockHlsDestroy.mockClear();
   mockHlsOn.mockClear();
+  mockHlsStartLoad.mockClear();
+  mockHlsRecoverMediaError.mockClear();
+  mockHlsSwapAudioCodec.mockClear();
+  mockHlsConstructor.mockClear();
+  mockHlsIsSupported.mockReset();
+  mockHlsIsSupported.mockReturnValue(true);
+  mockHlsLevelWrites.currentLevel = -1;
+  mockHlsLevelWrites.nextLevel = -1;
+  mockSetCurrentLevel.mockClear();
+  mockSetNextLevel.mockClear();
   _latestStatusCallback = undefined;
   // Speed preference persists to localStorage; isolate each test.
   window.localStorage.clear();
@@ -832,5 +898,220 @@ describe("CoursePlayer — cursor-hide tracks the auto-hide timer (CP10)", () =>
       fireEvent.pointerLeave(container, { pointerType: "mouse" });
     });
     expect(container.className).toContain("cursor-none");
+  });
+});
+
+// ===========================================================================
+// CP11 — Tuned hls.js config (decision D4: stability > bandwidth)
+//
+// The bootstrap used to do `new Hls({ loader })` with stock defaults. To buy
+// stutter immunity it now passes a tuned config: a bigger forward buffer and a
+// realistic cold ABR estimate. We assert the SHAPE (tuned keys present + the
+// existing loader preserved), not exact tuning numbers, so the values can be
+// refined without breaking the test.
+// ===========================================================================
+
+describe("CoursePlayer — tuned hls.js config (CP11)", () => {
+  it("constructs Hls with the token loader AND a grown forward buffer", async () => {
+    await renderAndWaitForBootstrap();
+
+    expect(mockHlsConstructor).toHaveBeenCalledTimes(1);
+    const config = mockHlsConstructor.mock.calls[0][0] as Record<string, unknown>;
+
+    // The custom token loader MUST still be wired (protection layer).
+    expect(config.loader).toBeDefined();
+
+    // Bigger forward buffer than hls.js's stock 30s default region — the core
+    // of "stability > bandwidth".
+    expect(typeof config.maxBufferLength).toBe("number");
+    expect(config.maxBufferLength as number).toBeGreaterThanOrEqual(30);
+    expect(typeof config.maxMaxBufferLength).toBe("number");
+
+    // Realistic cold-start bandwidth estimate so the first segment doesn't ramp
+    // ugly from a default guess.
+    expect(typeof config.abrEwmaDefaultEstimate).toBe("number");
+  });
+});
+
+// ===========================================================================
+// CP12 — Hls.isSupported() guard (decision D5, option B)
+//
+// Pre-MMS iPhones / old browsers return false. Instead of a black box the
+// player shows an honest message and never tries to attach hls.js.
+// ===========================================================================
+
+describe("CoursePlayer — unsupported-browser guard (CP12)", () => {
+  it("when Hls.isSupported() is false → honest message, no loadSource", async () => {
+    mockHlsIsSupported.mockReturnValue(false);
+
+    await act(async () => {
+      render(<CoursePlayer {...VALID_PROPS} />);
+    });
+
+    // An honest "update your browser / use desktop" style message appears.
+    await waitFor(() => {
+      expect(
+        screen.getByText(/update|browser|desktop|device|supported/i),
+      ).toBeInTheDocument();
+    });
+
+    // It must NOT have tried to play through hls.js.
+    expect(mockHlsLoadSource).not.toHaveBeenCalled();
+    expect(mockHlsAttachMedia).not.toHaveBeenCalled();
+  });
+
+  it("when Hls.isSupported() is true → bootstrap proceeds normally", async () => {
+    mockHlsIsSupported.mockReturnValue(true);
+    await renderAndWaitForBootstrap();
+    expect(mockHlsLoadSource).toHaveBeenCalled();
+  });
+});
+
+// ===========================================================================
+// CP13 — Fatal-error recovery ladder (decision D6)
+//
+// hls.js had no ERROR handler → a fatal error just froze the player. The new
+// ladder: non-fatal self-heals (no-op); fatal NETWORK → bounded startLoad()
+// retries surfaced through the existing "Reconnecting…" banner; fatal MEDIA →
+// recoverMediaError(); anything else fatal (or exhausted retries) → destroy +
+// terminal "Video unavailable".
+//
+// The handler is registered via hls.on(Hls.Events.ERROR, handler) and is
+// invoked here through fireHlsEvent (handler receives (eventName, data), the
+// same shape the existing MANIFEST_PARSED handler reads as args[1]).
+// ===========================================================================
+
+describe("CoursePlayer — fatal-error recovery ladder (CP13)", () => {
+  async function bootThenError(data: unknown) {
+    await renderAndWaitForBootstrap();
+    let fired = false;
+    await act(async () => {
+      fired = fireHlsEvent("hlsError", data);
+    });
+    expect(fired).toBe(true); // an ERROR handler must be registered
+  }
+
+  it("non-fatal error self-heals: no startLoad, no destroy, no banner", async () => {
+    await bootThenError({ type: "networkError", details: "fragLoadError", fatal: false });
+
+    expect(mockHlsStartLoad).not.toHaveBeenCalled();
+    expect(mockHlsDestroy).not.toHaveBeenCalled();
+    expect(screen.queryByText(/reconnecting/i)).toBeNull();
+  });
+
+  it("fatal NETWORK error → startLoad() retry + reconnecting banner", async () => {
+    await bootThenError({ type: "networkError", details: "fragLoadError", fatal: true });
+
+    expect(mockHlsStartLoad).toHaveBeenCalled();
+    expect(screen.getByText(/reconnecting/i)).toBeInTheDocument();
+  });
+
+  it("fatal MEDIA error → recoverMediaError()", async () => {
+    await bootThenError({ type: "mediaError", details: "bufferStalledError", fatal: true });
+
+    expect(mockHlsRecoverMediaError).toHaveBeenCalled();
+  });
+
+  it("non-network, non-media fatal error → destroy + terminal message", async () => {
+    await bootThenError({ type: "otherError", details: "manifestParsingError", fatal: true });
+
+    expect(mockHlsDestroy).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.getByText(/video unavailable/i)).toBeInTheDocument();
+    });
+  });
+
+  it("bounded retries: repeated fatal NETWORK errors eventually give up (terminal)", async () => {
+    await renderAndWaitForBootstrap();
+
+    // Hammer the ladder with fatal network errors well past any sane retry cap.
+    await act(async () => {
+      for (let i = 0; i < 8; i++) {
+        fireHlsEvent("hlsError", { type: "networkError", details: "fragLoadError", fatal: true });
+      }
+    });
+
+    // After exhausting the bound it must stop looping and surface a terminal
+    // failure rather than retrying forever.
+    await waitFor(() => {
+      expect(screen.getByText(/video unavailable/i)).toBeInTheDocument();
+    });
+  });
+
+  it("bounded MEDIA recovery: repeated fatal MEDIA errors eventually give up (terminal)", async () => {
+    await renderAndWaitForBootstrap();
+
+    // Hammer the ladder past recover → swapAudioCodec → give-up. Without a
+    // terminal step this would loop swapAudioCodec()+recoverMediaError() forever.
+    await act(async () => {
+      for (let i = 0; i < 6; i++) {
+        fireHlsEvent("hlsError", { type: "mediaError", details: "bufferStalledError", fatal: true });
+      }
+    });
+
+    // The codec-swap rung must have been tried, then the ladder must terminate.
+    expect(mockHlsSwapAudioCodec).toHaveBeenCalled();
+    expect(mockHlsDestroy).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.getByText(/video unavailable/i)).toBeInTheDocument();
+    });
+  });
+});
+
+// ===========================================================================
+// CP14 — Manual quality uses nextLevel, Auto uses currentLevel (decision D3)
+//
+// currentLevel = N hard-flushes the buffer (guaranteed stall). nextLevel = N
+// switches at the next segment boundary with no flush. So a manual pick must
+// write nextLevel and NOT touch currentLevel; Auto must hand control back to
+// ABR via currentLevel = -1.
+// ===========================================================================
+
+describe("CoursePlayer — quality switch strategy (CP14)", () => {
+  async function bootWithLevels() {
+    const r = await renderAndWaitForBootstrap();
+    // Surface a 2-rendition manifest so the Quality menu appears. Bunny reports
+    // the rendition WIDTH in the height field; normalizeHeight snaps 1280→720,
+    // 1920→1080.
+    await act(async () => {
+      fireHlsEvent("hlsManifestParsed", { levels: [{ height: 1280 }, { height: 1920 }] });
+    });
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+    return r;
+  }
+
+  async function openQualityPanel() {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: /Quality/i }));
+    });
+  }
+
+  it("picking 720p sets hls.nextLevel and does NOT touch currentLevel", async () => {
+    await bootWithLevels();
+    await openQualityPanel();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "Set quality to 720p" }));
+    });
+
+    // 720p is index 0 in the ascending ladder.
+    expect(mockSetNextLevel).toHaveBeenCalledWith(0);
+    expect(mockSetCurrentLevel).not.toHaveBeenCalled();
+  });
+
+  it("picking Auto hands back to ABR via currentLevel = -1", async () => {
+    await bootWithLevels();
+    await openQualityPanel();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitemradio", { name: "Set quality to Auto" }));
+    });
+
+    expect(mockSetCurrentLevel).toHaveBeenCalledWith(-1);
   });
 });

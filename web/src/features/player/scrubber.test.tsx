@@ -185,11 +185,17 @@ describe("Scrubber — buffered shading (SC3)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// SC4 — Changing the range fires onSeek with numeric value.
+// SC4 — Seek is committed on release (decision D2: commit-on-release).
+//
+// Dragging the range fires the React onChange (= DOM "input" event) repeatedly.
+// To avoid seek thrash (dozens of real video.currentTime writes per drag), the
+// Scrubber no longer seeks on change — it tracks a local dragValue and fires a
+// SINGLE onSeek on pointer-up / key-up (the release). These tests assert the
+// commit-on-release contract; the no-thrash + bubble details live in SC8.
 // ---------------------------------------------------------------------------
 
-describe("Scrubber — onSeek callback (SC4)", () => {
-  it("calls onSeek with the numeric value when range changes", async () => {
+describe("Scrubber — commit-on-release onSeek (SC4)", () => {
+  it("calls onSeek once with the dragged value on pointer release", async () => {
     const onSeek = vi.fn();
     const ref = buildVideoRef({ duration: 120, currentTime: 0 });
 
@@ -200,22 +206,153 @@ describe("Scrubber — onSeek callback (SC4)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
+    // Drag to 45 (no commit yet) then release.
     fireEvent.change(slider, { target: { value: "45" } });
+    expect(onSeek).not.toHaveBeenCalled();
 
+    fireEvent.pointerUp(slider);
     expect(onSeek).toHaveBeenCalledTimes(1);
     expect(onSeek).toHaveBeenCalledWith(45);
   });
 
-  it("passes the exact float value when range has a fractional target", () => {
+  it("commits on key-up too (keyboard seek)", async () => {
     const onSeek = vi.fn();
     const ref = buildVideoRef({ duration: 120, currentTime: 0 });
 
     render(<Scrubber videoRef={ref} onSeek={onSeek} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    fireEvent.change(slider, { target: { value: "30" } });
+    fireEvent.keyUp(slider, { key: "ArrowRight" });
+
+    expect(onSeek).toHaveBeenCalledTimes(1);
+    expect(onSeek).toHaveBeenCalledWith(30);
+  });
+
+  it("passes the exact float value through on release", async () => {
+    const onSeek = vi.fn();
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(<Scrubber videoRef={ref} onSeek={onSeek} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
     fireEvent.change(slider, { target: { value: "67.5" } });
+    fireEvent.pointerUp(slider);
 
     expect(onSeek).toHaveBeenCalledWith(67.5);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SC8 — Drag preview: no thrash + floating timestamp bubble (decision D2).
+//
+// While dragging, the Scrubber must NOT touch video.currentTime (no onSeek),
+// must drive the knob/fill from the local dragValue (so it doesn't snap back to
+// the live currentTime on the next 4 Hz tick), and must show a floating
+// timestamp bubble (data-testid="scrub-bubble") reading formatTime(dragValue).
+// On release the bubble disappears.
+// ---------------------------------------------------------------------------
+
+describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
+  it("does not call onSeek while dragging (only on release)", async () => {
+    const onSeek = vi.fn();
+    const ref = buildVideoRef({ duration: 120, currentTime: 10 });
+
+    render(<Scrubber videoRef={ref} onSeek={onSeek} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    // Several drag steps — each fires onChange — none should seek.
+    fireEvent.change(slider, { target: { value: "20" } });
+    fireEvent.change(slider, { target: { value: "40" } });
+    fireEvent.change(slider, { target: { value: "60" } });
+    expect(onSeek).not.toHaveBeenCalled();
+  });
+
+  it("shows a timestamp bubble with the dragged time while dragging", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    // No bubble before a drag starts.
+    expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    fireEvent.change(slider, { target: { value: "90" } });
+
+    const bubble = document.querySelector("[data-testid='scrub-bubble']");
+    expect(bubble).not.toBeNull();
+    // 90s → "1:30"
+    expect(bubble!.textContent).toContain("1:30");
+  });
+
+  it("drives the played fill from dragValue while dragging (no snap-back to currentTime)", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 10 });
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    fireEvent.change(slider, { target: { value: "90" } });
+
+    // 90/120 = 75% — reflects the drag target, not the live currentTime (10).
+    const played = document.querySelector("[data-testid='played-bar']") as HTMLElement;
+    expect(played.style.width).toBe("75%");
+
+    // A 4 Hz tick mid-drag must not pull the fill back to currentTime.
+    (ref.current as HTMLVideoElement & { currentTime: number }).currentTime = 10;
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("timeupdate"));
+    });
+    expect(played.style.width).toBe("75%");
+  });
+
+  it("hides the bubble after release", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    fireEvent.change(slider, { target: { value: "90" } });
+    expect(document.querySelector("[data-testid='scrub-bubble']")).not.toBeNull();
+
+    fireEvent.pointerUp(slider);
+    expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
+  });
+
+  it("abandons an interrupted drag (pointercancel) without seeking", async () => {
+    const onSeek = vi.fn();
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(<Scrubber videoRef={ref} onSeek={onSeek} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    fireEvent.change(slider, { target: { value: "90" } });
+    expect(document.querySelector("[data-testid='scrub-bubble']")).not.toBeNull();
+
+    // Interrupted drag: bubble clears and NO seek is committed (no stuck knob).
+    fireEvent.pointerCancel(slider);
+    expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
+    expect(onSeek).not.toHaveBeenCalled();
   });
 });
 
