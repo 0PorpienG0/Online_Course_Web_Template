@@ -247,6 +247,31 @@ describe("Scrubber — disabled state (SC5)", () => {
 });
 
 // ---------------------------------------------------------------------------
+// SC7 — Phone hit-area gate (D8).
+//
+// On a phone-width touch player the transparent <input> hit zone grows
+// vertically (@max-[480px]/player:h-5) so a thumb can grab the otherwise-4px
+// track. The container-query threshold itself is browser-only; here we just
+// assert the gate — the enlarge class is applied only when isTouch is true.
+// ---------------------------------------------------------------------------
+
+describe("Scrubber — phone hit-area gate (SC7)", () => {
+  const HIT = "@max-[480px]/player:h-5";
+
+  it("adds the enlarged hit-area class when isTouch=true", () => {
+    const ref = buildVideoRef({});
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} isTouch={true} />);
+    expect(screen.getByRole("slider", { name: "Seek" }).className).toContain(HIT);
+  });
+
+  it("omits the enlarged hit-area class when isTouch is false/omitted", () => {
+    const ref = buildVideoRef({});
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    expect(screen.getByRole("slider", { name: "Seek" }).className).not.toContain(HIT);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // SC6 — Cleanup: event listeners removed on unmount.
 // ---------------------------------------------------------------------------
 
