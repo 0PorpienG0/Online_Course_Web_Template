@@ -109,10 +109,20 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
       setDuration(isFinite(d) && !isNaN(d) ? d : 0);
     }
 
+    // Authoritative correction after a seek completes. The element may land
+    // slightly off the requested position (keyframe snap), so mirror its real
+    // currentTime here. Also refreshes the buffered range after the seek.
+    function onSeeked() {
+      if (!video) return;
+      setCurrentTime(video.currentTime);
+      setBufferedEnd(readBuffered());
+    }
+
     video.addEventListener("timeupdate", onTimeUpdate);
     video.addEventListener("progress", onProgress);
     video.addEventListener("loadedmetadata", onMetadata);
     video.addEventListener("durationchange", onDurationChange);
+    video.addEventListener("seeked", onSeeked);
 
     // Seed initial values from the element in case it already has metadata
     // (e.g. the component mounts after loadedmetadata already fired).
@@ -128,6 +138,7 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
       video.removeEventListener("progress", onProgress);
       video.removeEventListener("loadedmetadata", onMetadata);
       video.removeEventListener("durationchange", onDurationChange);
+      video.removeEventListener("seeked", onSeeked);
     };
   }, [videoRef]);
 
@@ -138,6 +149,10 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
   function commitSeek() {
     if (!isDragging) return;
     onSeek(dragValue);
+    // Optimistic update: hold the fill at the released position immediately so
+    // there is no one-frame snap-back to the stale React currentTime state while
+    // waiting for the next timeupdate (or the authoritative `seeked` event).
+    setCurrentTime(dragValue);
     setIsDragging(false);
   }
 
@@ -174,25 +189,40 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
           approved chrome puts it inline in the button row. It now lives in the
           isolated <TimeReadout> leaf (see time-readout.tsx) so the 4 Hz
           re-renders stay scoped without the readout sitting under the track. */}
-      <div className="relative h-1 w-full bg-white/[0.28] transition-[height] duration-150 group-hover/scrub:h-1.5">
+      <div
+        className={`relative h-1 w-full rounded-full bg-white/[0.28] transition-[height] duration-150 group-hover/scrub:h-1.5${
+          // Phone player has no hover state, so render the track at the hover
+          // size (6px) by default. Same isTouch + container-query gate as the
+          // hit area below, so visible size and touch target stay aligned.
+          isTouch ? " @max-[480px]/player:h-1.5" : ""
+        }`}
+      >
         {/* Buffered layer (behind played) */}
         <div
           data-testid="buffered-bar"
-          className="absolute inset-y-0 left-0 bg-white/40"
+          className="absolute inset-y-0 left-0 rounded-full bg-white/40"
           style={{ width: `${bufferedPct}%` }}
         />
 
         {/* Played progress layer — brand red (#ff3b30) */}
         <div
           data-testid="played-bar"
-          className="pointer-events-none absolute inset-y-0 left-0 bg-[#ff3b30]"
+          className="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-[#ff3b30]"
           style={{ width: `${playedPct}%` }}
         />
 
-        {/* Playhead knob — brand red, 13px round, sits at the played edge. */}
+        {/* Playhead knob — brand red, 13px round, sits at the played edge.
+            Grows to 17px on scrubber hover (mirrors the track's hover growth)
+            so the grab target reads bigger when the user reaches for it. On a
+            phone player (no hover) it renders at that 17px size by default —
+            same isTouch + container-query gate as the track and hit area. */}
         <div
           data-testid="scrub-knob"
-          className="pointer-events-none absolute top-1/2 h-[13px] w-[13px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ff3b30]"
+          className={`pointer-events-none absolute top-1/2 h-[13px] w-[13px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ff3b30] transition-[height,width] duration-150 group-hover/scrub:h-[17px] group-hover/scrub:w-[17px]${
+            isTouch
+              ? " @max-[480px]/player:h-[17px] @max-[480px]/player:w-[17px]"
+              : ""
+          }`}
           style={{ left: `${playedPct}%` }}
         />
 
@@ -202,7 +232,7 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
           <div
             data-testid="scrub-bubble"
             className="pointer-events-none absolute -translate-x-1/2 -translate-y-full rounded bg-black/80 px-1.5 py-0.5 text-xs text-white"
-            style={{ left: `${playedPct}%`, bottom: "calc(100% + 8px)" }}
+            style={{ left: `${playedPct}%`, bottom: "calc(100% + 4px)" }}
           >
             {formatTime(dragValue)}
           </div>

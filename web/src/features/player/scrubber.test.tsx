@@ -357,6 +357,64 @@ describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
 });
 
 // ---------------------------------------------------------------------------
+// SC9 — No jump-back on release + authoritative `seeked` correction.
+//
+// Bug: releasing a drag flipped the display source from dragValue back to the
+// React `currentTime` state, which is still the OLD position until the next
+// timeupdate — so the knob/fill briefly snapped back (e.g. 1:00) before jumping
+// to the released spot (4:00). The fix is two-part:
+//   1. commitSeek optimistically sets local currentTime to dragValue, so the
+//      fill stays put the instant the drag is released (no timeupdate needed).
+//   2. A `seeked` subscription then mirrors the element's authoritative landed
+//      position (which may differ from the request after a keyframe snap).
+// ---------------------------------------------------------------------------
+
+describe("Scrubber — no jump-back on release (SC9)", () => {
+  it("keeps the played fill at the released position immediately (no snap-back)", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 10 });
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    // Drag to 90 and release. onSeek is a stub (does not write currentTime), and
+    // NO timeupdate is dispatched — so the only thing that can hold the fill at
+    // the released spot is commitSeek's optimistic local update.
+    fireEvent.change(slider, { target: { value: "90" } });
+    fireEvent.pointerUp(slider);
+
+    // 90/120 = 75%. Pre-fix this read 8.33% (stale currentTime=10) for a frame.
+    const played = document.querySelector("[data-testid='played-bar']") as HTMLElement;
+    expect(played.style.width).toBe("75%");
+  });
+
+  it("corrects to the element's real position when 'seeked' fires", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 10 });
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    fireEvent.change(slider, { target: { value: "90" } });
+    fireEvent.pointerUp(slider);
+
+    // The element lands slightly off the request (keyframe snap) at 84.
+    (ref.current as HTMLVideoElement & { currentTime: number }).currentTime = 84;
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("seeked"));
+    });
+
+    // Bar now reflects the authoritative landed position (84/120 = 70%).
+    const played = document.querySelector("[data-testid='played-bar']") as HTMLElement;
+    expect(played.style.width).toBe("70%");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // SC5 — disabled prop disables the range input.
 // ---------------------------------------------------------------------------
 
@@ -394,6 +452,10 @@ describe("Scrubber — disabled state (SC5)", () => {
 
 describe("Scrubber — phone hit-area gate (SC7)", () => {
   const HIT = "@max-[480px]/player:h-5";
+  // On a phone player (no hover state) the VISIBLE track + knob render at the
+  // hover size by default — same container-query gate as the hit area above.
+  const TRACK_BIG = "@max-[480px]/player:h-1.5";
+  const KNOB_BIG = "@max-[480px]/player:h-[17px]";
 
   it("adds the enlarged hit-area class when isTouch=true", () => {
     const ref = buildVideoRef({});
@@ -405,6 +467,26 @@ describe("Scrubber — phone hit-area gate (SC7)", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
     expect(screen.getByRole("slider", { name: "Seek" }).className).not.toContain(HIT);
+  });
+
+  it("enlarges the visible track + knob to the hover size on a phone player (isTouch=true)", () => {
+    const ref = buildVideoRef({});
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} isTouch={true} />);
+    const track = document.querySelector("[data-testid='played-bar']")!
+      .parentElement as HTMLElement;
+    const knob = document.querySelector("[data-testid='scrub-knob']") as HTMLElement;
+    expect(track.className).toContain(TRACK_BIG);
+    expect(knob.className).toContain(KNOB_BIG);
+  });
+
+  it("omits the track + knob enlarge classes when isTouch is false/omitted", () => {
+    const ref = buildVideoRef({});
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    const track = document.querySelector("[data-testid='played-bar']")!
+      .parentElement as HTMLElement;
+    const knob = document.querySelector("[data-testid='scrub-knob']") as HTMLElement;
+    expect(track.className).not.toContain(TRACK_BIG);
+    expect(knob.className).not.toContain(KNOB_BIG);
   });
 });
 

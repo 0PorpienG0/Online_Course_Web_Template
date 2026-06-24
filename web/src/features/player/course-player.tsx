@@ -405,6 +405,10 @@ export function CoursePlayer({
   // D6: true while a fatal-NETWORK retry is in flight — reuses the reconnecting banner.
   const [hlsRecovering, setHlsRecovering] = useState(false);
 
+  // Tracks whether a BottomSheet is open (speed or settings). When true the
+  // control bar is force-pinned visible so the sheet has a visible host.
+  const [sheetOpen, setSheetOpen] = useState(false);
+
   // --- Speed state ---
   // playbackRate is sourced from the localStorage-backed store (above) so a
   // chosen speed persists across lessons/reloads. setPlaybackRate writes through
@@ -1149,28 +1153,35 @@ export function CoursePlayer({
 
   // Container class: pseudo-fullscreen swaps aspect-video for fixed inset-0.
   // Native fullscreen keeps the windowed class but strips the windowed chrome
-  // (border / rounded / shadow / aspect-ratio) via the CSS `:fullscreen`
-  // pseudo-class. Driving this from CSS rather than React state means it tracks
-  // the browser's actual fullscreen transition synchronously — no one-frame
-  // flash of the bordered frame, and no dependence on the hook's isFullscreen.
-  // Without this the 1px `border-border` is stretched to the screen edges and
-  // shows as a thin white frame around the video in fullscreen.
+  // (rounded corners + aspect-ratio) via the CSS `:fullscreen` pseudo-class.
+  // Driving this from CSS rather than React state means it tracks the browser's
+  // actual fullscreen transition synchronously — no one-frame flash of the
+  // rounded frame, and no dependence on the hook's isFullscreen. Without this
+  // the 12px `rounded-xl` corners are kept in fullscreen, leaving black wedges
+  // at the screen edges.
   //
   // The `:-webkit-full-screen` variants mirror the `:fullscreen` set for older
   // iPad (iPadOS 13–16.3), whose webkit-prefixed fullscreen does NOT match the
-  // unprefixed `:fullscreen` pseudo-class — without them iPad gets the white
-  // frame back. Both strips are CSS-only and thus real-browser-verified, not jsdom.
+  // unprefixed `:fullscreen` pseudo-class — without them iPad keeps the rounded
+  // corners. Both strips are CSS-only and thus real-browser-verified, not jsdom.
+  //
+  // `isolate` (isolation: isolate) forces a stacking context so WebKit actually
+  // clips the inner <video> to the rounded corners — without it Safari/iPadOS
+  // leaves the video's corners square, poking past the rounded frame.
+  // `outline-none` drops the focus ring on the tabIndex={0} container (mouse +
+  // keyboard); this is a mouse-driven player so the lost keyboard ring is OK.
   const containerClass = isPseudoFullscreen
     ? "fixed inset-0 z-50 h-screen w-screen overflow-hidden bg-black"
-    : "relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-black shadow-sm [&:fullscreen]:aspect-auto [&:fullscreen]:h-full [&:fullscreen]:w-full [&:fullscreen]:rounded-none [&:fullscreen]:border-0 [&:fullscreen]:shadow-none [&:-webkit-full-screen]:aspect-auto [&:-webkit-full-screen]:h-full [&:-webkit-full-screen]:w-full [&:-webkit-full-screen]:rounded-none [&:-webkit-full-screen]:border-0 [&:-webkit-full-screen]:shadow-none";
+    : "relative isolate aspect-video w-full overflow-hidden rounded-xl bg-black outline-none [&:fullscreen]:aspect-auto [&:fullscreen]:h-full [&:fullscreen]:w-full [&:fullscreen]:rounded-none [&:-webkit-full-screen]:aspect-auto [&:-webkit-full-screen]:h-full [&:-webkit-full-screen]:w-full [&:-webkit-full-screen]:rounded-none";
 
   // ControlBar wrapper visibility (decision D-UI-7 auto-hide).
-  // Decoupled from play state: a paused bar can hide too. Force visible only
-  // while the gate is pending (short-circuits timer state). When terminal: the
-  // bar is still in the DOM (tests query it) but at z-20, visually covered by
-  // the terminal overlay at z-30.
+  // Decoupled from play state: a paused bar can hide too. Force visible while
+  // the gate is pending (short-circuits timer state) OR while a BottomSheet is
+  // open (sheetOpen), so the auto-hide timer can't pull the bar out from behind
+  // an open sheet. When terminal: the bar is still in the DOM (tests query it)
+  // but at z-20, visually covered by the terminal overlay at z-30.
   const barVisible =
-    !showTerminalOverlay && (!canPlay || !controlsHiddenByTimer);
+    !showTerminalOverlay && (sheetOpen || !canPlay || !controlsHiddenByTimer);
 
   // Cursor-hide rides the same inactivity signal as the bar: when the chrome is
   // hidden by the auto-hide timer (playing + idle), hide the cursor too — both
@@ -1213,10 +1224,15 @@ export function CoursePlayer({
         onPointerDown={handlePointerActivity}
         onPointerLeave={handlePointerLeave}
       >
-        {/* The real <video> element — z-0 (base layer) */}
+        {/* The real <video> element — z-0 (base layer).
+            `rounded-xl` matches the container's radius so the video's own
+            corners coincide with the overflow-hidden clip instead of poking
+            past it — kills the 1px Chrome anti-alias seam on the rounded curve.
+            Safe in every fullscreen mode: the container stays bg-black there, so
+            a rounded video corner just reveals black-on-black (invisible). */}
         <video
           ref={videoRef}
-          className="h-full w-full"
+          className="h-full w-full rounded-xl"
           playsInline
           disablePictureInPicture
           controlsList="nodownload"
@@ -1293,6 +1309,7 @@ export function CoursePlayer({
             currentQuality={currentQuality}
             onQualityChange={handleQualityChange}
             activeQuality={activeQuality}
+            onSheetOpenChange={setSheetOpen}
           />
         </div>
 
