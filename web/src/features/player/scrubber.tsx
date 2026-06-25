@@ -190,7 +190,7 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
           isolated <TimeReadout> leaf (see time-readout.tsx) so the 4 Hz
           re-renders stay scoped without the readout sitting under the track. */}
       <div
-        className={`relative h-1 w-full rounded-full bg-white/[0.28] transition-[height] duration-150 group-hover/scrub:h-1.5${
+        className={`relative h-1 w-full rounded-full bg-white/[0.28] transition-[height] duration-150 group-hover/scrub:h-1.5 ${
           // Phone player has no hover state, so render the track at the hover
           // size (6px) by default. Same isTouch + container-query gate as the
           // hit area below, so visible size and touch target stay aligned.
@@ -218,7 +218,7 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
             same isTouch + container-query gate as the track and hit area. */}
         <div
           data-testid="scrub-knob"
-          className={`pointer-events-none absolute top-1/2 h-[13px] w-[13px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ff3b30] transition-[height,width] duration-150 group-hover/scrub:h-[17px] group-hover/scrub:w-[17px]${
+          className={`pointer-events-none absolute top-1/2 h-[13px] w-[13px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ff3b30] transition-[height,width] duration-150 group-hover/scrub:h-[17px] group-hover/scrub:w-[17px] ${
             isTouch
               ? " @max-[480px]/player:h-[17px] @max-[480px]/player:w-[17px]"
               : ""
@@ -266,7 +266,7 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
           // track and grown to ~20px tall (@max-[480px]/player:h-5) so a thumb can
           // grab it — the visible 4px rail/knob above are untouched. Centered via
           // top-1/2 + -translate-y-1/2 so the taller hit zone straddles the track.
-          className={`absolute left-0 top-1/2 h-full w-full -translate-y-1/2 cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed${
+          className={`absolute left-0 top-1/2 h-full w-full -translate-y-1/2 cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed ${
             isTouch ? " @max-[480px]/player:h-5" : ""
           }`}
         />
