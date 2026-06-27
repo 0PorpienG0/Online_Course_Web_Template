@@ -14,6 +14,10 @@
 //   SC4 — Changing the range input fires onSeek with the numeric value.
 //   SC5 — disabled prop disables the range input.
 //   SC6 — Cleans up event listeners on unmount.
+//   SC7 — Phone hit-area gate (D8).
+//   SC8 — Drag preview: no thrash + floating timestamp bubble (D2).
+//   SC9 — No jump-back on release + authoritative `seeked` correction.
+//   SC10 — Seek preview thumbnails (hover + drag).
 //
 // The "currentTime / duration" readout moved out of the Scrubber into the
 // isolated <TimeReadout> leaf (see time-readout.test.tsx).
@@ -21,7 +25,45 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, act, fireEvent } from "@testing-library/react";
 import React from "react";
-import { Scrubber } from "./scrubber";
+import { Scrubber, previewCardLeft } from "./scrubber";
+import type { ThumbnailFrame } from "./thumbnail-frame";
+
+// ---------------------------------------------------------------------------
+// FakeImage — controllable stand-in for window.Image used in SC10 tests.
+//
+// Matches the pattern from use-held-thumbnail.test.ts so both test suites
+// drive decode resolution the same way.
+// ---------------------------------------------------------------------------
+
+let scrubbingCreatedImages: FakeImageForScrubber[] = [];
+
+class FakeImageForScrubber {
+  src: string = "";
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  readonly resolveDecodeInternal: () => void;
+  readonly rejectDecodeInternal: (err?: Error) => void;
+
+  private readonly _decodePromise: Promise<void>;
+
+  constructor() {
+    let res!: () => void;
+    let rej!: (err?: Error) => void;
+    this._decodePromise = new Promise<void>((resolve, reject) => {
+      res = resolve;
+      rej = reject;
+    });
+    this.resolveDecodeInternal = res;
+    this.rejectDecodeInternal = (err?: Error) =>
+      rej(err ?? new Error("decode failed"));
+    scrubbingCreatedImages.push(this);
+  }
+
+  decode(): Promise<void> {
+    return this._decodePromise;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -491,6 +533,37 @@ describe("Scrubber — phone hit-area gate (SC7)", () => {
 });
 
 // ---------------------------------------------------------------------------
+// SC11 — Thumb-zeroing geometry guard.
+//
+// The hover bubble, knob, fill, and preview card all position in full-width
+// value/duration % space, while the native <input type="range"> insets its
+// usable track by half the thumb width on each end. On a long video that inset
+// is worth SECONDS, so a normal thumb makes the bubble/knob/card jump on
+// press-down and the committed seek land short of where the preview pointed.
+// The fix zeroes the (invisible) thumb so the browser maps clientX→value
+// linearly across the full width, unifying all the geometries.
+//
+// jsdom has no layout engine, so the alignment itself can't be exercised here —
+// the real proof is a manual long-video check. This is purely a regression
+// guard: it fails loudly if someone strips the thumb-zeroing rule and silently
+// resurrects the multi-second hover-vs-commit gap.
+// ---------------------------------------------------------------------------
+
+describe("Scrubber — thumb-zeroing geometry guard (SC11)", () => {
+  it("zeroes the native range thumb so clientX→value maps full-width", () => {
+    const ref = buildVideoRef({});
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    const { className } = screen.getByRole("slider", { name: "Seek" });
+    // -webkit needs appearance-none before width is honored.
+    expect(className).toContain("[&::-webkit-slider-thumb]:appearance-none");
+    expect(className).toContain("[&::-webkit-slider-thumb]:w-px");
+    // -moz needs border-0 too or Firefox keeps a default thumb border width.
+    expect(className).toContain("[&::-moz-range-thumb]:w-px");
+    expect(className).toContain("[&::-moz-range-thumb]:border-0");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // SC6 — Cleanup: event listeners removed on unmount.
 // ---------------------------------------------------------------------------
 
@@ -510,5 +583,467 @@ describe("Scrubber — cleanup (SC6)", () => {
     expect(() => {
       ref.current!.dispatchEvent(new Event("timeupdate"));
     }).not.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SC10 — Seek preview thumbnails (hover + drag).
+//
+// The Scrubber exposes an optional `thumbnailFor` prop: a resolver that maps
+// playback time → frame URL (or null). The Scrubber stays format-agnostic —
+// it never knows about Bunny, VTT, or sprites. When the prop is absent or the
+// resolver returns null the component fails soft: shows a timestamp-only card.
+//
+// Desktop hover: pointerMove on the track div updates hoverState via a
+// rAF-throttled update (coalesces rapid moves into ≤1 state update per frame).
+// Touch drag path: card rides the knob driven by isDragging / dragValue.
+// Dragging takes precedence over hover.
+//
+// jsdom stubs:
+//   getBoundingClientRect → { left:0, width:200 } so clientX / 200 = pct.
+//   requestAnimationFrame → synchronous so throttled update flushes in act().
+//   cancelAnimationFrame → no-op.
+// ---------------------------------------------------------------------------
+
+describe("Scrubber — seek preview thumbnails (SC10)", () => {
+  beforeEach(() => {
+    // Reset the FakeImage registry for each test.
+    scrubbingCreatedImages = [];
+    // Install FakeImage as the global Image constructor so useHeldThumbnail's
+    // decode() calls are controllable — tests resolve them explicitly inside act().
+    vi.stubGlobal("Image", FakeImageForScrubber);
+
+    // jsdom returns zeros for all layout measurements. Stub to give the track
+    // div a width of 200 so that clientX maps to a predictable percentage:
+    //   clientX=100 → pct=0.5, duration=120 → time=60s.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      width: 200,
+      top: 0,
+      right: 200,
+      bottom: 4,
+      height: 4,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    // Make rAF synchronous so the throttled hoverState update flushes within
+    // the act() call in each test, without needing fake timers.
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (_id: number) => {});
+  });
+
+  afterEach(() => {
+    // Restore global stubs (vi.restoreAllMocks in the outer afterEach handles
+    // the getBoundingClientRect spy; this handles the global stubs including Image).
+    vi.unstubAllGlobals();
+  });
+
+  /** Convenience: grab the track div (direct parent of played-bar). */
+  function getTrack(): HTMLElement {
+    return document.querySelector("[data-testid='played-bar']")!
+      .parentElement as HTMLElement;
+  }
+
+  // SC10-A — hover with a resolver that returns a ThumbnailFrame: CSS-cropped div and caption show.
+  it("SC10-A: shows scrub-thumb div with CSS crop and timestamp caption when thumbnailFor returns a frame", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    // Fixed frame with non-zero x/y so we can assert exact background-position math:
+    //   scale = 160/300; bgPos = -300*(160/300)px -337.5*(160/300)px = -160px -180px
+    //   bgSize = 6*300*(160/300)px  6*168.75*(160/300)px               = 960px 540px
+    const frame: ThumbnailFrame = {
+      url: "https://cdn.example.com/seek/_1.jpg",
+      x: 300, y: 337.5, w: 300, h: 168.75,
+    };
+    const thumbnailFor = (_t: number): ThumbnailFrame => frame;
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} thumbnailFor={thumbnailFor} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    // Hover at clientX=100 over width=200 → pct=0.5 → time=60s.
+    await act(async () => {
+      fireEvent.pointerMove(getTrack(), { clientX: 100 });
+    });
+
+    // useHeldThumbnail decodes the sheet before swapping — resolve FakeImage decode
+    // so the displayed frame updates and scrub-thumb becomes visible.
+    await act(async () => {
+      const img = scrubbingCreatedImages.find(
+        (i) => i.src === "https://cdn.example.com/seek/_1.jpg",
+      );
+      expect(img).toBeDefined();
+      img!.resolveDecodeInternal();
+    });
+
+    const thumb = document.querySelector("[data-testid='scrub-thumb']") as HTMLElement | null;
+    expect(thumb).not.toBeNull();
+    expect(thumb!.style.backgroundImage).toContain("seek/_1.jpg");
+    expect(thumb!.style.backgroundPosition).toBe("-160px -180px");
+    expect(thumb!.style.backgroundSize).toBe("960px 540px");
+
+    const bubble = document.querySelector("[data-testid='scrub-bubble']");
+    expect(bubble).not.toBeNull();
+    expect(bubble!.textContent).toContain("1:00");
+  });
+
+  // SC10-B — hover with no resolver: timestamp-only bubble, no img.
+  it("SC10-B: shows timestamp-only scrub-bubble (no img) when thumbnailFor is omitted", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    // No thumbnailFor prop — fail-soft path.
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    await act(async () => {
+      fireEvent.pointerMove(getTrack(), { clientX: 100 });
+    });
+
+    // No thumbnail img.
+    expect(document.querySelector("[data-testid='scrub-thumb']")).toBeNull();
+
+    // Timestamp bubble still shows.
+    const bubble = document.querySelector("[data-testid='scrub-bubble']");
+    expect(bubble).not.toBeNull();
+    expect(bubble!.textContent).toContain("1:00");
+  });
+
+  // SC10-C — hover with resolver returning null: timestamp-only bubble, no img.
+  it("SC10-C: shows timestamp-only scrub-bubble (no img) when thumbnailFor returns null", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    const thumbnailFor = (_t: number): ThumbnailFrame | null => null;
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} thumbnailFor={thumbnailFor} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    await act(async () => {
+      fireEvent.pointerMove(getTrack(), { clientX: 100 });
+    });
+
+    expect(document.querySelector("[data-testid='scrub-thumb']")).toBeNull();
+    const bubble = document.querySelector("[data-testid='scrub-bubble']");
+    expect(bubble).not.toBeNull();
+    expect(bubble!.textContent).toContain("1:00");
+  });
+
+  // SC10-D — pointer-leave clears the entire preview card.
+  it("SC10-D: pointer-leave clears the preview card (no bubble, no img)", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    const thumbnailFor = (_t: number): ThumbnailFrame => ({
+      url: "https://cdn.example.com/thumb.jpg",
+      x: 0, y: 0, w: 300, h: 168.75,
+    });
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} thumbnailFor={thumbnailFor} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    // Show the card.
+    await act(async () => {
+      fireEvent.pointerMove(getTrack(), { clientX: 100 });
+    });
+    expect(document.querySelector("[data-testid='scrub-bubble']")).not.toBeNull();
+
+    // Leave → card must disappear.
+    await act(async () => {
+      fireEvent.pointerLeave(getTrack());
+    });
+    expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
+    expect(document.querySelector("[data-testid='scrub-thumb']")).toBeNull();
+  });
+
+  // SC10-E — drag (touch path): card shows thumbnail + caption; release hides it.
+  it("SC10-E: drag shows thumbnail card with correct time; release hides card", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    const thumbnailFor = (t: number): ThumbnailFrame => ({
+      url: `https://cdn.example.com/frame-${Math.round(t)}.jpg`,
+      x: 0, y: 0, w: 300, h: 168.75,
+    });
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} thumbnailFor={thumbnailFor} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+
+    // Drag to 90s (simulates touch drag — no pointerMove on track needed).
+    await act(async () => {
+      fireEvent.change(slider, { target: { value: "90" } });
+    });
+
+    // The card wrapper and timestamp caption are immediately visible (activePreview !== null).
+    // scrub-thumb only appears after the FakeImage decode resolves — resolve it now.
+    await act(async () => {
+      const img = scrubbingCreatedImages.find((i) =>
+        i.src.includes("frame-90.jpg"),
+      );
+      expect(img).toBeDefined();
+      img!.resolveDecodeInternal();
+    });
+
+    const thumb = document.querySelector(
+      "[data-testid='scrub-thumb']",
+    ) as HTMLElement | null;
+    expect(thumb).not.toBeNull();
+    expect(thumb!.style.backgroundImage).toContain("frame-90.jpg");
+
+    const bubble = document.querySelector("[data-testid='scrub-bubble']");
+    expect(bubble).not.toBeNull();
+    // 90s → "1:30"
+    expect(bubble!.textContent).toContain("1:30");
+
+    // Release → card gone (active:false clears displayed).
+    fireEvent.pointerUp(slider);
+    expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
+    expect(document.querySelector("[data-testid='scrub-thumb']")).toBeNull();
+  });
+
+  // SC10-G — prefetchUrlsFor prop warms neighbor sheets via FakeImage.
+  it("SC10-G: prefetchUrlsFor prop causes neighbor sheets to be prefetched during hover", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    const frame: ThumbnailFrame = {
+      url: "https://cdn.example.com/seek/_1.jpg",
+      x: 0, y: 0, w: 300, h: 168.75,
+    };
+    const thumbnailFor = (_t: number): ThumbnailFrame => frame;
+    const neighborUrls = [
+      "https://cdn.example.com/seek/_0.jpg",
+      "https://cdn.example.com/seek/_2.jpg",
+    ];
+    const prefetchUrlsFor = (_t: number): string[] => neighborUrls;
+
+    render(
+      <Scrubber
+        videoRef={ref}
+        onSeek={vi.fn()}
+        thumbnailFor={thumbnailFor}
+        prefetchUrlsFor={prefetchUrlsFor}
+      />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    // Hover to activate the preview — this triggers prefetch via useHeldThumbnail.
+    await act(async () => {
+      fireEvent.pointerMove(getTrack(), { clientX: 100 });
+    });
+
+    // Both neighbor URLs must have warming Images in the registry.
+    const srcs = scrubbingCreatedImages.map((i) => i.src);
+    expect(srcs).toContain("https://cdn.example.com/seek/_0.jpg");
+    expect(srcs).toContain("https://cdn.example.com/seek/_2.jpg");
+
+    // Hovering again with the same URLs must NOT create duplicate Images (Set dedup).
+    const countAfter = scrubbingCreatedImages.filter(
+      (i) =>
+        i.src === "https://cdn.example.com/seek/_0.jpg" ||
+        i.src === "https://cdn.example.com/seek/_2.jpg",
+    ).length;
+    await act(async () => {
+      fireEvent.pointerMove(getTrack(), { clientX: 101 });
+    });
+    const countAfterSecondMove = scrubbingCreatedImages.filter(
+      (i) =>
+        i.src === "https://cdn.example.com/seek/_0.jpg" ||
+        i.src === "https://cdn.example.com/seek/_2.jpg",
+    ).length;
+    expect(countAfterSecondMove).toBe(countAfter);
+  });
+
+  // SC10-F — img src matches resolver output at two different hover positions.
+  it("SC10-F: img src correctly reflects the resolver output at each hover position", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    const thumbnailFor = (t: number): ThumbnailFrame => ({
+      url: `https://cdn.example.com/f-${Math.round(t)}.jpg`,
+      x: 0, y: 0, w: 300, h: 168.75,
+    });
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} thumbnailFor={thumbnailFor} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const track = getTrack();
+
+    // Hover at 50% (clientX=100, width=200, duration=120) → time=60.
+    await act(async () => {
+      fireEvent.pointerMove(track, { clientX: 100 });
+    });
+    // Resolve the decode for f-60.jpg so displayed updates.
+    await act(async () => {
+      const img = scrubbingCreatedImages.find((i) => i.src.includes("f-60.jpg"));
+      expect(img).toBeDefined();
+      img!.resolveDecodeInternal();
+    });
+    let thumb = document.querySelector(
+      "[data-testid='scrub-thumb']",
+    ) as HTMLElement;
+    expect(thumb.style.backgroundImage).toContain("f-60.jpg");
+
+    // Hover at 25% (clientX=50) → time=30. Different URL → new sheet → decode-then-swap.
+    await act(async () => {
+      fireEvent.pointerMove(track, { clientX: 50 });
+    });
+    // Resolve the decode for f-30.jpg; hold-last keeps showing f-60.jpg until swap.
+    await act(async () => {
+      const img = scrubbingCreatedImages.find((i) => i.src.includes("f-30.jpg"));
+      expect(img).toBeDefined();
+      img!.resolveDecodeInternal();
+    });
+    thumb = document.querySelector(
+      "[data-testid='scrub-thumb']",
+    ) as HTMLElement;
+    expect(thumb.style.backgroundImage).toContain("f-30.jpg");
+  });
+
+  // -------------------------------------------------------------------------
+  // SC10-I — Cold-start reserved skeleton (no layout jump when the image pops in).
+  //
+  // Geometry (w/h) is known synchronously from the resolver, but img.decode()
+  // is async. Before this fix a cold card showed the timestamp caption alone,
+  // then GREW when the decoded image arrived — a layout jump. Now the thumbnail
+  // box is reserved at its final size immediately (from requestedFrame.w/h) and
+  // a quiet skeleton fills it until the decoded crop hard-swaps in. Only the
+  // very first hover per sheet is "cold"; hold-last covers the rest.
+  // -------------------------------------------------------------------------
+
+  // SC10-I-1 — cold hover reserves the box + shows a skeleton; scrub-thumb absent until decode.
+  it("SC10-I-1: cold hover shows a reserved skeleton box (no scrub-thumb) before decode", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    const frame: ThumbnailFrame = {
+      url: "https://cdn.example.com/seek/_1.jpg",
+      x: 0, y: 0, w: 300, h: 168.75,
+    };
+    const thumbnailFor = (_t: number): ThumbnailFrame => frame;
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} thumbnailFor={thumbnailFor} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    // Hover but do NOT resolve the FakeImage decode → displayed stays null (cold).
+    await act(async () => {
+      fireEvent.pointerMove(getTrack(), { clientX: 100 });
+    });
+
+    // Skeleton present, decoded image absent.
+    expect(
+      document.querySelector("[data-testid='scrub-thumb-skeleton']"),
+    ).not.toBeNull();
+    expect(document.querySelector("[data-testid='scrub-thumb']")).toBeNull();
+
+    // Box reserved at the final size: h = 168.75 × (160/300) = 90px.
+    const box = document.querySelector(
+      "[data-testid='scrub-thumb-box']",
+    ) as HTMLElement | null;
+    expect(box).not.toBeNull();
+    expect(box!.style.height).toBe("90px");
+
+    // Timestamp caption still shows beneath the reserved box.
+    expect(
+      document.querySelector("[data-testid='scrub-bubble']")!.textContent,
+    ).toContain("1:00");
+  });
+
+  // SC10-I-2 — box height is identical before and after decode (the no-jump guarantee).
+  it("SC10-I-2: reserved box keeps the same height when the decoded image swaps in", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    const frame: ThumbnailFrame = {
+      url: "https://cdn.example.com/seek/_1.jpg",
+      x: 0, y: 0, w: 300, h: 168.75,
+    };
+    const thumbnailFor = (_t: number): ThumbnailFrame => frame;
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} thumbnailFor={thumbnailFor} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    await act(async () => {
+      fireEvent.pointerMove(getTrack(), { clientX: 100 });
+    });
+    const heightBefore = (
+      document.querySelector("[data-testid='scrub-thumb-box']") as HTMLElement
+    ).style.height;
+
+    // Resolve decode → decoded crop swaps in.
+    await act(async () => {
+      const img = scrubbingCreatedImages.find((i) => i.src === frame.url);
+      expect(img).toBeDefined();
+      img!.resolveDecodeInternal();
+    });
+
+    const heightAfter = (
+      document.querySelector("[data-testid='scrub-thumb-box']") as HTMLElement
+    ).style.height;
+    expect(heightAfter).toBe(heightBefore);
+
+    // Hard swap: skeleton gone, decoded crop shown.
+    expect(
+      document.querySelector("[data-testid='scrub-thumb-skeleton']"),
+    ).toBeNull();
+    expect(document.querySelector("[data-testid='scrub-thumb']")).not.toBeNull();
+  });
+
+  // SC10-I-3 — fail-soft: no frame available → no box, no skeleton (timestamp-only).
+  it("SC10-I-3: renders no skeleton box when thumbnailFor returns null", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    const thumbnailFor = (_t: number): ThumbnailFrame | null => null;
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} thumbnailFor={thumbnailFor} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    await act(async () => {
+      fireEvent.pointerMove(getTrack(), { clientX: 100 });
+    });
+
+    expect(document.querySelector("[data-testid='scrub-thumb-box']")).toBeNull();
+    expect(
+      document.querySelector("[data-testid='scrub-thumb-skeleton']"),
+    ).toBeNull();
+    expect(document.querySelector("[data-testid='scrub-bubble']")).not.toBeNull();
+  });
+
+});
+
+// ---------------------------------------------------------------------------
+// SC10-H — Edge clamping (YouTube-style).
+//
+// The preview card is centered via -translate-x-1/2, so a bare `left: pct%`
+// lets it hang half off-frame near the track ends. previewCardLeft() wraps the
+// percentage in a CSS clamp() so the card's edge pins to the track end instead.
+//
+// Tested as a pure string (not via the rendered DOM) because jsdom's CSS parser
+// drops clamp() from the `left` property — style.left reads back as '' there,
+// though the value applies correctly in a real browser.
+// ---------------------------------------------------------------------------
+
+describe("Scrubber — preview card edge clamping (SC10-H)", () => {
+  it("pins the left edge to the track start at pct=0 (no off-frame overflow)", () => {
+    expect(previewCardLeft(0)).toBe("clamp(80px, 0%, calc(100% - 80px))");
+  });
+
+  it("pins the right edge to the track end at pct=100", () => {
+    expect(previewCardLeft(100)).toBe("clamp(80px, 100%, calc(100% - 80px))");
+  });
+
+  it("follows the cursor unclamped in the middle of the track", () => {
+    // Mid-track the clamp is a pass-through: 50% sits between the 80px bounds,
+    // so the card tracks the pointer exactly as before.
+    expect(previewCardLeft(50)).toBe("clamp(80px, 50%, calc(100% - 80px))");
   });
 });

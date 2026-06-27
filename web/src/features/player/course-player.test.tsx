@@ -70,7 +70,29 @@ vi.mock("@/features/video-protect/controller", () => ({
 // ---------------------------------------------------------------------------
 
 vi.mock("@/features/video-protect/token-ref", () => ({
+  // createTokenRef is no longer imported by CoursePlayer (it now lifts the token
+  // cell to a useRef), but the mock is kept harmlessly in case other mocked
+  // collaborators reference it.
   createTokenRef: vi.fn(() => ({ current: null })),
+  // appendToken IS imported and called directly by CoursePlayer's warm-on-ready
+  // effect (course-player.tsx). Stub it as a passthrough so that path never
+  // throws if a test drives loadedmetadata after the mint seeds hlsUrl.
+  appendToken: vi.fn((url: string) => url),
+}));
+
+// ---------------------------------------------------------------------------
+// Mock: use-thumbnail-track
+//
+// useThumbnailTrack imports appendToken from @/features/video-protect/token-ref.
+// We mock the hook entirely rather than let the real one run: its own behaviour
+// is covered by use-thumbnail-track.test.ts, and here we only need a stable
+// no-op resolver so CoursePlayer can pass it down to ControlBar without side
+// effects (no Image() warming, no token reads).
+// ---------------------------------------------------------------------------
+
+vi.mock("./use-thumbnail-track", () => ({
+  useThumbnailTrack: vi.fn(() => () => null),
+  useThumbnailPrefetch: vi.fn(() => () => []),
 }));
 
 // ---------------------------------------------------------------------------

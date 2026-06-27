@@ -61,6 +61,7 @@ import { Scrubber } from "./scrubber";
 import { TimeReadout } from "./time-readout";
 import { VolumeGlyph } from "./volume-glyph";
 import { BottomSheet } from "./bottom-sheet";
+import type { ThumbnailFrame } from "./thumbnail-frame";
 
 // ---------------------------------------------------------------------------
 // Icons — inline SVGs traced 1:1 from the approved mockup
@@ -259,6 +260,19 @@ export interface ControlBarProps {
    * never fires on the popover path.
    */
   onSheetOpenChange?: (open: boolean) => void;
+  /**
+   * Resolves a playback time (seconds) to a ThumbnailFrame crop descriptor, or
+   * null when unavailable. Passed straight through to <Scrubber>; supplied by
+   * CoursePlayer's useThumbnailTrack hook. Optional + fail-soft: when absent
+   * or returning null the Scrubber falls back to a timestamp-only tooltip.
+   */
+  thumbnailFor?: (time: number) => ThumbnailFrame | null;
+  /**
+   * Returns token-signed neighbor sprite-sheet URLs to prefetch for a given
+   * playback time. Passed straight through to <Scrubber>; supplied by
+   * CoursePlayer's useThumbnailPrefetch hook. Optional + fail-soft.
+   */
+  prefetchUrlsFor?: (time: number) => string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -415,6 +429,8 @@ export function ControlBar({
   onQualityChange,
   activeQuality,
   onSheetOpenChange,
+  thumbnailFor,
+  prefetchUrlsFor,
 }: ControlBarProps): React.JSX.Element {
   // Speed panel open/closed state — local UI state only.
   const [speedOpen, setSpeedOpen] = useState(false);
@@ -601,7 +617,7 @@ export function ControlBar({
   return (
     <div className="flex w-full flex-col gap-1.5 bg-gradient-to-t from-black/[0.78] via-black/40 to-transparent px-3 pb-2 pt-6">
       {/* ---- Row 1: full-width scrubber ---- */}
-      <Scrubber videoRef={videoRef} onSeek={controls.seek} disabled={!canPlay} isTouch={isTouch} />
+      <Scrubber videoRef={videoRef} onSeek={controls.seek} disabled={!canPlay} isTouch={isTouch} thumbnailFor={thumbnailFor} prefetchUrlsFor={prefetchUrlsFor} />
 
       {/* ---- Row 2: transport + controls (40px tall, 6px gaps — per mockup) ----
           Transport order (decision D-UI): play · back-5s · forward-5s. */}
