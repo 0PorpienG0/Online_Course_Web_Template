@@ -273,6 +273,14 @@ export interface ControlBarProps {
    * CoursePlayer's useThumbnailPrefetch hook. Optional + fail-soft.
    */
   prefetchUrlsFor?: (time: number) => string[];
+  /**
+   * Suppress-the-center-▶ signal from the Scrubber. Passed straight through;
+   * CoursePlayer lifts it into state and feeds it to <CenterControls> so the
+   * center play button is hidden for the whole scrub gesture (pause-on-scrub
+   * flips the play mirror to paused mid-drag, which would otherwise pop the
+   * button up over the thumbnail preview). Optional + fail-soft.
+   */
+  onScrubbingChange?: (scrubbing: boolean) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -431,7 +439,16 @@ export function ControlBar({
   onSheetOpenChange,
   thumbnailFor,
   prefetchUrlsFor,
+  onScrubbingChange,
 }: ControlBarProps): React.JSX.Element {
+  // Readout-follows-the-drag: the Scrubber lifts its live drag value here so the
+  // TimeReadout's left value tracks the drag (the floating bubble alone would
+  // disagree with the stale bar readout and read as a bug). null = no scrub in
+  // progress → TimeReadout falls back to the video-driven currentTime. The bar
+  // re-renders per drag tick during a (bounded) gesture only; the WatermarkOverlay
+  // is a sibling under CoursePlayer and is unaffected, and D6's no-4Hz-rerender
+  // rule is about continuous playback, not gestures.
+  const [scrubPreview, setScrubPreview] = useState<number | null>(null);
   // Speed panel open/closed state — local UI state only.
   const [speedOpen, setSpeedOpen] = useState(false);
   // Settings gear menu: which panel is showing. "root" is the top-level list;
@@ -617,7 +634,7 @@ export function ControlBar({
   return (
     <div className="flex w-full flex-col gap-1.5 bg-gradient-to-t from-black/[0.78] via-black/40 to-transparent px-3 pb-2 pt-6">
       {/* ---- Row 1: full-width scrubber ---- */}
-      <Scrubber videoRef={videoRef} onSeek={controls.seek} disabled={!canPlay} isTouch={isTouch} thumbnailFor={thumbnailFor} prefetchUrlsFor={prefetchUrlsFor} />
+      <Scrubber videoRef={videoRef} onSeek={controls.seek} onScrubPause={controls.pause} onScrubResume={controls.play} onScrubPreview={setScrubPreview} onScrubbingChange={onScrubbingChange} disabled={!canPlay} isTouch={isTouch} thumbnailFor={thumbnailFor} prefetchUrlsFor={prefetchUrlsFor} />
 
       {/* ---- Row 2: transport + controls (40px tall, 6px gaps — per mockup) ----
           Transport order (decision D-UI): play · back-5s · forward-5s. */}
@@ -683,7 +700,7 @@ export function ControlBar({
 
         {/* ---- Time readout (inline, per mockup) ----
             Isolated subscriber leaf (D6): only this span re-renders at 4 Hz. */}
-        <TimeReadout videoRef={videoRef} />
+        <TimeReadout videoRef={videoRef} previewTime={scrubPreview} />
 
         {/* ---- Spacer ---- */}
         <span className="ml-auto" />

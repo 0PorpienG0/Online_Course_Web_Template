@@ -92,6 +92,8 @@ function renderBar(opts: {
   thumbnailFor?: (time: number) => ThumbnailFrame | null;
   /** Passed straight through to <Scrubber> alongside thumbnailFor. */
   prefetchUrlsFor?: (time: number) => string[];
+  /** Passed straight through to <Scrubber> for the CB14 scrubbing-signal assertion. */
+  onScrubbingChange?: (scrubbing: boolean) => void;
 } = {}) {
   const controls = buildControls(opts.controls);
   const isTouch = opts.isTouch ?? false;
@@ -110,6 +112,7 @@ function renderBar(opts: {
   const onSheetOpenChange = opts.onSheetOpenChange;
   const thumbnailFor = opts.thumbnailFor;
   const prefetchUrlsFor = opts.prefetchUrlsFor;
+  const onScrubbingChange = opts.onScrubbingChange;
   const videoRef = buildVideoRef();
 
   const { rerender, ...rest } = render(
@@ -132,6 +135,7 @@ function renderBar(opts: {
       onSheetOpenChange={onSheetOpenChange}
       thumbnailFor={thumbnailFor}
       prefetchUrlsFor={prefetchUrlsFor}
+      onScrubbingChange={onScrubbingChange}
     />,
   );
 
@@ -1117,5 +1121,31 @@ describe("ControlBar — thumbnailFor wired to Scrubber (CB13)", () => {
     ) as HTMLElement | null;
     expect(thumb).not.toBeNull();
     expect(thumb!.style.backgroundImage).toContain("frame-90.jpg");
+  });
+});
+
+// ===========================================================================
+// CB14 — onScrubbingChange prop is wired from ControlBar through to Scrubber.
+//
+// Verifies the pass-through: a pointer drag on the Seek slider surfaces the
+// Scrubber's scrubbing signal back out through ControlBar to CoursePlayer (which
+// uses it to suppress the center ▶). The Scrubber's own emission contract is
+// covered by scrubber.test.tsx SC15 — here we only prove the wiring reaches it.
+// ===========================================================================
+
+describe("ControlBar — onScrubbingChange wired to Scrubber (CB14)", () => {
+  it("a pointer drag emits the scrubbing signal supplied to ControlBar", async () => {
+    const onScrubbingChange = vi.fn();
+    const { videoRef } = renderBar({ canPlay: true, onScrubbingChange });
+
+    await act(async () => {
+      videoRef.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    fireEvent.pointerDown(slider);
+    fireEvent.change(slider, { target: { value: "90" } });
+
+    expect(onScrubbingChange).toHaveBeenCalledWith(true);
   });
 });
