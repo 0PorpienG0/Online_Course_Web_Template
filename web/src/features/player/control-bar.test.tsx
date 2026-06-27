@@ -16,11 +16,12 @@
 //   CB5 — Fullscreen button: label and click.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 import React from "react";
 import { ControlBar, type QualityLevel } from "./control-bar";
 import type { PlayerControlsState, PlayerControls } from "./use-player-controls";
 import type { UseFullscreenResult } from "./use-fullscreen";
+import type { ThumbnailFrame } from "./thumbnail-frame";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -87,6 +88,10 @@ function renderBar(opts: {
   onQualityChange?: (level: number) => void;
   activeQuality?: number;
   onSheetOpenChange?: (open: boolean) => void;
+  /** Passed straight through to <Scrubber> for CB13 wiring assertion. */
+  thumbnailFor?: (time: number) => ThumbnailFrame | null;
+  /** Passed straight through to <Scrubber> alongside thumbnailFor. */
+  prefetchUrlsFor?: (time: number) => string[];
 } = {}) {
   const controls = buildControls(opts.controls);
   const isTouch = opts.isTouch ?? false;
@@ -103,6 +108,8 @@ function renderBar(opts: {
   const onQualityChange = opts.onQualityChange ?? vi.fn();
   const activeQuality = opts.activeQuality ?? -1;
   const onSheetOpenChange = opts.onSheetOpenChange;
+  const thumbnailFor = opts.thumbnailFor;
+  const prefetchUrlsFor = opts.prefetchUrlsFor;
   const videoRef = buildVideoRef();
 
   const { rerender, ...rest } = render(
@@ -123,6 +130,8 @@ function renderBar(opts: {
       onQualityChange={onQualityChange}
       activeQuality={activeQuality}
       onSheetOpenChange={onSheetOpenChange}
+      thumbnailFor={thumbnailFor}
+      prefetchUrlsFor={prefetchUrlsFor}
     />,
   );
 
@@ -1001,5 +1010,112 @@ describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     // Keyboard shortcuts row IS present (popover path keeps it)
     expect(screen.getByText("Keyboard shortcuts")).toBeInTheDocument();
+  });
+});
+
+// ===========================================================================
+// CB13 — thumbnailFor prop is wired from ControlBar through to Scrubber
+//
+// Verifies end-to-end wiring: a thumbnailFor resolver supplied to ControlBar
+// reaches the Scrubber and surfaces a scrub-thumb image during a drag. Mirrors
+// the SC10-E drag technique from scrubber.test.tsx so no pointer-hover setup
+// is needed — fireEvent.change drives dragValue directly.
+// ===========================================================================
+
+// FakeImage for CB13 — same controllable pattern as use-held-thumbnail.test.ts.
+let cb13CreatedImages: CB13FakeImage[] = [];
+
+class CB13FakeImage {
+  src: string = "";
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  readonly resolveDecodeInternal: () => void;
+  private readonly _decodePromise: Promise<void>;
+
+  constructor() {
+    let res!: () => void;
+    this._decodePromise = new Promise<void>((resolve) => { res = resolve; });
+    this.resolveDecodeInternal = res;
+    cb13CreatedImages.push(this);
+  }
+
+  decode(): Promise<void> {
+    return this._decodePromise;
+  }
+}
+
+describe("ControlBar — thumbnailFor wired to Scrubber (CB13)", () => {
+  beforeEach(() => {
+    cb13CreatedImages = [];
+    // Install FakeImage so useHeldThumbnail's decode() is controllable.
+    vi.stubGlobal("Image", CB13FakeImage);
+
+    // Stub layout so the Scrubber's track-dimension reads are non-zero. Only
+    // needed for pointer-hover paths (SC10-A/F), but included here to match
+    // the SC10 setup pattern and prevent unexpected zeros on any internal call.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      width: 200,
+      top: 0,
+      right: 200,
+      bottom: 4,
+      height: 4,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+    // Make rAF synchronous so any rAF-throttled hoverState updates flush
+    // inside act() without requiring fake timers.
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (_id: number) => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("a thumbnailFor resolver supplied to ControlBar reaches the Scrubber (drag shows scrub-thumb)", async () => {
+    const thumbnailFor = (t: number): ThumbnailFrame => ({
+      url: `https://cdn.example.com/seek/frame-${Math.round(t)}.jpg`,
+      x: 0,
+      y: 0,
+      w: 300,
+      h: 168.75,
+    });
+
+    // canPlay=true so the Scrubber is enabled and responds to drags.
+    const { videoRef } = renderBar({ canPlay: true, thumbnailFor });
+
+    // Fire loadedmetadata so the Scrubber learns the video duration (120s),
+    // which it needs to compute thumbnail time from the dragged slider value.
+    await act(async () => {
+      videoRef.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    // Drag the Seek slider to 90s. The Scrubber goes into drag mode, calls
+    // thumbnailFor(90), and useHeldThumbnail begins decoding the sheet.
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    await act(async () => {
+      fireEvent.change(slider, { target: { value: "90" } });
+    });
+
+    // Resolve the FakeImage decode so displayed updates and scrub-thumb appears.
+    await act(async () => {
+      const img = cb13CreatedImages.find((i) =>
+        i.src.includes("frame-90.jpg"),
+      );
+      expect(img).toBeDefined();
+      img!.resolveDecodeInternal();
+    });
+
+    const thumb = document.querySelector(
+      "[data-testid='scrub-thumb']",
+    ) as HTMLElement | null;
+    expect(thumb).not.toBeNull();
+    expect(thumb!.style.backgroundImage).toContain("frame-90.jpg");
   });
 });

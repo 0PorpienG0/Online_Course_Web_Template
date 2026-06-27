@@ -26,10 +26,61 @@
 //   during a drag). To avoid seek-thrash (dozens of video.currentTime writes
 //   per drag), onChange only updates local dragValue state; the single real
 //   onSeek call fires on pointer/key/touch release.
+//
+// Seek-preview thumbnails (subtask 3):
+//   The Scrubber accepts an optional `thumbnailFor` resolver that maps a
+//   playback time to a ThumbnailFrame crop descriptor (or null). The Scrubber
+//   is fully format-agnostic — it never knows about Bunny, VTT, or sprite sheets.
+//   Desktop hover is rAF-throttled via a cancel-and-reschedule pattern: each
+//   pointermove cancels the previous rAF and schedules a fresh one, so many
+//   rapid moves coalesce into at most one setState per animation frame. The
+//   same unified preview card serves both desktop hover and touch drag (drag
+//   takes precedence). When `thumbnailFor` is absent or returns null the card
+//   shows only the timestamp (fail-soft — matches the old scrub-bubble).
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type React from "react";
 import { formatTime } from "./format-time";
+import type { ThumbnailFrame } from "./thumbnail-frame";
+import { useHeldThumbnail } from "./use-held-thumbnail";
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+/**
+ * Half the preview card's width in px. The thumbnail box is a fixed `w-40`
+ * (160px), so its half-width is 80px. Used to clamp the card's `left` so it
+ * never overflows past the track edges (YouTube-style edge behaviour): the card
+ * is centered via `-translate-x-1/2`, so clamping `left` to
+ * `[PREVIEW_HALF_W, 100% − PREVIEW_HALF_W]` keeps the card's left/right edge
+ * pinned to the track end at the extremes instead of hanging half off-frame.
+ *
+ * The track itself is inset 12px (the control bar's `px-3`) from the player
+ * frame, so the clamped card sits a small, even gutter in from the edge — no
+ * extra margin constant needed. The timestamp-only fail-soft card (no sprite)
+ * is narrower than 160px, so this over-clamps it slightly; that's cosmetic and
+ * only shows when sprites fail to load.
+ */
+const PREVIEW_HALF_W = 80;
+
+/**
+ * CSS `left` value for the preview card at a given track fraction.
+ *
+ * `pct` is in percentage units (0–100) — the card's raw position along the
+ * track. Wrapping it in `clamp(PREVIEW_HALF_W, pct%, 100% − PREVIEW_HALF_W)`
+ * keeps the centered card (`-translate-x-1/2`) from overflowing past either
+ * track edge: at the extremes its edge pins to the track end instead. The
+ * browser resolves `100%` and the `clamp` at paint time, so no runtime width
+ * measurement is needed and it is SSR-safe.
+ *
+ * Exported (and unit-tested directly) because jsdom's CSS parser drops
+ * `clamp()` from the `left` property, so the value can't be asserted via the
+ * rendered DOM — only as a pure string.
+ */
+export function previewCardLeft(pct: number): string {
+  return `clamp(${PREVIEW_HALF_W}px, ${pct}%, calc(100% - ${PREVIEW_HALF_W}px))`;
+}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -49,6 +100,21 @@ export interface ScrubberProps {
    * window keeps the precise 4px target. SSR/default false.
    */
   isTouch?: boolean;
+  /**
+   * Resolves a playback time (seconds) to a ThumbnailFrame crop descriptor, or
+   * null when no frame is available. Supplied by CoursePlayer's useThumbnailTrack
+   * hook. When omitted, or when it returns null, the Scrubber shows only the
+   * timestamp bubble it already has (fail-soft). The Scrubber stays
+   * format-agnostic — it never knows about Bunny, VTT, or sprites.
+   */
+  thumbnailFor?: (time: number) => ThumbnailFrame | null;
+  /**
+   * Returns the token-signed neighbor sprite-sheet URLs to prefetch for a given
+   * playback time. Supplied by CoursePlayer's useThumbnailPrefetch hook.
+   * Optional and fail-soft: when absent the Scrubber skips prefetching.
+   * Mirrors the shape of thumbnailFor — same optional/fail-soft contract.
+   */
+  prefetchUrlsFor?: (time: number) => string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -60,7 +126,14 @@ export interface ScrubberProps {
  * Isolated from the rest of the player to limit 4×/sec re-renders to this
  * subtree only (decision D6).
  */
-export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }: ScrubberProps) {
+export function Scrubber({
+  videoRef,
+  onSeek,
+  disabled = false,
+  isTouch = false,
+  thumbnailFor,
+  prefetchUrlsFor,
+}: ScrubberProps) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
@@ -68,6 +141,30 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
   // D2 — commit-on-release drag state.
   const [dragValue, setDragValue] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+
+  // ---------------------------------------------------------------------------
+  // Desktop hover state for seek-preview thumbnails.
+  //   pct  — 0…1 fraction along the track (NOT a percentage).
+  //   time — resolved playback time in seconds.
+  // Null when the pointer is not over the track.
+  // ---------------------------------------------------------------------------
+  const [hoverState, setHoverState] = useState<{ pct: number; time: number } | null>(null);
+
+  // rAF-throttle refs.
+  //   pendingHoverRef — latest computed hover value waiting to be flushed to
+  //                     state; updated on every pointermove.
+  //   rafIdRef        — id of the currently scheduled rAF (null = none pending).
+  //                     Used to cancel-and-reschedule on each move, and to
+  //                     cancel on pointer-leave / unmount.
+  //
+  // cancel-and-reschedule throttle: each pointermove cancels the previous rAF
+  // and schedules a fresh one. Many rapid moves in one frame collapse into a
+  // single setState, because only the last scheduled rAF fires — the rest are
+  // cancelled before they can run. The callback reads pendingHoverRef (always
+  // the most recent value) so no intermediate positions are ever lost in the
+  // sense that matters: the final resting position is always correct.
+  const pendingHoverRef = useRef<{ pct: number; time: number } | null>(null);
+  const rafIdRef = useRef<number | null>(null);
 
   // ---------------------------------------------------------------------------
   // Subscribe to video element events. Reads videoRef.current at mount; the
@@ -142,6 +239,17 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
     };
   }, [videoRef]);
 
+  // Cancel any in-flight rAF on unmount to prevent stale state updates after
+  // the component tree has been torn down.
+  useEffect(() => {
+    return () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+  }, []); // empty deps: cleanup only on unmount
+
   // ---------------------------------------------------------------------------
   // D2 — Release handlers: commit the drag value as a single real seek.
   // ---------------------------------------------------------------------------
@@ -165,6 +273,49 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
   }
 
   // ---------------------------------------------------------------------------
+  // Hover handlers — desktop seek-preview thumbnails.
+  //
+  // rAF throttle (cancel-and-reschedule):
+  //   On each pointermove we (1) stash the latest pct/time into pendingHoverRef
+  //   and (2) cancel the old rAF (if any) then schedule a fresh one. When the
+  //   rAF fires it reads pendingHoverRef — always the most recent value — and
+  //   flushes it to hoverState. If N events arrive in one frame, N-1 rAFs are
+  //   cancelled and only one setState runs. This matches the YouTube-style
+  //   "smooth but not spammy" update rate.
+  //
+  // Guard: skip when duration is zero (metadata not yet loaded) or disabled.
+  // ---------------------------------------------------------------------------
+
+  function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (duration <= 0 || disabled) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const rawPct = (e.clientX - rect.left) / rect.width;
+    const pct = Math.max(0, Math.min(1, rawPct));
+    pendingHoverRef.current = { pct, time: pct * duration };
+
+    // Cancel any rAF already in the queue and schedule a fresh one so the
+    // most-recent pointer position is always what gets committed to state.
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+    }
+    rafIdRef.current = requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      setHoverState(pendingHoverRef.current);
+    });
+  }
+
+  function handlePointerLeave() {
+    // Cancel any pending rAF so a stale hover value does not appear after
+    // the pointer has already left the track.
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    pendingHoverRef.current = null;
+    setHoverState(null);
+  }
+
+  // ---------------------------------------------------------------------------
   // Derived percentages for the visual layers.
   // While dragging, drive layers from dragValue so the knob/fill follow the
   // thumb and do not snap back to live currentTime on the next 4 Hz tick.
@@ -174,6 +325,63 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
   const displayTime = isDragging ? dragValue : currentTime;
   const playedPct = duration > 0 ? (displayTime / duration) * 100 : 0;
   const bufferedPct = duration > 0 ? (bufferedEnd / duration) * 100 : 0;
+
+  // ---------------------------------------------------------------------------
+  // Preview card: active position (dragging or hovering).
+  //
+  // Dragging takes precedence over hover — touch devices have no hover and the
+  // card rides the knob during a drag. `pct` is in [0, 100] (percentage units)
+  // so it can be used directly in the `left` style alongside playedPct.
+  // ---------------------------------------------------------------------------
+
+  const activePreview: { pct: number; time: number } | null = isDragging
+    ? { pct: playedPct, time: dragValue }
+    : hoverState !== null
+      ? { pct: hoverState.pct * 100, time: hoverState.time }
+      : null;
+
+  // Hold-last thumbnail: never blanks mid-gesture; decodes new sprite sheets before
+  // swapping, eliminating the one-frame black flicker on sheet boundaries.
+  // requestedFrame is the live resolver output; displayed is what actually paints.
+  const requestedFrame: ThumbnailFrame | null =
+    activePreview !== null && thumbnailFor !== undefined
+      ? thumbnailFor(activePreview.time)
+      : null;
+  // Separate primitive so the prefetch expression reads only a stable scalar.
+  const activePreviewTime = activePreview !== null ? activePreview.time : undefined;
+  // Prefetch URL array — recomputed plainly each render. Not memoized: the
+  // React Compiler lint pass (react-hooks/preserve-manual-memoization) refuses
+  // to preserve a manual useMemo here, and memoization is unnecessary anyway.
+  // useHeldThumbnail's prefetch effect dedups every URL through warmedUrlsRef
+  // (a Set), so re-running it with a fresh array identity is an idempotent no-op
+  // loop over at most two strings — the token is stable within a single gesture.
+  const prefetchUrls =
+    activePreviewTime !== undefined && prefetchUrlsFor
+      ? prefetchUrlsFor(activePreviewTime)
+      : [];
+  const displayed = useHeldThumbnail({
+    active: activePreview !== null,
+    frame: requestedFrame,
+    prefetchUrls,
+  });
+  // Scale factor: map native tile width (e.g. 300 px) down to display width (160px = w-40).
+  const scale = displayed !== null ? 160 / displayed.w : 1;
+
+  // ---------------------------------------------------------------------------
+  // Cold-start reserved box (no layout jump).
+  //
+  // Geometry is synchronous: requestedFrame.w/h are known the instant a frame is
+  // expected, long before img.decode() resolves and `displayed` becomes non-null.
+  // So we reserve the thumbnail box at its final size from whichever frame is
+  // available (displayed preferred — it shares the same constant tile dims as
+  // requestedFrame, so the size is identical either way) and fill it with a quiet
+  // skeleton until the decoded crop hard-swaps in. The card never resizes when
+  // the image pops in. The box is keyed on requestedFrame (not displayed) so it
+  // appears immediately on a cold hover.
+  // ---------------------------------------------------------------------------
+  const boxFrame = displayed ?? requestedFrame;
+  const boxHeight =
+    boxFrame !== null ? `${boxFrame.h * (160 / boxFrame.w)}px` : "0px";
 
   // ---------------------------------------------------------------------------
   // Render
@@ -188,7 +396,11 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
           NOTE: the "currentTime / duration" readout used to live here, but the
           approved chrome puts it inline in the button row. It now lives in the
           isolated <TimeReadout> leaf (see time-readout.tsx) so the 4 Hz
-          re-renders stay scoped without the readout sitting under the track. */}
+          re-renders stay scoped without the readout sitting under the track.
+
+          onPointerMove / onPointerLeave drive the rAF-throttled hoverState for
+          the desktop seek-preview card. Events bubble from the overlaid input,
+          so the hover tracks the pointer wherever it moves across the track. */}
       <div
         className={`relative h-1 w-full rounded-full bg-white/[0.28] transition-[height] duration-150 group-hover/scrub:h-1.5 ${
           // Phone player has no hover state, so render the track at the hover
@@ -196,6 +408,8 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
           // hit area below, so visible size and touch target stay aligned.
           isTouch ? " @max-[480px]/player:h-1.5" : ""
         }`}
+        onPointerMove={handlePointerMove}
+        onPointerLeave={handlePointerLeave}
       >
         {/* Buffered layer (behind played) */}
         <div
@@ -226,15 +440,85 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
           style={{ left: `${playedPct}%` }}
         />
 
-        {/* D2 — Floating timestamp bubble: shown only while dragging.
-            Positioned above the knob at the drag percentage. */}
-        {isDragging && (
+        {/* ---- Unified preview card (replaces the bare scrub-bubble) ----
+            Shown while dragging (touch path, card rides the knob) OR hovering
+            (desktop, card follows the pointer). Dragging takes precedence.
+            Folds the old timestamp bubble into one card that optionally shows
+            a thumbnail frame above the caption.
+
+            Edge clamping (YouTube-style): the card is centered via
+            `-translate-x-1/2`, so a bare `left: ${pct}%` lets it hang half
+            off-frame near the track ends. We clamp `left` to
+            `[PREVIEW_HALF_W, 100% − PREVIEW_HALF_W]` so the card's edge stops
+            on the track end instead. Pure CSS — `100%` resolves to the track's
+            rendered width at paint time, so no JS measurement is needed and the
+            expression is SSR/jsdom-safe (clamp is computed by the browser, not
+            React). The card half-width is the fixed 160px thumbnail's 80px.
+
+            Both the thumbnail div and the timestamp caption carry
+            `data-testid` attributes so tests can assert on them independently:
+              scrub-thumb  — the CSS-cropped frame div (absent when no frame available)
+              scrub-bubble — the timestamp caption (present in ALL card states)
+            This keeps the SC8/SC9 bubble tests working regardless of whether a
+            thumbnail resolver is wired up. */}
+        {activePreview !== null && (
           <div
-            data-testid="scrub-bubble"
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-full rounded bg-black/80 px-1.5 py-0.5 text-xs text-white"
-            style={{ left: `${playedPct}%`, bottom: "calc(100% + 4px)" }}
+            className="pointer-events-none absolute -translate-x-1/2 overflow-hidden rounded-md bg-black/80 shadow-lg ring-1 ring-white/10"
+            style={{
+              left: previewCardLeft(activePreview.pct),
+              bottom: "calc(100% + 8px)",
+            }}
           >
-            {formatTime(dragValue)}
+            {/* Reserved thumbnail box — rendered whenever a frame is EXPECTED
+                (requestedFrame !== null), at its final size (w-40 = 160px wide,
+                height from the synchronous geometry). On a cold hover the decoded
+                pixels are not ready yet, so a quiet skeleton fills the box; once
+                img.decode() resolves the crop hard-swaps in. Reserving the box up
+                front means the card never resizes when the image pops in. */}
+            {requestedFrame !== null && (
+              <div
+                data-testid="scrub-thumb-box"
+                className="relative block w-40"
+                style={{ height: boxHeight }}
+              >
+                {displayed !== null ? (
+                  /* Decoded crop — CSS background crop of the 6×6 Bunny sprite
+                     sheet. Keyed on the URL so the browser re-fetches only when
+                     crossing into a new sheet. background-image + position/size
+                     crop the tile at display width. No <img>: browsers don't crop
+                     via media fragments, and next/image needs a fixed size or
+                     custom loader. */
+                  <div
+                    key={displayed.url}
+                    data-testid="scrub-thumb"
+                    className="absolute inset-0"
+                    style={{
+                      backgroundImage: `url("${displayed.url}")`,
+                      backgroundRepeat: "no-repeat",
+                      // Full 6×6 sheet scaled to display size; x/y offset crops to the right tile.
+                      backgroundSize: `${6 * displayed.w * scale}px ${6 * displayed.h * scale}px`,
+                      backgroundPosition: `${-displayed.x * scale}px ${-displayed.y * scale}px`,
+                    }}
+                  />
+                ) : (
+                  /* Quiet skeleton — a faint fill with a gentle pulse (no spinner)
+                     while the first sheet decodes. Fills the already-reserved box. */
+                  <div
+                    data-testid="scrub-thumb-skeleton"
+                    className="absolute inset-0 animate-pulse bg-white/[0.06]"
+                  />
+                )}
+              </div>
+            )}
+
+            {/* Timestamp caption — always present so SC8/SC9 assertion on
+                data-testid="scrub-bubble" works with or without a thumbnail. */}
+            <div
+              data-testid="scrub-bubble"
+              className="px-1.5 py-0.5 text-center text-xs text-white"
+            >
+              {formatTime(activePreview.time)}
+            </div>
           </div>
         )}
 
@@ -266,7 +550,20 @@ export function Scrubber({ videoRef, onSeek, disabled = false, isTouch = false }
           // track and grown to ~20px tall (@max-[480px]/player:h-5) so a thumb can
           // grab it — the visible 4px rail/knob above are untouched. Centered via
           // top-1/2 + -translate-y-1/2 so the taller hit zone straddles the track.
-          className={`absolute left-0 top-1/2 h-full w-full -translate-y-1/2 cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed ${
+          // Thumb-zeroing (geometry unification): a native range input insets its
+          // usable track by half the thumb width on each end, so clientX→value is
+          // NOT linear edge-to-edge. Every custom layer here (knob, fill, preview
+          // card) positions in full-width value/duration % space, and the hover
+          // bubble maps the cursor across the full rect width. With a normal thumb
+          // those geometries disagree by up to half a thumb width — on a long video,
+          // seconds — so the bubble/knob/card jump on press-down and the committed
+          // time lands short of where the preview pointed. Shrinking the (already
+          // invisible, opacity-0) thumb to ~0 makes the browser map clientX→value
+          // linearly across the full width, so the native value and every custom
+          // layer share ONE mapping. -webkit needs appearance-none before width is
+          // honored; -moz needs border-0 or Firefox keeps a default thumb border
+          // width. Pure CSS — no JS logic change, no measurement.
+          className={`absolute left-0 top-1/2 h-full w-full -translate-y-1/2 cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-0 [&::-webkit-slider-thumb]:w-px [&::-moz-range-thumb]:h-0 [&::-moz-range-thumb]:w-px [&::-moz-range-thumb]:border-0 ${
             isTouch ? " @max-[480px]/player:h-5" : ""
           }`}
         />

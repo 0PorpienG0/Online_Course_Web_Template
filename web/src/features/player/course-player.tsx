@@ -23,7 +23,7 @@
 //
 // Bootstrap sequence:
 //   Mount → POST /api/video-protect/mint → on 200:
-//     createTokenRef → createTokenLoaderConfig → new Hls({ loader }) →
+//     seed tokenRef.current → createTokenLoaderConfig → new Hls({ loader }) →
 //     hls.loadSource(hlsUrl) → hls.attachMedia(video) →
 //     createProtectionController → controller.attach(video) → controller.start()
 //   On non-200: render terminal message + keep overlay over static poster.
@@ -65,9 +65,11 @@ import { useFullscreen } from "./use-fullscreen";
 import { useWakeLock } from "./use-wake-lock";
 import { savePosition } from "./save-position";
 import { createProtectionController } from "@/features/video-protect/controller";
-import { createTokenRef } from "@/features/video-protect/token-ref";
+import { type TokenValue, appendToken } from "@/features/video-protect/token-ref";
 import { createTokenLoaderConfig } from "@/features/video-protect/hls-loader";
 import type { ProtectionStatus } from "@/features/video-protect/controller";
+import { useThumbnailTrack, useThumbnailPrefetch } from "./use-thumbnail-track";
+import { sheetUrlForTime } from "./thumbnail-frame";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -409,6 +411,12 @@ export function CoursePlayer({
   // control bar is force-pinned visible so the sheet has a visible host.
   const [sheetOpen, setSheetOpen] = useState(false);
 
+  // Published once the mint bootstrap seeds the HLS URL (inside the bootstrap
+  // async function, guarded by !cancelled). useThumbnailTrack reads this to
+  // know when to fire the VTT fetch. Starts null so the hook is a no-op on
+  // the initial render and during any bootstrap failure path.
+  const [hlsUrl, setHlsUrl] = useState<string | null>(null);
+
   // --- Speed state ---
   // playbackRate is sourced from the localStorage-backed store (above) so a
   // chosen speed persists across lessons/reloads. setPlaybackRate writes through
@@ -471,6 +479,18 @@ export function CoursePlayer({
   // reveal-first rule. Assigned during render below, just after barVisible.
   const barVisibleRef = useRef(false);
 
+  // Stable token cell, created once per mount (refs persist across re-renders).
+  // `.current` is null until the mint bootstrap seeds it; the protection
+  // controller rotates it in place on every heartbeat.
+  //
+  // `useRef<TokenValue | null>` is structurally identical to `TokenRef`
+  // ({ current: TokenValue | null }), so the ref object itself satisfies the
+  // TokenRef interface and can be passed directly to the HLS loader config,
+  // the protection controller, and useThumbnailTrack. No wrapper object and
+  // no `.current` read during render — only reads inside effects/handlers.
+  // (Handoff D-subtask-4: "lift tokenRef to a useRef".)
+  const tokenRef = useRef<TokenValue | null>(null);
+
   // ---------------------------------------------------------------------------
   // Real hooks — wire media state + fullscreen
   // ---------------------------------------------------------------------------
@@ -483,6 +503,20 @@ export function CoursePlayer({
   // on tab re-focus, since the browser auto-releases the lock when the document
   // is hidden.
   useWakeLock(state.isPlaying);
+
+  // Seek-preview thumbnails: compute a stable resolver from sprite-sheet
+  // arithmetic once hlsUrl is known; no VTT fetch, no network request.
+  // videoRef is passed so the resolver can read duration/videoWidth/videoHeight
+  // lazily at call time. tokenRef satisfies TokenRef structurally
+  // ({ current: TokenValue | null }) and is passed without a .current read
+  // so the ESLint react-hooks/refs rule is satisfied. The resolver is
+  // passed down to <ControlBar> → <Scrubber> to show frame previews on hover.
+  const thumbnailFor = useThumbnailTrack(hlsUrl, videoRef, tokenRef);
+  // Neighbor-sheet prefetch resolver: maps any playback time to the token-signed
+  // URLs of the adjacent sprite sheets (sheet−1 and sheet+1). Passed down to
+  // <ControlBar> → <Scrubber> → useHeldThumbnail so crossing a sheet boundary
+  // is instant rather than showing a one-frame black flicker.
+  const prefetchUrlsFor = useThumbnailPrefetch(hlsUrl, videoRef, tokenRef);
 
   // ---------------------------------------------------------------------------
   // Seek flash: single choke point for every discrete relative seek.
@@ -832,8 +866,13 @@ export function CoursePlayer({
 
       if (cancelled) return;
 
-      // Build the token ref and HLS loader config.
-      const tokenRef = createTokenRef({ token: mintBody.token, expires: mintBody.expires });
+      // Seed the component-scope token cell. tokenRef is structurally a
+      // TokenRef ({ current: TokenValue | null }); writing to tokenRef.current
+      // here (inside an effect — not during render) is allowed by the lint
+      // rule. The HLS loader and protection controller share this ref object,
+      // so a token rotation by the controller is immediately picked up on the
+      // next loader request and by useThumbnailTrack's VTT fetch.
+      tokenRef.current = { token: mintBody.token, expires: mintBody.expires };
 
       // Dynamic import of hls.js — MUST be inside the effect, never at module top.
       const { default: Hls } = await import("hls.js");
@@ -949,6 +988,10 @@ export function CoursePlayer({
       });
 
       hls.loadSource(mintBody.hlsUrl);
+      // Publish the HLS URL so useThumbnailTrack can fire its VTT fetch. Guard
+      // with !cancelled: React.StrictMode double-invokes effects (mount →
+      // cleanup → mount), and the first cancelled run must not pollute state.
+      if (!cancelled) setHlsUrl(mintBody.hlsUrl);
       hls.attachMedia(video);
 
       // Create and wire protection controller.
@@ -1011,6 +1054,54 @@ export function CoursePlayer({
       }
     }
   }, [initialPositionSeconds]);
+
+  // ---------------------------------------------------------------------------
+  // Warm-on-ready: prime the sprite-sheet cache so the first hover is instant.
+  //
+  // Once the video element has its metadata AND hlsUrl is set, we speculatively
+  // fetch sheet 0 (the video start) and the sheet containing the current playhead.
+  // These two sheets cover the most common first-hover positions. Each guard:
+  //   - warmOnReadyRef: fires exactly once per source; reset when hlsUrl changes.
+  //   - sheetUrlForTime: returns null when metadata is absent (0/NaN dims) → safe.
+  //   - seenSheets: deduplicates when sheet 0 and the current-time sheet coincide.
+  // ---------------------------------------------------------------------------
+  const warmOnReadyRef = useRef(false);
+  useEffect(() => {
+    // Reset the guard whenever the source changes so a new lesson warms its own sheets.
+    warmOnReadyRef.current = false;
+    if (!hlsUrl) return;
+
+    const video = videoRef.current;
+    if (!video) return;
+
+    const onReady = () => {
+      if (warmOnReadyRef.current) return; // already warmed for this source
+      warmOnReadyRef.current = true;
+
+      const base = new URL(".", hlsUrl).toString();
+      const seenSheets = new Set<string>();
+
+      for (const t of [0, video.currentTime]) {
+        const sheetUrl = sheetUrlForTime({
+          time: t,
+          duration: video.duration,
+          videoWidth: video.videoWidth,
+          videoHeight: video.videoHeight,
+          baseUrl: base,
+        });
+        if (sheetUrl && !seenSheets.has(sheetUrl)) {
+          seenSheets.add(sheetUrl);
+          const img = new Image();
+          img.src = appendToken(sheetUrl, tokenRef);
+        }
+      }
+    };
+
+    video.addEventListener("loadedmetadata", onReady);
+    return () => {
+      video.removeEventListener("loadedmetadata", onReady);
+    };
+  }, [hlsUrl, videoRef, tokenRef]);
 
   const handleTimeUpdate = useCallback(() => {
     scheduleSavePosition();
@@ -1310,6 +1401,8 @@ export function CoursePlayer({
             onQualityChange={handleQualityChange}
             activeQuality={activeQuality}
             onSheetOpenChange={setSheetOpen}
+            thumbnailFor={thumbnailFor}
+            prefetchUrlsFor={prefetchUrlsFor}
           />
         </div>
 
