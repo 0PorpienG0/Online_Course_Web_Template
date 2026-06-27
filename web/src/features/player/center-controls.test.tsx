@@ -25,6 +25,7 @@ function makeProps(over: Partial<React.ComponentProps<typeof CenterControls>> = 
     active: true,
     isPlaying: false,
     isTouch: false,
+    scrubbing: false,
     controlsVisible: true,
     onTogglePlay: vi.fn(),
     onToggleControls: vi.fn(),
@@ -121,6 +122,36 @@ describe("CenterControls — persistent button (CC2)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     expect(onTogglePlay).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ===========================================================================
+// CC7 — scrubbing suppresses the center play button
+//
+// While a scrub gesture is active the video pauses (pause-on-scrub), which flips
+// isPlaying to false and would normally pop the center ▶ up over the thumbnail
+// preview. The `scrubbing` prop suppresses it for the whole gesture, whether the
+// video was playing OR already paused when the bar was grabbed:
+//   showPlayButton = !isPlaying && !scrubbing
+// ===========================================================================
+describe("CenterControls — scrubbing suppresses center button (CC7)", () => {
+  it("hides the center play button while scrubbing (was-playing → paused mid-drag)", () => {
+    render(<CenterControls {...makeProps({ isPlaying: false, scrubbing: true })} />);
+    expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
+  });
+
+  it("hides the center play button while scrubbing even if the video was already paused", () => {
+    render(
+      <CenterControls
+        {...makeProps({ isPlaying: false, scrubbing: true, isTouch: true })}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
+  });
+
+  it("shows the center play button when paused and NOT scrubbing", () => {
+    render(<CenterControls {...makeProps({ isPlaying: false, scrubbing: false })} />);
+    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
   });
 });
 

@@ -91,6 +91,46 @@ export interface ScrubberProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   /** Called with the seek target in seconds when the user drags the bar. */
   onSeek(seconds: number): void;
+  /**
+   * Pause-while-dragging (Feature 2). Called once at the start of a POINTER/touch
+   * drag, but only if the video was playing when the drag began — wired to
+   * controls.pause in ControlBar. Keyboard/button seeks never trigger it (they
+   * are not pointer drags). Optional and fail-soft: absent → no pause behaviour.
+   */
+  onScrubPause?(): void;
+  /**
+   * Resume-after-drag counterpart to onScrubPause — wired to controls.play.
+   * Called on release (commit) or on cancel, but only if onScrubPause fired for
+   * this gesture (i.e. the video was playing when the drag began). Optional and
+   * fail-soft.
+   */
+  onScrubResume?(): void;
+  /**
+   * Readout-follows-the-drag preview (the bar's left value tracks the drag).
+   * Called with the live drag target on every onChange tick (pointer, touch,
+   * AND keyboard), then held STICKY at the released value through commit — it is
+   * NOT cleared on release. Cleared to null on the first video event after the
+   * seek lands (timeupdate OR seeked), or immediately on cancel. Hover never
+   * emits (that's pointermove on the track, not onChange) — bubble-only, like
+   * YouTube/Vimeo. Wired to ControlBar's previewTime → TimeReadout. Optional and
+   * fail-soft: absent → no preview lifting.
+   */
+  onScrubPreview?(time: number | null): void;
+  /**
+   * Suppress-the-center-▶ signal. Pause-on-scrub (onScrubPause) flips the play
+   * mirror to paused mid-drag, which would otherwise pop the center play button
+   * up over the thumbnail preview. The Scrubber lifts a `scrubbing` boolean so
+   * the parent can gate the button for the whole gesture (showPlayButton =
+   * !isPlaying && !scrubbing). Emits true on a POINTER/touch drag start
+   * (regardless of whether the video was playing or paused); keyboard seeks never
+   * emit (no pointer drag → no pause → no button to hide). On a was-paused
+   * gesture it clears (false) immediately on release/cancel; on a was-playing
+   * gesture it HOLDS true through the resume and clears on the first
+   * `play`/`playing` event, so the button never flashes between release and the
+   * actual resume. Wired to CoursePlayer's `scrubbing` state → <CenterControls>.
+   * Optional and fail-soft.
+   */
+  onScrubbingChange?(scrubbing: boolean): void;
   /** When true the range input is disabled and ignores pointer events. */
   disabled?: boolean;
   /**
@@ -129,6 +169,10 @@ export interface ScrubberProps {
 export function Scrubber({
   videoRef,
   onSeek,
+  onScrubPause,
+  onScrubResume,
+  onScrubPreview,
+  onScrubbingChange,
   disabled = false,
   isTouch = false,
   thumbnailFor,
@@ -141,6 +185,61 @@ export function Scrubber({
   // D2 — commit-on-release drag state.
   const [dragValue, setDragValue] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+
+  // ---------------------------------------------------------------------------
+  // Feature 2 — pause-while-dragging refs (gesture-scoped, no re-render).
+  //   pointerDragRef — true between pointer/touch DOWN and release/cancel. The
+  //                    pause is gated on this so keyboard seeks (which fire
+  //                    onChange but no pointerdown) never pause.
+  //   scrubbingRef   — true once the current gesture has begun scrubbing. Used
+  //                    to fire the pause exactly once even though onChange can
+  //                    fire several times synchronously before React re-renders
+  //                    (isDragging state would still read false across them).
+  //   wasPlayingRef  — captured at scrub start; resume only happens if true.
+  // ---------------------------------------------------------------------------
+  const pointerDragRef = useRef(false);
+  const scrubbingRef = useRef(false);
+  const wasPlayingRef = useRef(false);
+
+  // ---------------------------------------------------------------------------
+  // Readout-follows-the-drag refs (onScrubPreview lifting).
+  //   onScrubPreviewRef       — latest callback, so the video-event handlers
+  //                             inside the [videoRef]-scoped effect can clear the
+  //                             sticky preview without re-subscribing on every
+  //                             prop change or capturing a stale closure.
+  //   pendingPreviewClearRef  — set on commit; the next timeupdate/seeked clears
+  //                             the sticky preview and resets it. Lets the readout
+  //                             stay on the released value until the seek lands
+  //                             (no flicker back to the stale position), then
+  //                             hand back to the video-driven value.
+  // ---------------------------------------------------------------------------
+  const onScrubPreviewRef = useRef(onScrubPreview);
+  const pendingPreviewClearRef = useRef(false);
+  useEffect(() => {
+    onScrubPreviewRef.current = onScrubPreview;
+  }, [onScrubPreview]);
+
+  // ---------------------------------------------------------------------------
+  // Scrubbing-signal refs (onScrubbingChange — suppress the center ▶).
+  //   onScrubbingChangeRef      — latest callback, so the [videoRef]-scoped play
+  //                               handler clears the held signal without
+  //                               re-subscribing or capturing a stale closure.
+  //   scrubbingEmittedRef       — true once this gesture emitted scrubbing=true
+  //                               (a pointer drag). Gates the matching false so a
+  //                               keyboard seek (which never emits true) can't
+  //                               emit a stray false.
+  //   pendingScrubbingClearRef  — set on a was-playing release/cancel; the first
+  //                               play/playing event clears the held signal.
+  //                               Holding it true through the resume bridges the
+  //                               window where isPlaying is still false so the
+  //                               center ▶ never flashes for a frame.
+  // ---------------------------------------------------------------------------
+  const onScrubbingChangeRef = useRef(onScrubbingChange);
+  const scrubbingEmittedRef = useRef(false);
+  const pendingScrubbingClearRef = useRef(false);
+  useEffect(() => {
+    onScrubbingChangeRef.current = onScrubbingChange;
+  }, [onScrubbingChange]);
 
   // ---------------------------------------------------------------------------
   // Desktop hover state for seek-preview thumbnails.
@@ -183,7 +282,48 @@ export function Scrubber({
       return buf.end(buf.length - 1);
     }
 
+    // First video event after a committed seek clears the sticky drag preview
+    // (handed back to the video-driven readout). Shared by timeupdate + seeked
+    // so whichever fires first wins. No-op unless a commit set the pending flag.
+    function clearStickyPreview() {
+      if (!pendingPreviewClearRef.current) return;
+      pendingPreviewClearRef.current = false;
+      onScrubPreviewRef.current?.(null);
+    }
+
+    // First resume event after a was-playing release/cancel clears the held
+    // scrubbing signal (center-▶ suppression). Clearing here — rather than on
+    // release — bridges the gap until the video actually resumes: at this point
+    // the parent's own play/playing handler has set isPlaying=true in the SAME
+    // event dispatch, so React batches both updates and the button never flashes.
+    // No-op unless a was-playing release/cancel set the pending flag.
+    function clearScrubbingSuppression() {
+      if (!pendingScrubbingClearRef.current) return;
+      pendingScrubbingClearRef.current = false;
+      scrubbingEmittedRef.current = false;
+      onScrubbingChangeRef.current?.(false);
+    }
+
     function onTimeUpdate() {
+      if (!video) return;
+      clearStickyPreview();
+      setCurrentTime(video.currentTime);
+    }
+
+    // Resume signals — clear the held center-▶ suppression (see above). Both are
+    // wired because `play` fires the instant play() is invoked while `playing`
+    // fires once playback genuinely (re)starts after buffering; whichever lands
+    // first clears, the pending guard makes the other a no-op.
+    function onResume() {
+      clearScrubbingSuppression();
+    }
+
+    // Immediate time-on-seek (Feature 1): `seeking` carries the clamped target
+    // the instant a seek is assigned, before the segment loads — the browser
+    // defers `timeupdate` on a seek into unbuffered video until it resolves. The
+    // fill is driven by dragValue while dragging (displayTime), so this update
+    // is correctly masked mid-drag and only moves the bar for non-drag seeks.
+    function onSeeking() {
       if (!video) return;
       setCurrentTime(video.currentTime);
     }
@@ -211,15 +351,19 @@ export function Scrubber({
     // currentTime here. Also refreshes the buffered range after the seek.
     function onSeeked() {
       if (!video) return;
+      clearStickyPreview();
       setCurrentTime(video.currentTime);
       setBufferedEnd(readBuffered());
     }
 
     video.addEventListener("timeupdate", onTimeUpdate);
+    video.addEventListener("seeking", onSeeking);
     video.addEventListener("progress", onProgress);
     video.addEventListener("loadedmetadata", onMetadata);
     video.addEventListener("durationchange", onDurationChange);
     video.addEventListener("seeked", onSeeked);
+    video.addEventListener("play", onResume);
+    video.addEventListener("playing", onResume);
 
     // Seed initial values from the element in case it already has metadata
     // (e.g. the component mounts after loadedmetadata already fired).
@@ -232,10 +376,13 @@ export function Scrubber({
 
     return () => {
       video.removeEventListener("timeupdate", onTimeUpdate);
+      video.removeEventListener("seeking", onSeeking);
       video.removeEventListener("progress", onProgress);
       video.removeEventListener("loadedmetadata", onMetadata);
       video.removeEventListener("durationchange", onDurationChange);
       video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("play", onResume);
+      video.removeEventListener("playing", onResume);
     };
   }, [videoRef]);
 
@@ -254,22 +401,79 @@ export function Scrubber({
   // D2 — Release handlers: commit the drag value as a single real seek.
   // ---------------------------------------------------------------------------
 
+  // Feature 2 — capture wasPlaying and pause at the start of a pointer drag.
+  // Called from onChange on the first scrub tick of a gesture; gated on
+  // pointerDragRef so keyboard seeks never pause. Reads video.paused live.
+  function beginScrub() {
+    if (scrubbingRef.current) return; // already started this gesture
+    scrubbingRef.current = true;
+    if (!pointerDragRef.current) return; // not a pointer drag (e.g. keyboard)
+    // Suppress the center ▶ for the whole gesture, whether the video was playing
+    // OR already paused when grabbed — an active drag is a non-steady-state
+    // moment; knob + preview are the focus.
+    scrubbingEmittedRef.current = true;
+    onScrubbingChange?.(true);
+    const video = videoRef.current;
+    wasPlayingRef.current = video ? !video.paused : false;
+    if (wasPlayingRef.current) onScrubPause?.();
+  }
+
+  // Feature 2 — resume after the gesture ends (release OR cancel). Resumes only
+  // if beginScrub paused for this gesture. Always clears the gesture refs so a
+  // stray click (pointerdown with no value change) cannot leave pointerDragRef
+  // stuck true.
+  function endScrub() {
+    pointerDragRef.current = false;
+    if (!scrubbingRef.current) return;
+    scrubbingRef.current = false;
+    const resumed = wasPlayingRef.current;
+    if (resumed) onScrubResume?.();
+    wasPlayingRef.current = false;
+    // Center-▶ suppression: only relevant if this gesture emitted true (a pointer
+    // drag — keyboard never does). Was-paused → clear now (no resume to wait on).
+    // Was-playing → HOLD true and clear on the resume (play/playing) so the button
+    // never flashes between release and the actual resume.
+    if (!scrubbingEmittedRef.current) return;
+    if (resumed) {
+      pendingScrubbingClearRef.current = true;
+    } else {
+      scrubbingEmittedRef.current = false;
+      onScrubbingChange?.(false);
+    }
+  }
+
   function commitSeek() {
-    if (!isDragging) return;
-    onSeek(dragValue);
-    // Optimistic update: hold the fill at the released position immediately so
-    // there is no one-frame snap-back to the stale React currentTime state while
-    // waiting for the next timeupdate (or the authoritative `seeked` event).
-    setCurrentTime(dragValue);
-    setIsDragging(false);
+    if (isDragging) {
+      onSeek(dragValue);
+      // Optimistic update: hold the fill at the released position immediately so
+      // there is no one-frame snap-back to the stale React currentTime state while
+      // waiting for the next timeupdate (or the authoritative `seeked` event).
+      setCurrentTime(dragValue);
+      setIsDragging(false);
+      // Readout preview: keep it STICKY at the released value (already emitted by
+      // the last onChange) and mark it pending — the first timeupdate/seeked
+      // after the seek lands clears it. Bridges the gap so the bar readout never
+      // flickers back to the stale position before the seek resolves.
+      pendingPreviewClearRef.current = true;
+    }
+    // Always end the scrub gesture (resume-if-was-playing + clear refs), even on
+    // a release with no value change — otherwise pointerDragRef would stay true.
+    endScrub();
   }
 
   // Abandon an interrupted drag (pointer/touch cancel, or focus loss mid-drag —
   // e.g. a system gesture or alt-tab). Without this, isDragging stays true and
   // the scrubber freezes at dragValue while never committing a seek. Cancelling
-  // resets to live currentTime rather than seeking to an unintended spot.
+  // resets to live currentTime rather than seeking to an unintended spot, and
+  // resumes playback if the gesture had paused it (without seeking).
   function cancelDrag() {
     setIsDragging(false);
+    endScrub();
+    // Readout preview: clear immediately (the seek was abandoned, so there is no
+    // landed position to bridge to). Drop any pending sticky-clear so a later
+    // unrelated timeupdate doesn't re-emit a stray null.
+    pendingPreviewClearRef.current = false;
+    onScrubPreview?.(null);
   }
 
   // ---------------------------------------------------------------------------
@@ -531,13 +735,29 @@ export function Scrubber({
           value={isDragging ? dragValue : currentTime}
           step="any"
           disabled={disabled}
+          // Feature 2 — mark the gesture as a pointer/touch drag so beginScrub
+          // pauses only for drags, never keyboard seeks. Set before onChange
+          // fires (pointerdown precedes the value change).
+          onPointerDown={() => {
+            pointerDragRef.current = true;
+          }}
+          onTouchStart={() => {
+            pointerDragRef.current = true;
+          }}
           // D2 — onChange fires on every drag tick (DOM "input" event).
           // Only update local drag state; never call onSeek here.
+          // Feature 2 — beginScrub captures wasPlaying + pauses on the first tick
+          // (no-op for keyboard / repeated ticks).
           onChange={(e) => {
-            setDragValue(Number(e.target.value));
+            beginScrub();
+            const next = Number(e.target.value);
+            setDragValue(next);
             setIsDragging(true);
+            // Readout-follows-the-drag: lift the live value so the bar readout
+            // tracks it (pointer, touch, AND keyboard all route through onChange).
+            onScrubPreview?.(next);
           }}
-          // D2 — Release events commit the single real seek.
+          // D2 — Release events commit the single real seek (and resume playback).
           onPointerUp={commitSeek}
           onKeyUp={commitSeek}
           onTouchEnd={commitSeek}
@@ -563,7 +783,7 @@ export function Scrubber({
           // layer share ONE mapping. -webkit needs appearance-none before width is
           // honored; -moz needs border-0 or Firefox keeps a default thumb border
           // width. Pure CSS — no JS logic change, no measurement.
-          className={`absolute left-0 top-1/2 h-full w-full -translate-y-1/2 cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-0 [&::-webkit-slider-thumb]:w-px [&::-moz-range-thumb]:h-0 [&::-moz-range-thumb]:w-px [&::-moz-range-thumb]:border-0 ${
+          className={`absolute left-0 top-1/2 h-full w-full -translate-y-1/2 cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-0 [&::-webkit-slider-thumb]:w-0 [&::-moz-range-thumb]:h-0 [&::-moz-range-thumb]:w-0 [&::-moz-range-thumb]:border-0 ${
             isTouch ? " @max-[480px]/player:h-5" : ""
           }`}
         />

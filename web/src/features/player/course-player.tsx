@@ -411,6 +411,15 @@ export function CoursePlayer({
   // control bar is force-pinned visible so the sheet has a visible host.
   const [sheetOpen, setSheetOpen] = useState(false);
 
+  // True while the user is actively dragging the scrubber. Lifted out of the
+  // Scrubber (via ControlBar → onScrubbingChange) because the center ▶ button
+  // lives in <CenterControls>, a SIBLING of <ControlBar>. Pause-on-scrub flips
+  // the play mirror to paused mid-drag, so without this the center play button
+  // would pop up over the thumbnail preview; CenterControls gates on it
+  // (showPlayButton = !isPlaying && !scrubbing). The Scrubber holds it true
+  // through the resume so the button never flashes on release.
+  const [scrubbing, setScrubbing] = useState(false);
+
   // Published once the mint bootstrap seeds the HLS URL (inside the bootstrap
   // async function, guarded by !cancelled). useThumbnailTrack reads this to
   // know when to fire the VTT fetch. Starts null so the hook is a no-op on
@@ -1353,6 +1362,7 @@ export function CoursePlayer({
           active={centerActive}
           isPlaying={state.isPlaying}
           isTouch={isTouch}
+          scrubbing={scrubbing}
           controlsVisible={barVisible}
           onTogglePlay={controls.togglePlay}
           onToggleControls={handleToggleControls}
@@ -1403,6 +1413,7 @@ export function CoursePlayer({
             onSheetOpenChange={setSheetOpen}
             thumbnailFor={thumbnailFor}
             prefetchUrlsFor={prefetchUrlsFor}
+            onScrubbingChange={setScrubbing}
           />
         </div>
 
