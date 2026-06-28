@@ -382,6 +382,32 @@ function subscribeCoarsePointer(onChange: () => void): () => void {
 }
 
 // ---------------------------------------------------------------------------
+// Viewport-narrow store, read via useSyncExternalStore.
+//
+// `(max-width: 768px)` is true on phone-sized viewports. Combined with the
+// coarse-pointer flag, this gates the BottomSheet path in ControlBar: narrow
+// touch → sheet; wide touch (iPad landscape) → anchored popover. We read it
+// the same SSR-safe way as the coarse-pointer store so there's no
+// setState-in-effect and no hydration mismatch.
+// ---------------------------------------------------------------------------
+
+const VIEWPORT_NARROW_QUERY = "(max-width: 640px)";
+
+function getViewportNarrowSnapshot(): boolean {
+  return window.matchMedia(VIEWPORT_NARROW_QUERY).matches;
+}
+
+function getViewportNarrowServerSnapshot(): boolean {
+  return false;
+}
+
+function subscribeViewportNarrow(onChange: () => void): () => void {
+  const mq = window.matchMedia(VIEWPORT_NARROW_QUERY);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+
+// ---------------------------------------------------------------------------
 // CoursePlayer
 // ---------------------------------------------------------------------------
 
@@ -407,9 +433,18 @@ export function CoursePlayer({
   // D6: true while a fatal-NETWORK retry is in flight — reuses the reconnecting banner.
   const [hlsRecovering, setHlsRecovering] = useState(false);
 
-  // Tracks whether a BottomSheet is open (speed or settings). When true the
-  // control bar is force-pinned visible so the sheet has a visible host.
-  const [sheetOpen, setSheetOpen] = useState(false);
+  // Tracks whether any menu overlay (sheet or popover) is open. When true the
+  // control bar is force-pinned visible so the overlay has a visible host.
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // True while the user is actively dragging the scrubber. Lifted out of the
+  // Scrubber (via ControlBar → onScrubbingChange) because the center ▶ button
+  // lives in <CenterControls>, a SIBLING of <ControlBar>. Pause-on-scrub flips
+  // the play mirror to paused mid-drag, so without this the center play button
+  // would pop up over the thumbnail preview; CenterControls gates on it
+  // (showPlayButton = !isPlaying && !scrubbing). The Scrubber holds it true
+  // through the resume so the button never flashes on release.
+  const [scrubbing, setScrubbing] = useState(false);
 
   // Published once the mint bootstrap seeds the HLS URL (inside the bootstrap
   // async function, guarded by !cancelled). useThumbnailTrack reads this to
@@ -449,6 +484,14 @@ export function CoursePlayer({
     getCoarsePointerServerSnapshot,
   );
 
+  // Narrow viewport? (max-width: 768px) Gates BottomSheet path in ControlBar:
+  // narrow touch → sheet; wide touch (iPad landscape) → anchored popover.
+  const viewportNarrow = useSyncExternalStore(
+    subscribeViewportNarrow,
+    getViewportNarrowSnapshot,
+    getViewportNarrowServerSnapshot,
+  );
+
   // --- Quality state (D-UI quality) ---
   // levels come from the HLS manifest; currentQuality is the user's selection
   // (-1 = Auto/ABR). The live Hls instance is held in a ref so onQualityChange
@@ -478,6 +521,10 @@ export function CoursePlayer({
   // at pointerdown (before the activity handler reveals the bar) for the touch
   // reveal-first rule. Assigned during render below, just after barVisible.
   const barVisibleRef = useRef(false);
+  // Touch reveal-tap swallow: set to true on the pointerdown that reveals a
+  // hidden bar on a touch device. The onClickCapture on control-bar-wrap clears
+  // it after stopping the first click, so the NEXT tap acts normally.
+  const swallowRevealClickRef = useRef(false);
 
   // Stable token cell, created once per mount (refs persist across re-renders).
   // `.current` is null until the mint bootstrap seeds it; the protection
@@ -680,6 +727,34 @@ export function CoursePlayer({
   const handlePointerActivity = useCallback(() => {
     resetHideTimer();
   }, [resetHideTimer]);
+
+  // Dedicated pointerdown handler for the container. On touch, captures whether
+  // the bar was hidden BEFORE the reveal so the onClickCapture on
+  // control-bar-wrap can swallow the first click (the reveal gesture). On
+  // desktop (non-touch) the flag stays false so the click is never swallowed.
+  const handleContainerPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      swallowRevealClickRef.current =
+        e.pointerType === "touch" && !barVisibleRef.current;
+      resetHideTimer();
+    },
+    [resetHideTimer],
+  );
+
+  // Capture-phase click handler for the control-bar-wrap. Kills the single
+  // click that was the "reveal" tap — runs before any inner button's bubble
+  // onClick, so the button never fires. Clears the flag immediately so the
+  // next tap is not swallowed.
+  const handleControlBarWrapClickCapture = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (swallowRevealClickRef.current) {
+        e.stopPropagation();
+        e.preventDefault();
+        swallowRevealClickRef.current = false;
+      }
+    },
+    [],
+  );
 
   // Mouse-leave hides the bar immediately. Gated to non-touch: a touch's
   // pointerleave (which fires right after a tap lifts) must NOT insta-hide and
@@ -1272,7 +1347,7 @@ export function CoursePlayer({
   // an open sheet. When terminal: the bar is still in the DOM (tests query it)
   // but at z-20, visually covered by the terminal overlay at z-30.
   const barVisible =
-    !showTerminalOverlay && (sheetOpen || !canPlay || !controlsHiddenByTimer);
+    !showTerminalOverlay && (menuOpen || !canPlay || !controlsHiddenByTimer);
 
   // Cursor-hide rides the same inactivity signal as the bar: when the chrome is
   // hidden by the auto-hide timer (playing + idle), hide the cursor too — both
@@ -1308,11 +1383,11 @@ export function CoursePlayer({
       {/* ---- Video frame container ---- */}
       <div
         ref={containerRef}
-        className={`@container/player ${containerClass}${cursorHidden ? " cursor-none" : ""}`}
+        className={`@container/player select-none [-webkit-touch-callout:none] ${containerClass}${cursorHidden ? " cursor-none" : ""}`}
         tabIndex={0}
         onKeyDown={handleKeyDown}
         onPointerMove={handlePointerActivity}
-        onPointerDown={handlePointerActivity}
+        onPointerDown={handleContainerPointerDown}
         onPointerLeave={handlePointerLeave}
       >
         {/* The real <video> element — z-0 (base layer).
@@ -1353,6 +1428,7 @@ export function CoursePlayer({
           active={centerActive}
           isPlaying={state.isPlaying}
           isTouch={isTouch}
+          scrubbing={scrubbing}
           controlsVisible={barVisible}
           onTogglePlay={controls.togglePlay}
           onToggleControls={handleToggleControls}
@@ -1378,6 +1454,8 @@ export function CoursePlayer({
         <div
           data-testid="control-bar-wrap"
           data-visible={barVisible ? "true" : "false"}
+          inert={!barVisible}
+          onClickCapture={handleControlBarWrapClickCapture}
           className={`absolute inset-x-0 bottom-0 z-20 transition-opacity duration-300 ${
             barVisible
               ? "opacity-100 pointer-events-auto"
@@ -1389,6 +1467,7 @@ export function CoursePlayer({
             state={state}
             controls={controls}
             isTouch={isTouch}
+            viewportNarrow={viewportNarrow}
             onSkip={seekByWithFlash}
             skipSeconds={skipSeconds}
             onSkipSecondsChange={setSkipSeconds}
@@ -1400,9 +1479,10 @@ export function CoursePlayer({
             currentQuality={currentQuality}
             onQualityChange={handleQualityChange}
             activeQuality={activeQuality}
-            onSheetOpenChange={setSheetOpen}
+            onMenuOpenChange={setMenuOpen}
             thumbnailFor={thumbnailFor}
             prefetchUrlsFor={prefetchUrlsFor}
+            onScrubbingChange={setScrubbing}
           />
         </div>
 

@@ -73,6 +73,15 @@ export interface CenterControlsProps {
   /** Mirrored play state — drives the persistent centre ▶ / ⏸ button. */
   isPlaying: boolean;
   /**
+   * True while the user is actively dragging the scrubber. Pause-on-scrub flips
+   * isPlaying to false mid-drag, which would otherwise pop the centre ▶ up over
+   * the thumbnail preview. Suppresses the centre play button for the whole
+   * gesture (whether the video was playing or already paused when grabbed); the
+   * Scrubber holds it true through the resume so the button never flashes on
+   * release. See course-player.tsx's `scrubbing` state.
+   */
+  scrubbing: boolean;
+  /**
    * Coarse-pointer (touch) device. Selects the touch gesture model: body taps
    * toggle the chrome and the centre ⏸ button appears while playing. On
    * non-touch this is false and the playing-state centre button is suppressed.
@@ -125,6 +134,7 @@ export function CenterControls({
   active,
   isPlaying,
   isTouch,
+  scrubbing,
   controlsVisible,
   onTogglePlay,
   onToggleControls,
@@ -286,7 +296,10 @@ export function CenterControls({
   //   • Playing + touch → ⏸, but only while the control bar is visible (it
   //     rides with the chrome — touch has no other in-frame pause affordance).
   //   • Playing + desktop → nothing (desktop pauses by clicking the body).
-  const showPlayButton = !isPlaying;
+  //   • Scrubbing (any device) → nothing: an active drag is a non-steady-state
+  //     moment and the button would pop over the thumbnail preview (pause-on-scrub
+  //     flips isPlaying to false). Held through the resume to avoid a release-flash.
+  const showPlayButton = !isPlaying && !scrubbing;
   const showPauseButton = isTouch && isPlaying && controlsVisible;
   const showPersistentButton = showPlayButton || showPauseButton;
 

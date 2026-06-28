@@ -254,12 +254,19 @@ export interface ControlBarProps {
    */
   activeQuality: number;
   /**
-   * Called whenever the derived value `useSheet && (speedOpen || settingsOpen)`
-   * transitions. Fires true when any sheet opens, false when all sheets close.
-   * Only fires when actually using the bottom-sheet path (touch + windowed);
-   * never fires on the popover path.
+   * True when the viewport is narrower than 768px (max-width: 768px media query).
+   * Gates the bottom-sheet path along with `isTouch` and `!fullscreen.isFullscreen`.
+   * Wide-touch devices (e.g. iPad landscape) get the anchored popover instead.
+   * SSR/default true via renderBar helper; supplied by CoursePlayer's viewport store.
    */
-  onSheetOpenChange?: (open: boolean) => void;
+  viewportNarrow: boolean;
+  /**
+   * Called whenever `speedOpen || settingsOpen` transitions (true = any menu open,
+   * false = all menus closed). Fires for BOTH the bottom-sheet path and the
+   * anchored-popover path so CoursePlayer can pin the control bar visible whenever
+   * any overlay is open.
+   */
+  onMenuOpenChange?: (open: boolean) => void;
   /**
    * Resolves a playback time (seconds) to a ThumbnailFrame crop descriptor, or
    * null when unavailable. Passed straight through to <Scrubber>; supplied by
@@ -273,6 +280,14 @@ export interface ControlBarProps {
    * CoursePlayer's useThumbnailPrefetch hook. Optional + fail-soft.
    */
   prefetchUrlsFor?: (time: number) => string[];
+  /**
+   * Suppress-the-center-▶ signal from the Scrubber. Passed straight through;
+   * CoursePlayer lifts it into state and feeds it to <CenterControls> so the
+   * center play button is hidden for the whole scrub gesture (pause-on-scrub
+   * flips the play mirror to paused mid-drag, which would otherwise pop the
+   * button up over the thumbnail preview). Optional + fail-soft.
+   */
+  onScrubbingChange?: (scrubbing: boolean) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -417,6 +432,7 @@ export function ControlBar({
   state,
   controls,
   isTouch,
+  viewportNarrow,
   onSkip,
   skipSeconds,
   onSkipSecondsChange,
@@ -428,10 +444,19 @@ export function ControlBar({
   currentQuality,
   onQualityChange,
   activeQuality,
-  onSheetOpenChange,
+  onMenuOpenChange,
   thumbnailFor,
   prefetchUrlsFor,
+  onScrubbingChange,
 }: ControlBarProps): React.JSX.Element {
+  // Readout-follows-the-drag: the Scrubber lifts its live drag value here so the
+  // TimeReadout's left value tracks the drag (the floating bubble alone would
+  // disagree with the stale bar readout and read as a bug). null = no scrub in
+  // progress → TimeReadout falls back to the video-driven currentTime. The bar
+  // re-renders per drag tick during a (bounded) gesture only; the WatermarkOverlay
+  // is a sibling under CoursePlayer and is unaffected, and D6's no-4Hz-rerender
+  // rule is about continuous playback, not gestures.
+  const [scrubPreview, setScrubPreview] = useState<number | null>(null);
   // Speed panel open/closed state — local UI state only.
   const [speedOpen, setSpeedOpen] = useState(false);
   // Settings gear menu: which panel is showing. "root" is the top-level list;
@@ -486,15 +511,17 @@ export function ControlBar({
     setPanel("root");
   };
 
-  // Gate: use BottomSheet on a touch device in windowed (non-fullscreen) mode.
-  const useSheet = isTouch && !fullscreen.isFullscreen;
+  // Gate: use BottomSheet on a touch device in windowed (non-fullscreen) mode AND
+  // a narrow viewport (≤768px). Wide-touch devices (iPad landscape) get the
+  // anchored popover so the sheet does not slide half off-screen.
+  const useSheet = isTouch && !fullscreen.isFullscreen && viewportNarrow;
 
-  // Notify parent when a sheet opens or closes. Keyed on the derived boolean so
-  // it fires exactly on transitions, not on every render.
-  const sheetIsOpen = useSheet && (speedOpen || settingsOpen);
+  // Notify parent when any menu (sheet OR popover) opens or closes. Keyed on the
+  // derived boolean so it fires exactly on transitions, not on every render.
+  const menuIsOpen = speedOpen || settingsOpen;
   useEffect(() => {
-    onSheetOpenChange?.(sheetIsOpen);
-  }, [sheetIsOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+    onMenuOpenChange?.(menuIsOpen);
+  }, [menuIsOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // When entering fullscreen, close any open panel so a windowed sheet doesn't
   // linger — or, worse, re-render as an in-frame popover once `useSheet` flips
@@ -608,7 +635,7 @@ export function ControlBar({
   // consistent. At 0.80 with no blur, text stays legible on typical frames; the
   // drop shadow (no border) keeps the panel edge defined over bright video.
   const menuPanel =
-    "rounded-[14px] bg-[#181c24]/80 text-[#f4f5f7] shadow-[0_16px_50px_rgba(0,0,0,0.5)]";
+    "rounded-[14px] bg-[#181c24]/80 text-[#f4f5f7] shadow-[0_16px_50px_rgba(0,0,0,0.5)] select-none [-webkit-touch-callout:none]";
 
   // ---------------------------------------------------------------------------
   // Render
@@ -617,7 +644,7 @@ export function ControlBar({
   return (
     <div className="flex w-full flex-col gap-1.5 bg-gradient-to-t from-black/[0.78] via-black/40 to-transparent px-3 pb-2 pt-6">
       {/* ---- Row 1: full-width scrubber ---- */}
-      <Scrubber videoRef={videoRef} onSeek={controls.seek} disabled={!canPlay} isTouch={isTouch} thumbnailFor={thumbnailFor} prefetchUrlsFor={prefetchUrlsFor} />
+      <Scrubber videoRef={videoRef} onSeek={controls.seek} onScrubPause={controls.pause} onScrubResume={controls.play} onScrubPreview={setScrubPreview} onScrubbingChange={onScrubbingChange} disabled={!canPlay} isTouch={isTouch} thumbnailFor={thumbnailFor} prefetchUrlsFor={prefetchUrlsFor} />
 
       {/* ---- Row 2: transport + controls (40px tall, 6px gaps — per mockup) ----
           Transport order (decision D-UI): play · back-5s · forward-5s. */}
@@ -683,7 +710,7 @@ export function ControlBar({
 
         {/* ---- Time readout (inline, per mockup) ----
             Isolated subscriber leaf (D6): only this span re-renders at 4 Hz. */}
-        <TimeReadout videoRef={videoRef} />
+        <TimeReadout videoRef={videoRef} previewTime={scrubPreview} />
 
         {/* ---- Spacer ---- */}
         <span className="ml-auto" />

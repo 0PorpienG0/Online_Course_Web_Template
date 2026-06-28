@@ -261,3 +261,22 @@ describe("BottomSheet — exit animation (BS9)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
+
+// ===========================================================================
+// BS10 — card disables text selection (bug 2)
+//
+// The sheet portals to document.body, escaping the player frame's select-none,
+// so iOS long-press could still select label text / pop the callout on it. The
+// card must stamp its own select-none.
+// ===========================================================================
+
+describe("BottomSheet — disables text selection on the card (BS10)", () => {
+  it("the dialog card carries select-none", () => {
+    render(
+      <BottomSheet open={true} onClose={vi.fn()} title="Sheet">
+        <p>content</p>
+      </BottomSheet>,
+    );
+    expect(screen.getByRole("dialog").className).toContain("select-none");
+  });
+});

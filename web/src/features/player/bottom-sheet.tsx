@@ -182,6 +182,7 @@ export function BottomSheet({ open, onClose, title, labelledBy, children }: Bott
             "transition-transform duration-300 ease-out",
             visible ? "translate-y-0" : "translate-y-[120%]",
             "outline-none",
+            "select-none",
           ].join(" ")}
           // The sheet portals to document.body, escaping the player subtree that
           // sets the chrome font — so re-apply the same Roboto stack here (the
