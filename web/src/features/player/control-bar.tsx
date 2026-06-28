@@ -254,12 +254,19 @@ export interface ControlBarProps {
    */
   activeQuality: number;
   /**
-   * Called whenever the derived value `useSheet && (speedOpen || settingsOpen)`
-   * transitions. Fires true when any sheet opens, false when all sheets close.
-   * Only fires when actually using the bottom-sheet path (touch + windowed);
-   * never fires on the popover path.
+   * True when the viewport is narrower than 768px (max-width: 768px media query).
+   * Gates the bottom-sheet path along with `isTouch` and `!fullscreen.isFullscreen`.
+   * Wide-touch devices (e.g. iPad landscape) get the anchored popover instead.
+   * SSR/default true via renderBar helper; supplied by CoursePlayer's viewport store.
    */
-  onSheetOpenChange?: (open: boolean) => void;
+  viewportNarrow: boolean;
+  /**
+   * Called whenever `speedOpen || settingsOpen` transitions (true = any menu open,
+   * false = all menus closed). Fires for BOTH the bottom-sheet path and the
+   * anchored-popover path so CoursePlayer can pin the control bar visible whenever
+   * any overlay is open.
+   */
+  onMenuOpenChange?: (open: boolean) => void;
   /**
    * Resolves a playback time (seconds) to a ThumbnailFrame crop descriptor, or
    * null when unavailable. Passed straight through to <Scrubber>; supplied by
@@ -425,6 +432,7 @@ export function ControlBar({
   state,
   controls,
   isTouch,
+  viewportNarrow,
   onSkip,
   skipSeconds,
   onSkipSecondsChange,
@@ -436,7 +444,7 @@ export function ControlBar({
   currentQuality,
   onQualityChange,
   activeQuality,
-  onSheetOpenChange,
+  onMenuOpenChange,
   thumbnailFor,
   prefetchUrlsFor,
   onScrubbingChange,
@@ -503,15 +511,17 @@ export function ControlBar({
     setPanel("root");
   };
 
-  // Gate: use BottomSheet on a touch device in windowed (non-fullscreen) mode.
-  const useSheet = isTouch && !fullscreen.isFullscreen;
+  // Gate: use BottomSheet on a touch device in windowed (non-fullscreen) mode AND
+  // a narrow viewport (≤768px). Wide-touch devices (iPad landscape) get the
+  // anchored popover so the sheet does not slide half off-screen.
+  const useSheet = isTouch && !fullscreen.isFullscreen && viewportNarrow;
 
-  // Notify parent when a sheet opens or closes. Keyed on the derived boolean so
-  // it fires exactly on transitions, not on every render.
-  const sheetIsOpen = useSheet && (speedOpen || settingsOpen);
+  // Notify parent when any menu (sheet OR popover) opens or closes. Keyed on the
+  // derived boolean so it fires exactly on transitions, not on every render.
+  const menuIsOpen = speedOpen || settingsOpen;
   useEffect(() => {
-    onSheetOpenChange?.(sheetIsOpen);
-  }, [sheetIsOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+    onMenuOpenChange?.(menuIsOpen);
+  }, [menuIsOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // When entering fullscreen, close any open panel so a windowed sheet doesn't
   // linger — or, worse, re-render as an in-frame popover once `useSheet` flips
@@ -625,7 +635,7 @@ export function ControlBar({
   // consistent. At 0.80 with no blur, text stays legible on typical frames; the
   // drop shadow (no border) keeps the panel edge defined over bright video.
   const menuPanel =
-    "rounded-[14px] bg-[#181c24]/80 text-[#f4f5f7] shadow-[0_16px_50px_rgba(0,0,0,0.5)]";
+    "rounded-[14px] bg-[#181c24]/80 text-[#f4f5f7] shadow-[0_16px_50px_rgba(0,0,0,0.5)] select-none [-webkit-touch-callout:none]";
 
   // ---------------------------------------------------------------------------
   // Render

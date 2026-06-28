@@ -221,6 +221,30 @@ function setupMatchMedia(prefersReducedMotion = false) {
   });
 }
 
+/**
+ * Variant for the touch/viewport tests: `matches` is computed per-query via the
+ * supplied predicate, so a test can declare exactly which media queries are
+ * "true" — e.g. `(pointer: coarse)` for touch and/or `(max-width: 768px)` for a
+ * narrow viewport. Mirrors the SSR-safe stores in course-player (coarse pointer
+ * + viewport-narrow), both read via useSyncExternalStore.
+ */
+function setupMatchMediaMatching(matches: (query: string) => boolean) {
+  Object.defineProperty(window, "matchMedia", {
+    writable: true,
+    configurable: true,
+    value: (query: string) => ({
+      matches: matches(query),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }),
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Import the component AFTER mocks are declared (hoisted by vitest).
 // ---------------------------------------------------------------------------
@@ -1135,5 +1159,307 @@ describe("CoursePlayer — quality switch strategy (CP14)", () => {
     });
 
     expect(mockSetCurrentLevel).toHaveBeenCalledWith(-1);
+  });
+});
+
+// ===========================================================================
+// CP15 — Bug 1: inert attribute on hidden control bar
+//
+// pointer-events-none / opacity-0 alone still leave hidden bar controls
+// reachable by keyboard and screen readers. Adding `inert` makes the bar
+// completely inert to AT when invisible. The fix must NOT apply inert while
+// the bar is visible.
+// ===========================================================================
+
+describe("CoursePlayer — inert on hidden control bar (CP15)", () => {
+  it("control-bar-wrap has NO inert attribute while the bar is visible", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    // Gate open, no pointerLeave — bar must be visible.
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "true",
+    );
+    // Visible bar must NOT be inert (controls must be reachable).
+    expect(screen.getByTestId("control-bar-wrap")).not.toHaveAttribute("inert");
+  });
+
+  it("control-bar-wrap gains inert after mouse pointerLeave hides the bar", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    await act(async () => {
+      fireEvent.pointerLeave(container, { pointerType: "mouse" });
+    });
+
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+    // Hidden bar must be inert so AT cannot reach invisible controls.
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute("inert");
+  });
+});
+
+// ===========================================================================
+// CP16 — Bug 2: @container/player frame must carry select-none
+//
+// Without select-none the user can accidentally highlight DOM text while
+// dragging the scrubber or using touch gestures over the player. The fix
+// adds select-none to the existing @container/player className string.
+// ===========================================================================
+
+describe("CoursePlayer — @container/player frame has select-none (CP16)", () => {
+  it("the frame className contains both @container/player and select-none", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    expect(container.className).toContain("@container/player");
+    expect(container.className).toContain("select-none");
+  });
+});
+
+// ===========================================================================
+// CP17 — Bug 4: viewport gate routes Settings to popover vs sheet
+//
+// Before fix: useSheet = isTouch && !fullscreen (any touch → sheet, even iPad
+// landscape where the sheet slides half off-screen).
+// After fix:  useSheet = isTouch && isNarrow && !fullscreen — wide touch uses
+// the anchored popover (role="menu"), narrow touch keeps the sheet (role="dialog").
+// ===========================================================================
+
+describe("CoursePlayer — Settings viewport gate: popover vs sheet (CP17)", () => {
+  it("touch + WIDE viewport → Settings opens a popover menu, NOT a dialog", async () => {
+    // Only (pointer: coarse) matches — no max-width query → wide viewport.
+    setupMatchMediaMatching((q) => q.includes("pointer: coarse"));
+
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    });
+
+    // Wide touch must use the anchored popover, not the bottom sheet.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+
+  it("touch + NARROW viewport → Settings opens a dialog (bottom sheet)", async () => {
+    // Both (pointer: coarse) AND max-width match → narrow touch viewport.
+    setupMatchMediaMatching(
+      (q) => q.includes("pointer: coarse") || q.includes("max-width"),
+    );
+
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    });
+
+    // Narrow touch must use the BottomSheet (role="dialog").
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+// ===========================================================================
+// CP18 — Bug 4 follow-on: open popover must pin the control bar visible
+//
+// After Bug 4 is fixed (wide touch → popover, no BottomSheet), the existing
+// sheetOpen mechanism no longer fires for the popover path, so a pointer-leave
+// while the Settings popover is open would hide the bar. The fix pins barVisible
+// whenever ANY overlay (sheet OR popover) is open.
+// ===========================================================================
+
+describe("CoursePlayer — open Settings popover pins control bar visible (CP18)", () => {
+  it("pointerLeave while Settings popover is open keeps the bar visible", async () => {
+    // Wide touch — after Bug 4 fix this path uses a popover (not a sheet).
+    setupMatchMediaMatching((q) => q.includes("pointer: coarse"));
+
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    // Open Settings (popover on wide touch after fix).
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    });
+
+    // Mouse leaves the frame while the panel is open.
+    await act(async () => {
+      fireEvent.pointerLeave(container, { pointerType: "mouse" });
+    });
+
+    // The bar must stay visible — an open overlay pins it regardless of timer.
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "true",
+    );
+  });
+
+  it("control case: no panel open → pointerLeave hides the bar (wide touch)", async () => {
+    setupMatchMediaMatching((q) => q.includes("pointer: coarse"));
+
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    // No panel open — a mouse leave must hide the bar.
+    await act(async () => {
+      fireEvent.pointerLeave(container, { pointerType: "mouse" });
+    });
+
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+  });
+});
+
+// ===========================================================================
+// CP19 — Bug: touch reveal tap must be swallowed
+//
+// On a touch device, when the control bar is HIDDEN, the user's first tap
+// should reveal the bar but must NOT activate the button under their finger.
+// The planned fix: set a ref flag on container pointerdown when bar was hidden;
+// an onClickCapture on control-bar-wrap stops propagation+prevents default on
+// that one click and clears the flag. Net: reveal tap reveals only, a SECOND
+// tap acts.
+//
+// RED state before impl: test 1 fails because today the click IS forwarded to
+// the Settings button, so the popover opens (assertion "menu is null" fails).
+// Test 2 should already be green (bar visible → click goes through normally).
+// ===========================================================================
+
+describe("CoursePlayer — touch reveal tap is swallowed (CP19)", () => {
+  it("reveal tap on hidden bar is swallowed — Settings does NOT open", async () => {
+    // Wide touch: coarse pointer but no narrow-viewport match → popover path.
+    setupMatchMediaMatching((q) => q.includes("pointer: coarse"));
+
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const frame = video!.parentElement as HTMLElement;
+
+    // Force bar hidden via mouse-leave.
+    await act(async () => {
+      fireEvent.pointerLeave(frame, { pointerType: "mouse" });
+    });
+
+    // Guard: bar must actually be hidden before we fire the reveal tap.
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+
+    // Touch reveal tap on the frame — this fires handlePointerActivity →
+    // resetHideTimer → setControlsHiddenByTimer(false) → bar becomes visible.
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerType: "touch" });
+    });
+
+    // Guard: bar must now be visible after the reveal tap.
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "true",
+    );
+
+    // Click the Settings button that is now visible. The planned fix swallows
+    // this click (it was part of the reveal gesture). Today (no fix) the click
+    // goes through and the menu opens, so this assertion is the RED signal.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    });
+
+    // The Settings surface must NOT have opened — the reveal click was swallowed.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("control — no swallow when bar is already visible (Settings opens normally)", async () => {
+    // Same wide-touch setup.
+    setupMatchMediaMatching((q) => q.includes("pointer: coarse"));
+
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    // Bar is visible (no pointerLeave). A normal tap on Settings must work.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    });
+
+    // Wide touch → popover (role="menu"). Swallow must NOT apply here.
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+});
+
+// ===========================================================================
+// CP20 — Bug 4: narrow-viewport breakpoint must be 640px, not 768px
+//
+// Planned production change: VIEWPORT_NARROW_QUERY changes from
+// "(max-width: 768px)" to "(max-width: 640px)". The narrow-viewport store
+// calls matchMedia(VIEWPORT_NARROW_QUERY), so after the change the code will
+// query the string "(max-width: 640px)".
+//
+// RED state today: code queries "(max-width: 768px)" which does NOT contain
+// "640", so the predicate returns false → viewportNarrow=false → wide touch →
+// popover (menu), not dialog → getByRole("dialog") throws → RED.
+//
+// GREEN after fix: code queries "(max-width: 640px)" → predicate contains
+// "640" → true → narrow → bottom sheet → dialog present → GREEN.
+// ===========================================================================
+
+describe("CoursePlayer — narrow-viewport breakpoint is 640px (CP20)", () => {
+  it("touch device that matches max-width:640 gets the bottom sheet (dialog)", async () => {
+    // Simulate a device that is touch AND matches a 640-wide query but NOT a
+    // 768-wide query. Only the string "640" in the query causes a match.
+    setupMatchMediaMatching(
+      (q) => q.includes("pointer: coarse") || q.includes("640"),
+    );
+
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    });
+
+    // Narrow touch (640px breakpoint active) → bottom sheet (role="dialog").
+    // This fails today because the current query "(max-width: 768px)" does not
+    // contain "640", so isNarrow=false and the popover (menu) opens instead.
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });

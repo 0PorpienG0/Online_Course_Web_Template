@@ -76,6 +76,9 @@ function renderBar(opts: {
   state?: Partial<PlayerControlsState>;
   controls?: Partial<PlayerControls>;
   isTouch?: boolean;
+  /** Narrow-viewport flag (matchMedia max-width:768px). Defaults true so the
+   * existing touch tests keep exercising the sheet path. */
+  viewportNarrow?: boolean;
   onSkip?: (seconds: number) => void;
   skipSeconds?: number;
   onSkipSecondsChange?: (seconds: number) => void;
@@ -87,7 +90,7 @@ function renderBar(opts: {
   currentQuality?: number;
   onQualityChange?: (level: number) => void;
   activeQuality?: number;
-  onSheetOpenChange?: (open: boolean) => void;
+  onMenuOpenChange?: (open: boolean) => void;
   /** Passed straight through to <Scrubber> for CB13 wiring assertion. */
   thumbnailFor?: (time: number) => ThumbnailFrame | null;
   /** Passed straight through to <Scrubber> alongside thumbnailFor. */
@@ -97,6 +100,7 @@ function renderBar(opts: {
 } = {}) {
   const controls = buildControls(opts.controls);
   const isTouch = opts.isTouch ?? false;
+  const viewportNarrow = opts.viewportNarrow ?? true;
   const onSkip = opts.onSkip ?? vi.fn();
   const skipSeconds = opts.skipSeconds ?? 10;
   const onSkipSecondsChange = opts.onSkipSecondsChange ?? vi.fn();
@@ -109,7 +113,7 @@ function renderBar(opts: {
   const currentQuality = opts.currentQuality ?? -1;
   const onQualityChange = opts.onQualityChange ?? vi.fn();
   const activeQuality = opts.activeQuality ?? -1;
-  const onSheetOpenChange = opts.onSheetOpenChange;
+  const onMenuOpenChange = opts.onMenuOpenChange;
   const thumbnailFor = opts.thumbnailFor;
   const prefetchUrlsFor = opts.prefetchUrlsFor;
   const onScrubbingChange = opts.onScrubbingChange;
@@ -121,6 +125,7 @@ function renderBar(opts: {
       state={state}
       controls={controls}
       isTouch={isTouch}
+      viewportNarrow={viewportNarrow}
       onSkip={onSkip}
       skipSeconds={skipSeconds}
       onSkipSecondsChange={onSkipSecondsChange}
@@ -132,7 +137,7 @@ function renderBar(opts: {
       currentQuality={currentQuality}
       onQualityChange={onQualityChange}
       activeQuality={activeQuality}
-      onSheetOpenChange={onSheetOpenChange}
+      onMenuOpenChange={onMenuOpenChange}
       thumbnailFor={thumbnailFor}
       prefetchUrlsFor={prefetchUrlsFor}
       onScrubbingChange={onScrubbingChange}
@@ -959,27 +964,27 @@ describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // onSheetOpenChange callback
+  // onMenuOpenChange callback (sheet path)
   // ---------------------------------------------------------------------------
 
-  it("onSheetOpenChange fires true when speed sheet opens, false when it closes", () => {
-    const onSheetOpenChange = vi.fn();
-    renderBar({ isTouch: true, onSheetOpenChange });
+  it("onMenuOpenChange fires true when speed sheet opens, false when it closes", () => {
+    const onMenuOpenChange = vi.fn();
+    renderBar({ isTouch: true, onMenuOpenChange });
     // Open
     fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
-    expect(onSheetOpenChange).toHaveBeenCalledWith(true);
+    expect(onMenuOpenChange).toHaveBeenCalledWith(true);
     // Close via scrim
     fireEvent.click(screen.getByTestId("sheet-scrim"));
-    expect(onSheetOpenChange).toHaveBeenCalledWith(false);
+    expect(onMenuOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("onSheetOpenChange fires true when settings sheet opens, false when it closes", () => {
-    const onSheetOpenChange = vi.fn();
-    renderBar({ isTouch: true, onSheetOpenChange });
+  it("onMenuOpenChange fires true when settings sheet opens, false when it closes", () => {
+    const onMenuOpenChange = vi.fn();
+    renderBar({ isTouch: true, onMenuOpenChange });
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    expect(onSheetOpenChange).toHaveBeenCalledWith(true);
+    expect(onMenuOpenChange).toHaveBeenCalledWith(true);
     fireEvent.click(screen.getByTestId("sheet-scrim"));
-    expect(onSheetOpenChange).toHaveBeenCalledWith(false);
+    expect(onMenuOpenChange).toHaveBeenCalledWith(false);
   });
 
   // ---------------------------------------------------------------------------
@@ -1147,5 +1152,90 @@ describe("ControlBar — onScrubbingChange wired to Scrubber (CB14)", () => {
     fireEvent.change(slider, { target: { value: "90" } });
 
     expect(onScrubbingChange).toHaveBeenCalledWith(true);
+  });
+});
+
+// ===========================================================================
+// CB15 — wide-viewport touch (iPad) uses the popover, NOT the sheet (bug 4)
+//
+// The sheet must now be gated on a NARROW viewport (matchMedia max-width:768px)
+// in addition to touch + windowed. A full-screen-sized iPad is touch + windowed
+// but NOT narrow, so it must get the anchored popover — the bottom-sheet there
+// felt out of place. Phones (narrow) keep the sheet (guarded below + by CB12).
+// ===========================================================================
+
+describe("ControlBar — wide-viewport touch uses popover (CB15)", () => {
+  it("touch + wide viewport: Speed opens a popover, not a dialog", () => {
+    renderBar({ isTouch: true, viewportNarrow: false });
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // The popover still renders the slider (proves the panel opened).
+    expect(screen.getByRole("slider", { name: "Playback speed" })).toBeInTheDocument();
+  });
+
+  it("touch + wide viewport: Settings opens a popover with the Keyboard-shortcuts row", () => {
+    renderBar({ isTouch: true, viewportNarrow: false });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // The shortcuts row only exists on the popover path — its presence proves
+    // the popover (not the sheet) was chosen.
+    expect(screen.getByText("Keyboard shortcuts")).toBeInTheDocument();
+  });
+
+  it("touch + NARROW viewport still uses the sheet (regression guard)", () => {
+    renderBar({ isTouch: true, viewportNarrow: true });
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+// ===========================================================================
+// CB16 — onMenuOpenChange fires on the POPOVER path too (bug 4 follow-on)
+//
+// Switching iPad to the popover means an open Settings/Speed popover is no
+// longer a sheet, so the old sheet-only `onSheetOpenChange` would never fire
+// and the 2.5s auto-hide could yank an open popover. The renamed
+// onMenuOpenChange must fire for EITHER surface so CoursePlayer can pin the bar.
+// ===========================================================================
+
+describe("ControlBar — onMenuOpenChange fires on the popover path (CB16)", () => {
+  it("fires true/false for the speed POPOVER (non-touch)", () => {
+    const onMenuOpenChange = vi.fn();
+    renderBar({ isTouch: false, onMenuOpenChange });
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    expect(onMenuOpenChange).toHaveBeenCalledWith(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onMenuOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("fires true for the settings POPOVER on wide-viewport touch (iPad)", () => {
+    const onMenuOpenChange = vi.fn();
+    renderBar({ isTouch: true, viewportNarrow: false, onMenuOpenChange });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(onMenuOpenChange).toHaveBeenCalledWith(true);
+  });
+});
+
+// ===========================================================================
+// CB17 — popover / menu surfaces disable text selection (bug 2)
+//
+// iOS long-press was selecting control labels / popping the callout menu. The
+// portalled BottomSheet card is covered in bottom-sheet.test.tsx; here we cover
+// the in-frame popover surfaces, which all share the `menuPanel` class string.
+// ===========================================================================
+
+describe("ControlBar — popover surfaces disable text selection (CB17)", () => {
+  it("the settings popover menu carries select-none", () => {
+    renderBar({ isTouch: false });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("menu").className).toContain("select-none");
+  });
+
+  it("the speed popover surface carries select-none", () => {
+    renderBar({ isTouch: false });
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    const slider = screen.getByRole("slider", { name: "Playback speed" });
+    // The popover panel is the slider's nearest select-none ancestor.
+    expect(slider.closest(".select-none")).not.toBeNull();
   });
 });
