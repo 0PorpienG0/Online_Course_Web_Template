@@ -1109,7 +1109,9 @@ describe("ControlBar — thumbnailFor wired to Scrubber (CB13)", () => {
     // thumbnailFor(90), and useHeldThumbnail begins decoding the sheet.
     const slider = screen.getByRole("slider", { name: "Seek" });
     await act(async () => {
-      fireEvent.change(slider, { target: { value: "90" } });
+      // width=200, duration=120 → clientX for 90s = 90/120*200 = 150
+      fireEvent.pointerDown(slider, { clientX: 150, pointerId: 1 });
+      fireEvent.pointerMove(slider, { clientX: 150, pointerId: 1 });
     });
 
     // Resolve the FakeImage decode so displayed updates and scrub-thumb appears.
@@ -1148,8 +1150,7 @@ describe("ControlBar — onScrubbingChange wired to Scrubber (CB14)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
+    fireEvent.pointerDown(slider, { clientX: 0, pointerId: 1 });
 
     expect(onScrubbingChange).toHaveBeenCalledWith(true);
   });

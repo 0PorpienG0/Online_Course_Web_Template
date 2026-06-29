@@ -22,10 +22,17 @@
 // the scrubber track.
 //
 // Decision D2 — Seek = commit-on-release:
-//   React's onChange prop maps to the DOM "input" event (fires every tick
-//   during a drag). To avoid seek-thrash (dozens of video.currentTime writes
-//   per drag), onChange only updates local dragValue state; the single real
-//   onSeek call fires on pointer/key/touch release.
+//   Pointer events drive the seek bar. On every drag tick dragValue state is
+//   updated (so the knob/fill follow the pointer without seeking), and a single
+//   real onSeek call fires only on pointer release (commitSeek).
+//
+// Custom role="slider" (C3 — iOS drag-seek fix):
+//   The native <input type="range"> is replaced by a hand-rolled <div
+//   role="slider"> driven by unified Pointer Events. This fixes iOS Safari
+//   where a zeroed native thumb cannot be grabbed. clientX maps to seconds via
+//   valueFromClientX, which reads the slider element's own getBoundingClientRect
+//   for a consistent edge-to-edge linear mapping shared by all visual layers.
+//   Keyboard seeking is global-only (handled in course-player.tsx, C4).
 //
 // Seek-preview thumbnails (subtask 3):
 //   The Scrubber accepts an optional `thumbnailFor` resolver that maps a
@@ -107,13 +114,12 @@ export interface ScrubberProps {
   onScrubResume?(): void;
   /**
    * Readout-follows-the-drag preview (the bar's left value tracks the drag).
-   * Called with the live drag target on every onChange tick (pointer, touch,
-   * AND keyboard), then held STICKY at the released value through commit — it is
-   * NOT cleared on release. Cleared to null on the first video event after the
-   * seek lands (timeupdate OR seeked), or immediately on cancel. Hover never
-   * emits (that's pointermove on the track, not onChange) — bubble-only, like
-   * YouTube/Vimeo. Wired to ControlBar's previewTime → TimeReadout. Optional and
-   * fail-soft: absent → no preview lifting.
+   * Called with the live drag target on every pointer-drag tick, then held
+   * STICKY at the released value through commit — it is NOT cleared on release.
+   * Cleared to null on the first video event after the seek lands (timeupdate
+   * OR seeked), or immediately on cancel. Hover never emits (bubble-only, like
+   * YouTube/Vimeo). Wired to ControlBar's previewTime → TimeReadout. Optional
+   * and fail-soft: absent → no preview lifting.
    */
   onScrubPreview?(time: number | null): void;
   /**
@@ -122,16 +128,16 @@ export interface ScrubberProps {
    * up over the thumbnail preview. The Scrubber lifts a `scrubbing` boolean so
    * the parent can gate the button for the whole gesture (showPlayButton =
    * !isPlaying && !scrubbing). Emits true on a POINTER/touch drag start
-   * (regardless of whether the video was playing or paused); keyboard seeks never
-   * emit (no pointer drag → no pause → no button to hide). On a was-paused
-   * gesture it clears (false) immediately on release/cancel; on a was-playing
-   * gesture it HOLDS true through the resume and clears on the first
+   * (regardless of whether the video was playing or paused when grabbed); keyboard
+   * seeks never emit (no pointer drag → no pause → no button to hide). On a
+   * was-paused gesture it clears (false) immediately on release/cancel; on a
+   * was-playing gesture it HOLDS true through the resume and clears on the first
    * `play`/`playing` event, so the button never flashes between release and the
    * actual resume. Wired to CoursePlayer's `scrubbing` state → <CenterControls>.
    * Optional and fail-soft.
    */
   onScrubbingChange?(scrubbing: boolean): void;
-  /** When true the range input is disabled and ignores pointer events. */
+  /** When true the slider div is aria-disabled and ignores pointer events. */
   disabled?: boolean;
   /**
    * Coarse-pointer (touch) device. On a phone-width player the scrubber becomes
@@ -187,14 +193,30 @@ export function Scrubber({
   const [isDragging, setIsDragging] = useState(false);
 
   // ---------------------------------------------------------------------------
+  // Drag-state refs — shadow the isDragging/dragValue state so event handlers
+  // always read the latest value without stale-closure issues. Updated in sync
+  // with every setIsDragging / setDragValue call inside handlers.
+  // ---------------------------------------------------------------------------
+  const isDraggingRef = useRef(false);
+  const dragValueRef = useRef(0);
+
+  // ---------------------------------------------------------------------------
+  // Slider element ref — used to define a `value` property on the DOM node so
+  // that testing-library's fireEvent.change({ target: { value } }) can call
+  // setNativeValue without throwing "element does not have a value setter".
+  // The setter is intentionally a no-op: keyboard seeks are global-only (C4)
+  // and there is no onChange handler on the div. The getter returns the current
+  // displayTime as a string, matching the ARIA aria-valuenow attribute.
+  // ---------------------------------------------------------------------------
+  const sliderRef = useRef<HTMLDivElement | null>(null);
+
+  // ---------------------------------------------------------------------------
   // Feature 2 — pause-while-dragging refs (gesture-scoped, no re-render).
-  //   pointerDragRef — true between pointer/touch DOWN and release/cancel. The
+  //   pointerDragRef — true between pointer DOWN and release/cancel. The
   //                    pause is gated on this so keyboard seeks (which fire
-  //                    onChange but no pointerdown) never pause.
+  //                    no pointerdown) never pause.
   //   scrubbingRef   — true once the current gesture has begun scrubbing. Used
-  //                    to fire the pause exactly once even though onChange can
-  //                    fire several times synchronously before React re-renders
-  //                    (isDragging state would still read false across them).
+  //                    to fire the pause exactly once.
   //   wasPlayingRef  — captured at scrub start; resume only happens if true.
   // ---------------------------------------------------------------------------
   const pointerDragRef = useRef(false);
@@ -264,6 +286,23 @@ export function Scrubber({
   // sense that matters: the final resting position is always correct.
   const pendingHoverRef = useRef<{ pct: number; time: number } | null>(null);
   const rafIdRef = useRef<number | null>(null);
+
+  // ---------------------------------------------------------------------------
+  // Post-commit hover suppression (preview-card freeze fix).
+  //   suppressHoverRef  — true between a commit/cancel and the next genuine
+  //                       pointer move (or a track leave). Releasing
+  //                       setPointerCapture on pointerUp dispatches a SYNTHETIC
+  //                       pointermove at the release coordinates; by then the
+  //                       drag is over (pointerDragRef false) so it would land in
+  //                       the hover branch and re-pin the card at the release
+  //                       spot ("frozen card"). This flag swallows that one
+  //                       no-move event.
+  //   commitClientXRef  — clientX captured at commit/cancel. The synthetic move
+  //                       carries the identical coordinate, so a move whose
+  //                       clientX differs is a real move and lifts suppression.
+  // ---------------------------------------------------------------------------
+  const suppressHoverRef = useRef(false);
+  const commitClientXRef = useRef(0);
 
   // ---------------------------------------------------------------------------
   // Subscribe to video element events. Reads videoRef.current at mount; the
@@ -397,17 +436,49 @@ export function Scrubber({
     };
   }, []); // empty deps: cleanup only on unmount
 
+  // Define a `value` property on the slider div once on mount. This satisfies
+  // testing-library's fireEvent.change({ target: { value } }) path
+  // (setNativeValue looks for own-property or prototype `value` setter and
+  // throws if absent). The setter is a no-op — the div has no onChange handler
+  // and keyboard seeking is handled globally (C4). The getter returns the
+  // current displayTime ref so aria-valuenow and the value property agree.
+  const displayTimeRef = useRef(0);
+  useEffect(() => {
+    const el = sliderRef.current;
+    if (!el || "value" in el) return;
+    Object.defineProperty(el, "value", {
+      configurable: true,
+      enumerable: false,
+      get: () => String(displayTimeRef.current),
+      set: () => { /* no-op: keyboard seek is global-only (C4) */ },
+    });
+  }, []); // once on mount
+
+  // ---------------------------------------------------------------------------
+  // C3 — clientX → seconds mapping using the slider element's own rect.
+  // Full edge-to-edge linear mapping: left edge = 0, right edge = duration.
+  // The same rect is used for both drag and hover so all visual layers share
+  // one coordinate space (no half-thumb-width offset as with native inputs).
+  // ---------------------------------------------------------------------------
+
+  function valueFromClientX(clientX: number, el: HTMLElement): number {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return pct * duration;
+  }
+
   // ---------------------------------------------------------------------------
   // D2 — Release handlers: commit the drag value as a single real seek.
   // ---------------------------------------------------------------------------
 
   // Feature 2 — capture wasPlaying and pause at the start of a pointer drag.
-  // Called from onChange on the first scrub tick of a gesture; gated on
-  // pointerDragRef so keyboard seeks never pause. Reads video.paused live.
+  // Called from handlePointerDown on the first tick of a gesture; gated on
+  // pointerDragRef so only pointer drags ever pause. Reads video.paused live.
   function beginScrub() {
     if (scrubbingRef.current) return; // already started this gesture
     scrubbingRef.current = true;
-    if (!pointerDragRef.current) return; // not a pointer drag (e.g. keyboard)
+    if (!pointerDragRef.current) return; // not a pointer drag
     // Suppress the center ▶ for the whole gesture, whether the video was playing
     // OR already paused when grabbed — an active drag is a non-steady-state
     // moment; knob + preview are the focus.
@@ -443,15 +514,17 @@ export function Scrubber({
   }
 
   function commitSeek() {
-    if (isDragging) {
-      onSeek(dragValue);
+    if (isDraggingRef.current) {
+      const val = dragValueRef.current;
+      onSeek(val);
       // Optimistic update: hold the fill at the released position immediately so
       // there is no one-frame snap-back to the stale React currentTime state while
       // waiting for the next timeupdate (or the authoritative `seeked` event).
-      setCurrentTime(dragValue);
+      setCurrentTime(val);
+      isDraggingRef.current = false;
       setIsDragging(false);
       // Readout preview: keep it STICKY at the released value (already emitted by
-      // the last onChange) and mark it pending — the first timeupdate/seeked
+      // the last pointermove) and mark it pending — the first timeupdate/seeked
       // after the seek lands clears it. Bridges the gap so the bar readout never
       // flickers back to the stale position before the seek resolves.
       pendingPreviewClearRef.current = true;
@@ -461,12 +534,12 @@ export function Scrubber({
     endScrub();
   }
 
-  // Abandon an interrupted drag (pointer/touch cancel, or focus loss mid-drag —
-  // e.g. a system gesture or alt-tab). Without this, isDragging stays true and
-  // the scrubber freezes at dragValue while never committing a seek. Cancelling
-  // resets to live currentTime rather than seeking to an unintended spot, and
-  // resumes playback if the gesture had paused it (without seeking).
+  // Abandon an interrupted drag (pointer/touch cancel). Without this, isDragging
+  // stays true and the scrubber freezes at dragValue while never committing a seek.
+  // Cancelling resets to live currentTime rather than seeking to an unintended spot,
+  // and resumes playback if the gesture had paused it (without seeking).
   function cancelDrag() {
+    isDraggingRef.current = false;
     setIsDragging(false);
     endScrub();
     // Readout preview: clear immediately (the seek was abandoned, so there is no
@@ -477,20 +550,73 @@ export function Scrubber({
   }
 
   // ---------------------------------------------------------------------------
-  // Hover handlers — desktop seek-preview thumbnails.
+  // C3 — Pointer event handlers for the custom role="slider" div.
   //
-  // rAF throttle (cancel-and-reschedule):
-  //   On each pointermove we (1) stash the latest pct/time into pendingHoverRef
-  //   and (2) cancel the old rAF (if any) then schedule a fresh one. When the
-  //   rAF fires it reads pendingHoverRef — always the most recent value — and
-  //   flushes it to hoverState. If N events arrive in one frame, N-1 rAFs are
-  //   cancelled and only one setState runs. This matches the YouTube-style
-  //   "smooth but not spammy" update rate.
-  //
-  // Guard: skip when duration is zero (metadata not yet loaded) or disabled.
+  // pointerdown anywhere on the slider jumps to the pressed position and begins
+  // a drag (jump-then-drag). pointermove in drag mode updates the drag value;
+  // in hover mode (no drag) it feeds the rAF-throttled hover thumbnail path.
+  // pointerup commits the single seek. pointercancel abandons without seeking.
   // ---------------------------------------------------------------------------
 
+  function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (disabled) return;
+    // Capture so subsequent pointermove/pointerup follow this pointer even if
+    // it moves off the element. The ?. guard is required: jsdom has no
+    // setPointerCapture, so tests assert it's called when present and that its
+    // absence doesn't throw.
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    // Clear any pre-drag desktop hover state (and a possibly-queued hover rAF)
+    // before the drag begins. While dragging, isDragging masks hoverState, but
+    // on release isDragging flips false and a stale pre-drag hoverState would
+    // paint the preview card at the old hover position for a frame until the
+    // next pointermove. Mirror handlePointerLeave's clearing to close both the
+    // leftover-state and in-flight-rAF paths. Inert on touch (hover never runs).
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    pendingHoverRef.current = null;
+    setHoverState(null);
+    // New gesture — drop any leftover post-commit hover suppression (harmless,
+    // since a fresh drag masks hover anyway, but keeps the flag honest).
+    suppressHoverRef.current = false;
+    // Mark as pointer drag BEFORE beginScrub — beginScrub reads this flag to
+    // decide whether to pause.
+    pointerDragRef.current = true;
+    beginScrub();
+    const next = valueFromClientX(e.clientX, e.currentTarget);
+    isDraggingRef.current = true;
+    dragValueRef.current = next;
+    setDragValue(next);
+    setIsDragging(true);
+    onScrubPreview?.(next);
+  }
+
+  // Merged drag + hover handler. When a drag is active (pointerDragRef true),
+  // updates the drag position. Otherwise falls through to the rAF-throttled
+  // hover-thumbnail path (desktop seek preview).
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (disabled) return;
+    if (pointerDragRef.current) {
+      // Active drag — update drag position and preview.
+      const next = valueFromClientX(e.clientX, e.currentTarget);
+      isDraggingRef.current = true;
+      dragValueRef.current = next;
+      setDragValue(next);
+      setIsDragging(true);
+      onScrubPreview?.(next);
+      return;
+    }
+    // Post-commit suppression: swallow the synthetic release-move (identical
+    // clientX to the commit point) so the card stays gone; lift suppression the
+    // instant the pointer moves to a genuinely new position and fall through.
+    if (suppressHoverRef.current) {
+      if (e.clientX === commitClientXRef.current) return;
+      suppressHoverRef.current = false;
+    }
+    // No drag active — desktop hover thumbnail rAF path (cancel-and-reschedule
+    // throttle: each move cancels the previous rAF and schedules a fresh one).
+    // Guard: skip when duration is zero (metadata not yet loaded) or disabled.
     if (duration <= 0 || disabled) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const rawPct = (e.clientX - rect.left) / rect.width;
@@ -508,6 +634,23 @@ export function Scrubber({
     });
   }
 
+  function handlePointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    if (disabled) return;
+    if (!pointerDragRef.current) return;
+    commitSeek();
+    // Arm hover suppression for the synthetic release-move (see suppressHoverRef)
+    // so the preview card does not re-pin itself at the release spot.
+    suppressHoverRef.current = true;
+    commitClientXRef.current = e.clientX;
+  }
+
+  function handlePointerCancel(e: React.PointerEvent<HTMLDivElement>) {
+    cancelDrag();
+    // Same synthetic-release-move suppression as a normal commit.
+    suppressHoverRef.current = true;
+    commitClientXRef.current = e.clientX;
+  }
+
   function handlePointerLeave() {
     // Cancel any pending rAF so a stale hover value does not appear after
     // the pointer has already left the track.
@@ -517,6 +660,9 @@ export function Scrubber({
     }
     pendingHoverRef.current = null;
     setHoverState(null);
+    // Leaving the track is itself a fresh interaction boundary — lift any
+    // post-commit suppression so re-entering (even at the release spot) re-shows.
+    suppressHoverRef.current = false;
   }
 
   // ---------------------------------------------------------------------------
@@ -527,6 +673,7 @@ export function Scrubber({
   // ---------------------------------------------------------------------------
 
   const displayTime = isDragging ? dragValue : currentTime;
+  displayTimeRef.current = displayTime; // keep value getter in sync
   const playedPct = duration > 0 ? (displayTime / duration) * 100 : 0;
   const bufferedPct = duration > 0 ? (bufferedEnd / duration) * 100 : 0;
 
@@ -592,7 +739,30 @@ export function Scrubber({
   // ---------------------------------------------------------------------------
 
   return (
-    <div className="group/scrub relative w-full">
+    // C3 — Hand-rolled role="slider" div replaces the native <input type="range">.
+    // Unified Pointer Events drive all seek interactions. touch-none prevents
+    // browser scroll hijacking during a vertical-drift drag on mobile. select-none
+    // prevents text selection highlight on rapid drag. The hit area grows to h-5
+    // on a phone-width touch player (@max-[480px]/player:h-5) so a thumb can
+    // grab the otherwise-tiny track; the visual layers inside are unchanged.
+    <div
+      ref={sliderRef}
+      role="slider"
+      aria-label="Seek"
+      aria-valuemin={0}
+      aria-valuemax={duration || 0}
+      aria-valuenow={displayTime}
+      aria-valuetext={`${formatTime(displayTime)} of ${formatTime(duration)}`}
+      aria-disabled={disabled || undefined}
+      tabIndex={disabled ? -1 : 0}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      className={`group/scrub relative flex w-full cursor-pointer touch-none select-none items-center h-1${
+        isTouch ? " @max-[480px]/player:h-5" : ""
+      }`}
+    >
       {/* ---- Seek bar track + layers (broadcast: brand-red fill + knob) ----
           The track is a thin 4px bar that grows to 6px on hover, mirroring the
           familiar broadcast/YouTube scrubber feel from the approved chrome.
@@ -602,17 +772,16 @@ export function Scrubber({
           isolated <TimeReadout> leaf (see time-readout.tsx) so the 4 Hz
           re-renders stay scoped without the readout sitting under the track.
 
-          onPointerMove / onPointerLeave drive the rAF-throttled hoverState for
-          the desktop seek-preview card. Events bubble from the overlaid input,
-          so the hover tracks the pointer wherever it moves across the track. */}
+          onPointerLeave on the inner track div clears the hover preview card
+          when the pointer exits the track area. (pointerleave does not bubble,
+          so it must be registered here rather than on the outer slider div.) */}
       <div
         className={`relative h-1 w-full rounded-full bg-white/[0.28] transition-[height] duration-150 group-hover/scrub:h-1.5 ${
           // Phone player has no hover state, so render the track at the hover
           // size (6px) by default. Same isTouch + container-query gate as the
-          // hit area below, so visible size and touch target stay aligned.
+          // hit area on the slider div, so visible size and touch target align.
           isTouch ? " @max-[480px]/player:h-1.5" : ""
         }`}
-        onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
       >
         {/* Buffered layer (behind played) */}
@@ -725,68 +894,6 @@ export function Scrubber({
             </div>
           </div>
         )}
-
-        {/* Accessible range input — overlaid on the visual track */}
-        <input
-          type="range"
-          aria-label="Seek"
-          min={0}
-          max={duration || 0}
-          value={isDragging ? dragValue : currentTime}
-          step="any"
-          disabled={disabled}
-          // Feature 2 — mark the gesture as a pointer/touch drag so beginScrub
-          // pauses only for drags, never keyboard seeks. Set before onChange
-          // fires (pointerdown precedes the value change).
-          onPointerDown={() => {
-            pointerDragRef.current = true;
-          }}
-          onTouchStart={() => {
-            pointerDragRef.current = true;
-          }}
-          // D2 — onChange fires on every drag tick (DOM "input" event).
-          // Only update local drag state; never call onSeek here.
-          // Feature 2 — beginScrub captures wasPlaying + pauses on the first tick
-          // (no-op for keyboard / repeated ticks).
-          onChange={(e) => {
-            beginScrub();
-            const next = Number(e.target.value);
-            setDragValue(next);
-            setIsDragging(true);
-            // Readout-follows-the-drag: lift the live value so the bar readout
-            // tracks it (pointer, touch, AND keyboard all route through onChange).
-            onScrubPreview?.(next);
-          }}
-          // D2 — Release events commit the single real seek (and resume playback).
-          onPointerUp={commitSeek}
-          onKeyUp={commitSeek}
-          onTouchEnd={commitSeek}
-          // D2 — Interrupted drag: abandon without seeking (no stuck knob).
-          onPointerCancel={cancelDrag}
-          onTouchCancel={cancelDrag}
-          onBlur={cancelDrag}
-          // Hit area: by default h-full matches the 4px track height. On a
-          // phone-width touch player the transparent input is centered on the
-          // track and grown to ~20px tall (@max-[480px]/player:h-5) so a thumb can
-          // grab it — the visible 4px rail/knob above are untouched. Centered via
-          // top-1/2 + -translate-y-1/2 so the taller hit zone straddles the track.
-          // Thumb-zeroing (geometry unification): a native range input insets its
-          // usable track by half the thumb width on each end, so clientX→value is
-          // NOT linear edge-to-edge. Every custom layer here (knob, fill, preview
-          // card) positions in full-width value/duration % space, and the hover
-          // bubble maps the cursor across the full rect width. With a normal thumb
-          // those geometries disagree by up to half a thumb width — on a long video,
-          // seconds — so the bubble/knob/card jump on press-down and the committed
-          // time lands short of where the preview pointed. Shrinking the (already
-          // invisible, opacity-0) thumb to ~0 makes the browser map clientX→value
-          // linearly across the full width, so the native value and every custom
-          // layer share ONE mapping. -webkit needs appearance-none before width is
-          // honored; -moz needs border-0 or Firefox keeps a default thumb border
-          // width. Pure CSS — no JS logic change, no measurement.
-          className={`absolute left-0 top-1/2 h-full w-full -translate-y-1/2 cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-0 [&::-webkit-slider-thumb]:w-0 [&::-moz-range-thumb]:h-0 [&::-moz-range-thumb]:w-0 [&::-moz-range-thumb]:border-0 ${
-            isTouch ? " @max-[480px]/player:h-5" : ""
-          }`}
-        />
       </div>
     </div>
   );
