@@ -873,31 +873,42 @@ describe("Scrubber — disabled state (SC5)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// SC7 — Phone hit-area gate (D8).
+// SC7 — Touch hit-area gate (D8).
 //
-// On a phone-width touch player the transparent <input> hit zone grows
-// vertically (@max-[480px]/player:h-5) so a thumb can grab the otherwise-4px
-// track. The container-query threshold itself is browser-only; here we just
-// assert the gate — the enlarge class is applied only when isTouch is true.
+// On ANY touch device (phone AND iPad/wide-touch) the transparent slider hit
+// zone grows vertically to h-5 (20px) so a finger can grab the otherwise-4px
+// track. This is gated on isTouch alone — deliberately NOT behind the
+// @max-[480px]/player phone query, since fat-finger hit-testing is just as hard
+// on a roomy iPad as on a phone. A non-touch (precise) pointer keeps the slim
+// h-1 (4px) target. The VISIBLE track + knob enlargement below stays phone-only,
+// so iPad's bar still looks 4px — only the hit area widens.
 // ---------------------------------------------------------------------------
 
-describe("Scrubber — phone hit-area gate (SC7)", () => {
-  const HIT = "@max-[480px]/player:h-5";
+describe("Scrubber — touch hit-area gate (SC7)", () => {
+  const HIT = "h-5";
+  const SLIM = "h-1";
   // On a phone player (no hover state) the VISIBLE track + knob render at the
-  // hover size by default — same container-query gate as the hit area above.
+  // hover size by default — this stays behind the phone-width container query,
+  // so an iPad keeps the slim 4px bar (only the hit area above is widened).
   const TRACK_BIG = "@max-[480px]/player:h-1.5";
   const KNOB_BIG = "@max-[480px]/player:h-[17px]";
 
-  it("adds the enlarged hit-area class when isTouch=true", () => {
+  it("adds the enlarged hit-area class on any touch device (isTouch=true)", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} isTouch={true} />);
-    expect(screen.getByRole("slider", { name: "Seek" }).className).toContain(HIT);
+    const cls = screen.getByRole("slider", { name: "Seek" }).className;
+    expect(cls).toContain(HIT);
+    // The slim 4px target is replaced, not stacked alongside (avoids the
+    // h-1/h-5 same-specificity ordering ambiguity).
+    expect(cls).not.toContain(SLIM);
   });
 
-  it("omits the enlarged hit-area class when isTouch is false/omitted", () => {
+  it("uses the slim hit-area target when isTouch is false/omitted", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
-    expect(screen.getByRole("slider", { name: "Seek" }).className).not.toContain(HIT);
+    const cls = screen.getByRole("slider", { name: "Seek" }).className;
+    expect(cls).toContain(SLIM);
+    expect(cls).not.toContain(HIT);
   });
 
   it("enlarges the visible track + knob to the hover size on a phone player (isTouch=true)", () => {
