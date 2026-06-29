@@ -123,6 +123,46 @@ function buildVideoRef(opts: {
   return { current: video };
 }
 
+/**
+ * Drive a pointer drag/tap on the role="slider" div to a target time `value`
+ * (seconds). Mocks the slider's rect as {left:0, width:duration} so clientX maps
+ * 1:1 to seconds. `steps` lets a test fire intermediate drag positions before the
+ * final value; pass [] for a pure tap to `value`.
+ */
+function dragTo(
+  slider: HTMLElement,
+  value: number,
+  duration: number,
+  steps: number[] = [],
+) {
+  vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({
+    left: 0, width: duration, top: 0, right: duration, bottom: 4, height: 4,
+    x: 0, y: 0, toJSON: () => ({}),
+  } as DOMRect);
+  fireEvent.pointerDown(slider, { clientX: steps[0] ?? value, pointerId: 1 });
+  for (const s of steps) fireEvent.pointerMove(slider, { clientX: s, pointerId: 1 });
+  fireEvent.pointerMove(slider, { clientX: value, pointerId: 1 });
+  fireEvent.pointerUp(slider, { clientX: value, pointerId: 1 });
+}
+
+/**
+ * Begin a pointer drag and move to `value` WITHOUT releasing — for tests that
+ * assert mid-drag state (no commit). Same 1:1 rect mock as dragTo.
+ */
+function dragStart(slider: HTMLElement, value: number, duration: number) {
+  vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({
+    left: 0, width: duration, top: 0, right: duration, bottom: 4, height: 4,
+    x: 0, y: 0, toJSON: () => ({}),
+  } as DOMRect);
+  fireEvent.pointerDown(slider, { clientX: value, pointerId: 1 });
+  fireEvent.pointerMove(slider, { clientX: value, pointerId: 1 });
+}
+
+/** Cancel an in-flight pointer drag. */
+function dragCancel(slider: HTMLElement) {
+  fireEvent.pointerCancel(slider, { pointerId: 1 });
+}
+
 // ---------------------------------------------------------------------------
 // Setup / teardown
 // ---------------------------------------------------------------------------
@@ -163,8 +203,9 @@ describe("Scrubber — event-driven updates (SC2)", () => {
       ref.current!.dispatchEvent(new Event("timeupdate"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" }) as HTMLInputElement;
-    expect(Number(slider.value)).toBe(30);
+    // The hand-rolled div exposes its value via aria-valuenow (no input .value).
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    expect(slider).toHaveAttribute("aria-valuenow", "30");
   });
 
   it("updates duration after loadedmetadata", async () => {
@@ -180,8 +221,9 @@ describe("Scrubber — event-driven updates (SC2)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" }) as HTMLInputElement;
-    expect(Number(slider.max)).toBe(120);
+    // Range max maps to aria-valuemax on the div.
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    expect(slider).toHaveAttribute("aria-valuemax", "120");
   });
 
   it("updates range max after durationchange", async () => {
@@ -196,8 +238,8 @@ describe("Scrubber — event-driven updates (SC2)", () => {
       ref.current!.dispatchEvent(new Event("durationchange"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" }) as HTMLInputElement;
-    expect(Number(slider.max)).toBe(65);
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    expect(slider).toHaveAttribute("aria-valuemax", "65");
   });
 });
 
@@ -259,31 +301,17 @@ describe("Scrubber — commit-on-release onSeek (SC4)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    // Drag to 45 (no commit yet) then release.
-    fireEvent.change(slider, { target: { value: "45" } });
+    // Drag to 45 — onSeek must not fire mid-drag, only on release.
+    dragStart(slider, 45, 120);
     expect(onSeek).not.toHaveBeenCalled();
 
-    fireEvent.pointerUp(slider);
+    fireEvent.pointerUp(slider, { clientX: 45, pointerId: 1 });
     expect(onSeek).toHaveBeenCalledTimes(1);
     expect(onSeek).toHaveBeenCalledWith(45);
   });
 
-  it("commits on key-up too (keyboard seek)", async () => {
-    const onSeek = vi.fn();
-    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
-
-    render(<Scrubber videoRef={ref} onSeek={onSeek} />);
-    await act(async () => {
-      ref.current!.dispatchEvent(new Event("loadedmetadata"));
-    });
-
-    const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.change(slider, { target: { value: "30" } });
-    fireEvent.keyUp(slider, { key: "ArrowRight" });
-
-    expect(onSeek).toHaveBeenCalledTimes(1);
-    expect(onSeek).toHaveBeenCalledWith(30);
-  });
+  // Keyboard seeking is global-only (course-player) post-rebuild — see
+  // ios-drag-seek-custom-scrubber-decisions C4.
 
   it("passes the exact float value through on release", async () => {
     const onSeek = vi.fn();
@@ -295,8 +323,7 @@ describe("Scrubber — commit-on-release onSeek (SC4)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.change(slider, { target: { value: "67.5" } });
-    fireEvent.pointerUp(slider);
+    dragTo(slider, 67.5, 120);
 
     expect(onSeek).toHaveBeenCalledWith(67.5);
   });
@@ -323,10 +350,10 @@ describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    // Several drag steps — each fires onChange — none should seek.
-    fireEvent.change(slider, { target: { value: "20" } });
-    fireEvent.change(slider, { target: { value: "40" } });
-    fireEvent.change(slider, { target: { value: "60" } });
+    // Several drag steps — none should seek (no release).
+    dragStart(slider, 20, 120);
+    fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
+    fireEvent.pointerMove(slider, { clientX: 60, pointerId: 1 });
     expect(onSeek).not.toHaveBeenCalled();
   });
 
@@ -342,7 +369,7 @@ describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
     expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.change(slider, { target: { value: "90" } });
+    dragStart(slider, 90, 120);
 
     const bubble = document.querySelector("[data-testid='scrub-bubble']");
     expect(bubble).not.toBeNull();
@@ -359,7 +386,7 @@ describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.change(slider, { target: { value: "90" } });
+    dragStart(slider, 90, 120);
 
     // 90/120 = 75% — reflects the drag target, not the live currentTime (10).
     const played = document.querySelector("[data-testid='played-bar']") as HTMLElement;
@@ -382,10 +409,10 @@ describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.change(slider, { target: { value: "90" } });
+    dragStart(slider, 90, 120);
     expect(document.querySelector("[data-testid='scrub-bubble']")).not.toBeNull();
 
-    fireEvent.pointerUp(slider);
+    fireEvent.pointerUp(slider, { clientX: 90, pointerId: 1 });
     expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
   });
 
@@ -399,11 +426,11 @@ describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.change(slider, { target: { value: "90" } });
+    dragStart(slider, 90, 120);
     expect(document.querySelector("[data-testid='scrub-bubble']")).not.toBeNull();
 
     // Interrupted drag: bubble clears and NO seek is committed (no stuck knob).
-    fireEvent.pointerCancel(slider);
+    dragCancel(slider);
     expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
     expect(onSeek).not.toHaveBeenCalled();
   });
@@ -435,8 +462,7 @@ describe("Scrubber — no jump-back on release (SC9)", () => {
     // Drag to 90 and release. onSeek is a stub (does not write currentTime), and
     // NO timeupdate is dispatched — so the only thing that can hold the fill at
     // the released spot is commitSeek's optimistic local update.
-    fireEvent.change(slider, { target: { value: "90" } });
-    fireEvent.pointerUp(slider);
+    dragTo(slider, 90, 120);
 
     // 90/120 = 75%. Pre-fix this read 8.33% (stale currentTime=10) for a frame.
     const played = document.querySelector("[data-testid='played-bar']") as HTMLElement;
@@ -452,8 +478,7 @@ describe("Scrubber — no jump-back on release (SC9)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.change(slider, { target: { value: "90" } });
-    fireEvent.pointerUp(slider);
+    dragTo(slider, 90, 120);
 
     // The element lands slightly off the request (keyframe snap) at 84.
     (ref.current as HTMLVideoElement & { currentTime: number }).currentTime = 84;
@@ -537,13 +562,12 @@ describe("Scrubber — pause while dragging (SC13)", () => {
     const slider = screen.getByRole("slider", { name: "Seek" });
 
     // Pointer drag begins → pause once; not resumed yet.
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
+    dragStart(slider, 90, 120);
     expect(onScrubPause).toHaveBeenCalledTimes(1);
     expect(onScrubResume).not.toHaveBeenCalled();
 
     // Release → seek committed AND resume fires once.
-    fireEvent.pointerUp(slider);
+    fireEvent.pointerUp(slider, { clientX: 90, pointerId: 1 });
     expect(onSeek).toHaveBeenCalledWith(90);
     expect(onScrubResume).toHaveBeenCalledTimes(1);
   });
@@ -567,42 +591,17 @@ describe("Scrubber — pause while dragging (SC13)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
-    fireEvent.pointerUp(slider);
+    dragTo(slider, 90, 120);
 
     expect(onSeek).toHaveBeenCalledWith(90);
     expect(onScrubPause).not.toHaveBeenCalled();
     expect(onScrubResume).not.toHaveBeenCalled();
   });
 
-  it("does NOT pause on a keyboard seek (no pointer drag)", async () => {
-    const onSeek = vi.fn();
-    const onScrubPause = vi.fn();
-    const onScrubResume = vi.fn();
-    const ref = buildVideoRef({ duration: 120, currentTime: 0, paused: false });
-
-    render(
-      <Scrubber
-        videoRef={ref}
-        onSeek={onSeek}
-        onScrubPause={onScrubPause}
-        onScrubResume={onScrubResume}
-      />,
-    );
-    await act(async () => {
-      ref.current!.dispatchEvent(new Event("loadedmetadata"));
-    });
-
-    const slider = screen.getByRole("slider", { name: "Seek" });
-    // Keyboard seek: change + keyUp, NO pointerdown.
-    fireEvent.change(slider, { target: { value: "30" } });
-    fireEvent.keyUp(slider, { key: "ArrowRight" });
-
-    expect(onSeek).toHaveBeenCalledWith(30);
-    expect(onScrubPause).not.toHaveBeenCalled();
-    expect(onScrubResume).not.toHaveBeenCalled();
-  });
+  // Keyboard seeking is global-only (course-player) post-rebuild — see
+  // ios-drag-seek-custom-scrubber-decisions C4. The former "does NOT pause on a
+  // keyboard seek" test asserted a scrubber-owned keyboard commit, which no
+  // longer exists (the div has no key handler), so it is removed here.
 
   it("resumes WITHOUT seeking when the drag is cancelled", async () => {
     const onSeek = vi.fn();
@@ -623,9 +622,8 @@ describe("Scrubber — pause while dragging (SC13)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
-    fireEvent.pointerCancel(slider);
+    dragStart(slider, 90, 120);
+    dragCancel(slider);
 
     expect(onScrubPause).toHaveBeenCalledTimes(1);
     expect(onScrubResume).toHaveBeenCalledTimes(1);
@@ -650,13 +648,12 @@ describe("Scrubber — pause while dragging (SC13)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "20" } });
-    fireEvent.change(slider, { target: { value: "40" } });
-    fireEvent.change(slider, { target: { value: "60" } });
+    dragStart(slider, 20, 120);
+    fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
+    fireEvent.pointerMove(slider, { clientX: 60, pointerId: 1 });
     expect(onScrubPause).toHaveBeenCalledTimes(1);
 
-    fireEvent.pointerUp(slider);
+    fireEvent.pointerUp(slider, { clientX: 60, pointerId: 1 });
     expect(onScrubResume).toHaveBeenCalledTimes(1);
   });
 
@@ -671,9 +668,7 @@ describe("Scrubber — pause while dragging (SC13)", () => {
 
     const slider = screen.getByRole("slider", { name: "Seek" });
     expect(() => {
-      fireEvent.pointerDown(slider);
-      fireEvent.change(slider, { target: { value: "90" } });
-      fireEvent.pointerUp(slider);
+      dragTo(slider, 90, 120);
     }).not.toThrow();
     expect(onSeek).toHaveBeenCalledWith(90);
   });
@@ -713,31 +708,17 @@ describe("Scrubber — bar readout preview (SC14)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "20" } });
-    fireEvent.change(slider, { target: { value: "40" } });
+    dragStart(slider, 20, 120);
+    fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
 
     expect(onScrubPreview).toHaveBeenCalledWith(20);
     expect(onScrubPreview).toHaveBeenCalledWith(40);
   });
 
-  it("emits onScrubPreview on a keyboard change too (no pointerdown)", async () => {
-    const onScrubPreview = vi.fn();
-    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
-
-    render(
-      <Scrubber videoRef={ref} onSeek={vi.fn()} onScrubPreview={onScrubPreview} />,
-    );
-    await act(async () => {
-      ref.current!.dispatchEvent(new Event("loadedmetadata"));
-    });
-
-    const slider = screen.getByRole("slider", { name: "Seek" });
-    // Keyboard seek: change with NO pointerdown.
-    fireEvent.change(slider, { target: { value: "30" } });
-
-    expect(onScrubPreview).toHaveBeenCalledWith(30);
-  });
+  // Keyboard seeking is global-only (course-player) post-rebuild — see
+  // ios-drag-seek-custom-scrubber-decisions C4. The former "emits onScrubPreview
+  // on a keyboard change too" test is removed (the scrubber no longer emits a
+  // preview for keyboard seeks).
 
   it("keeps the preview sticky on commit (released value, not null), then clears on seeked", async () => {
     const onScrubPreview = vi.fn();
@@ -751,9 +732,7 @@ describe("Scrubber — bar readout preview (SC14)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
-    fireEvent.pointerUp(slider);
+    dragTo(slider, 90, 120);
 
     // Release must NOT clear the preview — the last emitted value is the
     // released target (90), holding the readout steady until the seek lands.
@@ -782,9 +761,7 @@ describe("Scrubber — bar readout preview (SC14)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
-    fireEvent.pointerUp(slider);
+    dragTo(slider, 90, 120);
 
     onScrubPreview.mockClear();
 
@@ -813,9 +790,8 @@ describe("Scrubber — bar readout preview (SC14)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
-    fireEvent.pointerCancel(slider);
+    dragStart(slider, 90, 120);
+    dragCancel(slider);
 
     // Cancel clears straight to null and commits no seek.
     expect(onScrubPreview.mock.calls.at(-1)).toEqual([null]);
@@ -834,9 +810,8 @@ describe("Scrubber — bar readout preview (SC14)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
-    fireEvent.pointerCancel(slider);
+    dragStart(slider, 90, 120);
+    dragCancel(slider);
 
     onScrubPreview.mockClear();
 
@@ -860,9 +835,7 @@ describe("Scrubber — bar readout preview (SC14)", () => {
 
     const slider = screen.getByRole("slider", { name: "Seek" });
     expect(() => {
-      fireEvent.pointerDown(slider);
-      fireEvent.change(slider, { target: { value: "90" } });
-      fireEvent.pointerUp(slider);
+      dragTo(slider, 90, 120);
       ref.current!.dispatchEvent(new Event("seeked"));
     }).not.toThrow();
     expect(onSeek).toHaveBeenCalledWith(90);
@@ -878,21 +851,24 @@ describe("Scrubber — disabled state (SC5)", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} disabled={true} />);
     const slider = screen.getByRole("slider", { name: "Seek" });
-    expect(slider).toBeDisabled();
+    expect(slider).toHaveAttribute("aria-disabled", "true");
+    expect(slider).toHaveAttribute("tabindex", "-1");
   });
 
   it("does not disable the range input when disabled is omitted", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
     const slider = screen.getByRole("slider", { name: "Seek" });
-    expect(slider).not.toBeDisabled();
+    expect(slider).not.toHaveAttribute("aria-disabled");
+    expect(slider).toHaveAttribute("tabindex", "0");
   });
 
   it("does not disable the range input when disabled=false", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} disabled={false} />);
     const slider = screen.getByRole("slider", { name: "Seek" });
-    expect(slider).not.toBeDisabled();
+    expect(slider).not.toHaveAttribute("aria-disabled");
+    expect(slider).toHaveAttribute("tabindex", "0");
   });
 });
 
@@ -942,44 +918,6 @@ describe("Scrubber — phone hit-area gate (SC7)", () => {
     const knob = document.querySelector("[data-testid='scrub-knob']") as HTMLElement;
     expect(track.className).not.toContain(TRACK_BIG);
     expect(knob.className).not.toContain(KNOB_BIG);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// SC11 — Thumb-zeroing geometry guard.
-//
-// The hover bubble, knob, fill, and preview card all position in full-width
-// value/duration % space, while the native <input type="range"> insets its
-// usable track by half the thumb width on each end. On a long video that inset
-// is worth SECONDS, so a normal thumb makes the bubble/knob/card jump on
-// press-down and the committed seek land short of where the preview pointed.
-// The fix zeroes the (invisible) thumb so the browser maps clientX→value
-// linearly across the full width, unifying all the geometries.
-//
-// jsdom has no layout engine, so the alignment itself can't be exercised here —
-// the real proof is a manual long-video check. This is purely a regression
-// guard: it fails loudly if someone strips the thumb-zeroing rule and silently
-// resurrects the multi-second hover-vs-commit gap.
-//
-// The width MUST be w-0, not w-px: a 1px thumb still leaves a 0.5px half-inset
-// on each end. Empirically (browser probe, ~22-min video on a ~690px track) that
-// 0.5px was worth a *systematic* 0.1–0.7s position-dependent bias between the
-// hover preview and the committed seek; switching w-px → w-0 collapsed it to
-// floating-point zero at every position. So this guard pins w-0 deliberately.
-// ---------------------------------------------------------------------------
-
-describe("Scrubber — thumb-zeroing geometry guard (SC11)", () => {
-  it("zeroes the native range thumb so clientX→value maps full-width", () => {
-    const ref = buildVideoRef({});
-    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
-    const { className } = screen.getByRole("slider", { name: "Seek" });
-    // -webkit needs appearance-none before width is honored.
-    expect(className).toContain("[&::-webkit-slider-thumb]:appearance-none");
-    // w-0, not w-px: a 1px thumb's 0.5px half-inset is worth ~0.7s on a long video.
-    expect(className).toContain("[&::-webkit-slider-thumb]:w-0");
-    // -moz needs border-0 too or Firefox keeps a default thumb border width.
-    expect(className).toContain("[&::-moz-range-thumb]:w-0");
-    expect(className).toContain("[&::-moz-range-thumb]:border-0");
   });
 });
 
@@ -1199,7 +1137,7 @@ describe("Scrubber — seek preview thumbnails (SC10)", () => {
 
     // Drag to 90s (simulates touch drag — no pointerMove on track needed).
     await act(async () => {
-      fireEvent.change(slider, { target: { value: "90" } });
+      dragStart(slider, 90, 120);
     });
 
     // The card wrapper and timestamp caption are immediately visible (activePreview !== null).
@@ -1224,7 +1162,7 @@ describe("Scrubber — seek preview thumbnails (SC10)", () => {
     expect(bubble!.textContent).toContain("1:30");
 
     // Release → card gone (active:false clears displayed).
-    fireEvent.pointerUp(slider);
+    fireEvent.pointerUp(slider, { clientX: 90, pointerId: 1 });
     expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
     expect(document.querySelector("[data-testid='scrub-thumb']")).toBeNull();
   });
@@ -1507,8 +1445,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
+    dragStart(slider, 90, 120);
 
     expect(onScrubbingChange).toHaveBeenCalledWith(true);
   });
@@ -1529,8 +1466,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
+    dragStart(slider, 90, 120);
 
     expect(onScrubbingChange).toHaveBeenCalledWith(true);
   });
@@ -1574,12 +1510,11 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
+    dragStart(slider, 90, 120);
     onScrubbingChange.mockClear();
 
     // Was paused → no resume to wait for → clear straight away on release.
-    fireEvent.pointerUp(slider);
+    fireEvent.pointerUp(slider, { clientX: 90, pointerId: 1 });
     expect(onScrubbingChange).toHaveBeenCalledWith(false);
   });
 
@@ -1599,13 +1534,12 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
+    dragStart(slider, 90, 120);
     onScrubbingChange.mockClear();
 
     // Release must NOT clear yet — holding suppression bridges the gap until the
     // video actually resumes, so the center ▶ never flashes for a frame.
-    fireEvent.pointerUp(slider);
+    fireEvent.pointerUp(slider, { clientX: 90, pointerId: 1 });
     expect(onScrubbingChange).not.toHaveBeenCalled();
 
     // The resume `play` event clears it (batched with the parent's isPlaying→true).
@@ -1631,9 +1565,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
-    fireEvent.pointerUp(slider);
+    dragTo(slider, 90, 120);
     onScrubbingChange.mockClear();
 
     await act(async () => {
@@ -1658,9 +1590,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
-    fireEvent.pointerUp(slider);
+    dragTo(slider, 90, 120);
 
     await act(async () => {
       ref.current!.dispatchEvent(new Event("play"));
@@ -1690,13 +1620,12 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
+    dragStart(slider, 90, 120);
     onScrubbingChange.mockClear();
 
     // Cancel (interrupted drag) still resumes a was-playing video → hold + clear
     // on the resume, same as a normal release.
-    fireEvent.pointerCancel(slider);
+    dragCancel(slider);
     expect(onScrubbingChange).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -1721,11 +1650,10 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
     });
 
     const slider = screen.getByRole("slider", { name: "Seek" });
-    fireEvent.pointerDown(slider);
-    fireEvent.change(slider, { target: { value: "90" } });
+    dragStart(slider, 90, 120);
     onScrubbingChange.mockClear();
 
-    fireEvent.pointerCancel(slider);
+    dragCancel(slider);
     expect(onScrubbingChange).toHaveBeenCalledWith(false);
   });
 
@@ -1740,11 +1668,300 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
 
     const slider = screen.getByRole("slider", { name: "Seek" });
     expect(() => {
-      fireEvent.pointerDown(slider);
-      fireEvent.change(slider, { target: { value: "90" } });
-      fireEvent.pointerUp(slider);
+      dragTo(slider, 90, 120);
       ref.current!.dispatchEvent(new Event("play"));
     }).not.toThrow();
     expect(onSeek).toHaveBeenCalledWith(90);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SC16 — Pointer drag mechanics (custom role="slider" rebuild).
+//
+// The native <input type="range"> is replaced by a hand-rolled <div role="slider">
+// driven by unified Pointer Events: pointerdown anywhere jumps to the pressed
+// position and begins a drag; moves update the drag value; up commits a single
+// seek (commit-on-release); pointercancel abandons without seeking. clientX maps
+// to seconds via (clientX - rect.left)/rect.width * duration, so the dragTo/
+// dragStart helpers mock the rect as {left:0, width:duration} for a 1:1 mapping.
+// ---------------------------------------------------------------------------
+
+describe("Scrubber — pointer drag mechanics (SC16)", () => {
+  it("jumps to the pressed position and begins a drag on pointerdown anywhere", async () => {
+    const onSeek = vi.fn();
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(<Scrubber videoRef={ref} onSeek={onSeek} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({
+      left: 0, width: 120, top: 0, right: 120, bottom: 4, height: 4,
+      x: 0, y: 0, toJSON: () => ({}),
+    } as DOMRect);
+
+    // Press at clientX=30 over width=120 → 30/120 = 25% → 0:30.
+    fireEvent.pointerDown(slider, { clientX: 30, pointerId: 1 });
+
+    const played = document.querySelector("[data-testid='played-bar']") as HTMLElement;
+    expect(played.style.width).toBe("25%");
+    const bubble = document.querySelector("[data-testid='scrub-bubble']");
+    expect(bubble).not.toBeNull();
+    expect(bubble!.textContent).toContain("0:30");
+    expect(onSeek).not.toHaveBeenCalled();
+  });
+
+  it("commits a tap (down+up, no move) as a single seek", async () => {
+    const onSeek = vi.fn();
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(<Scrubber videoRef={ref} onSeek={onSeek} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    dragTo(slider, 45, 120);
+
+    expect(onSeek).toHaveBeenCalledTimes(1);
+    expect(onSeek).toHaveBeenCalledWith(45);
+  });
+
+  it("calls setPointerCapture with the pointerId on pointerdown", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    const cap = vi.fn();
+    (slider as HTMLElement & { setPointerCapture: (id: number) => void }).setPointerCapture = cap;
+
+    fireEvent.pointerDown(slider, { clientX: 0, pointerId: 7 });
+    expect(cap).toHaveBeenCalledWith(7);
+  });
+
+  it("does not throw when setPointerCapture is absent (jsdom default)", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    // jsdom has no setPointerCapture — confirm the guard keeps pointerdown safe.
+    expect(
+      (slider as HTMLElement & { setPointerCapture?: unknown }).setPointerCapture,
+    ).toBeUndefined();
+    expect(() => {
+      fireEvent.pointerDown(slider, { clientX: 30, pointerId: 1 });
+    }).not.toThrow();
+  });
+
+  it("cancels an in-flight drag on pointercancel without seeking", async () => {
+    const onSeek = vi.fn();
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(<Scrubber videoRef={ref} onSeek={onSeek} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    dragStart(slider, 90, 120);
+    dragCancel(slider);
+
+    expect(onSeek).not.toHaveBeenCalled();
+    // Fill returns to the live currentTime (0 → 0%) after the cancel.
+    const played = document.querySelector("[data-testid='played-bar']") as HTMLElement;
+    expect(played.style.width).toBe("0%");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SC17 — ARIA slider semantics.
+//
+// The hand-rolled div maintains role="slider" plus aria-valuemin/max/now and a
+// human-readable aria-valuetext ("M:SS of M:SS"), so assistive tech can read and
+// operate the seek position. aria-valuenow tracks the drag value while dragging.
+// ---------------------------------------------------------------------------
+
+describe("Scrubber — ARIA slider semantics (SC17)", () => {
+  it("exposes role=slider with min/max/now", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 30 });
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    expect(slider).toHaveAttribute("aria-valuemin", "0");
+    expect(slider).toHaveAttribute("aria-valuemax", "120");
+    expect(slider).toHaveAttribute("aria-valuenow", "30");
+  });
+
+  it("valuetext reads human time as 'M:SS of M:SS'", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 30 });
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    expect(slider.getAttribute("aria-valuetext")).toBe("0:30 of 2:00");
+  });
+
+  it("aria-valuenow follows the drag", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    dragStart(slider, 60, 120);
+    expect(slider).toHaveAttribute("aria-valuenow", "60");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SC18 — Disabled pointer guard.
+//
+// When disabled the pointer handlers early-return: a pointerdown starts no drag,
+// shows no preview card, and commits no seek.
+// ---------------------------------------------------------------------------
+
+describe("Scrubber — disabled pointer guard (SC18)", () => {
+  it("ignores pointerdown when disabled (no drag, no seek)", async () => {
+    const onSeek = vi.fn();
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(<Scrubber videoRef={ref} onSeek={onSeek} disabled={true} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    dragStart(slider, 50, 120);
+
+    expect(onSeek).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
+    const played = document.querySelector("[data-testid='played-bar']") as HTMLElement;
+    expect(played.style.width).toBe("0%");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SC19 — Preview card must not freeze after a desktop drag-release.
+//
+// When setPointerCapture is released on pointerUp the browser dispatches a
+// synthetic pointermove at the release coordinates. By then pointerDragRef is
+// false, so it lands in the hover branch and would re-pin the preview card at
+// the release spot — the card "freezes" there with zero real mouse movement.
+//
+// The fix suppresses hover re-seeding after a commit/cancel until the pointer
+// moves to a DIFFERENT clientX or leaves the track (decision: "any new move
+// along bar re-shows" — intentionally stricter than YouTube's glued tooltip).
+//
+// jsdom does NOT fire the synthetic move, so each test simulates it with an
+// explicit pointerMove at the release clientX. rAF is stubbed synchronous so the
+// hover state flushes inside act().
+// ---------------------------------------------------------------------------
+
+describe("Scrubber — preview card freeze after release (SC19)", () => {
+  beforeEach(() => {
+    // Synchronous rAF so the throttled hoverState update flushes within act().
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (_id: number) => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Track div (direct parent of played-bar) — owner of onPointerLeave. */
+  function getTrack(): HTMLElement {
+    return document.querySelector("[data-testid='played-bar']")!
+      .parentElement as HTMLElement;
+  }
+
+  it("keeps the card hidden after release when the pointer holds still (freeze fixed)", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    dragTo(slider, 90, 120);
+    // Card is gone right after release (SC8).
+    expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
+
+    // The synthetic release-move at the SAME clientX must not re-show the card.
+    await act(async () => {
+      fireEvent.pointerMove(slider, { clientX: 90, pointerId: 1 });
+    });
+    expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
+  });
+
+  it("re-shows the card when the pointer moves to a new position on the bar", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    dragTo(slider, 90, 120);
+
+    // Synthetic no-move first (suppressed) ...
+    await act(async () => {
+      fireEvent.pointerMove(slider, { clientX: 90, pointerId: 1 });
+    });
+    expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
+
+    // ... then a real move to a DIFFERENT clientX re-shows the card there.
+    await act(async () => {
+      fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
+    });
+    const bubble = document.querySelector("[data-testid='scrub-bubble']");
+    expect(bubble).not.toBeNull();
+    // 40 / 120 → 40s → "0:40".
+    expect(bubble!.textContent).toContain("0:40");
+  });
+
+  it("re-shows the card after leaving and re-entering the track at the release spot", async () => {
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    dragTo(slider, 90, 120);
+
+    // Leave the track — lifts suppression even without a position change.
+    await act(async () => {
+      fireEvent.pointerLeave(getTrack());
+    });
+
+    // Re-enter at the SAME clientX as the release: card returns (not suppressed).
+    await act(async () => {
+      fireEvent.pointerMove(slider, { clientX: 90, pointerId: 1 });
+    });
+    const bubble = document.querySelector("[data-testid='scrub-bubble']");
+    expect(bubble).not.toBeNull();
+    expect(bubble!.textContent).toContain("1:30");
   });
 });
