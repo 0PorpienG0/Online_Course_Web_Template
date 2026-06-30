@@ -52,6 +52,8 @@ import type { ThumbnailFrame } from "./thumbnail-frame";
 import { useHeldThumbnail } from "./use-held-thumbnail";
 import { shouldPrefetchThumbnails } from "./should-prefetch-thumbnails";
 import { readConnection } from "./read-connection";
+import type { NormalizedChapter } from "./chapters";
+import { chapterIndexAt } from "./chapters";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -147,10 +149,12 @@ export interface ScrubberProps {
    * visual track is unchanged) so a finger can grab the otherwise-tiny bar.
    * This is intentionally NOT gated on the phone-width container query: an iPad
    * or wide touch player has the same fat-finger problem as a phone, so the
-   * enlarged target applies whenever the pointer is coarse. Gated on touch so a
-   * (precise) desktop pointer keeps the slim 4px target. The phone-only
-   * treatment (6px visible bar, dropped transport controls) still lives behind
-   * the @max-[480px]/player query elsewhere — only the hit area is widened here.
+   * enlarged target applies whenever the pointer is coarse. A (precise) desktop
+   * pointer gets a smaller forgiving band — 12px (h-3) with -my-1 absorbing the
+   * extra height so the visible 4px bar never moves — big enough not to
+   * pixel-hunt, well clear of the 20px touch tier. The phone-only treatment
+   * (6px visible bar, dropped transport controls) still lives behind the
+   * @max-[480px]/player query elsewhere — only the hit area is widened here.
    * SSR/default false.
    */
   isTouch?: boolean;
@@ -169,6 +173,51 @@ export interface ScrubberProps {
    * Mirrors the shape of thumbnailFor — same optional/fail-soft contract.
    */
   prefetchUrlsFor?: (time: number) => string[];
+  /**
+   * Normalized chapters (already duration-resolved by CoursePlayer). VISUAL-ONLY
+   * segmentation: when length >= 2 the rail shows pointer-events-none interior gap
+   * dividers at each chapter boundary. Empty/absent (default []) → the existing
+   * continuous rail renders unchanged (Q8 fallback also yields [] until duration is
+   * known). The custom role="slider" interaction layer is unaffected — dividers are
+   * decoration only.
+   */
+  chapters?: NormalizedChapter[];
+}
+
+// ---------------------------------------------------------------------------
+// Chapter gap mask
+// ---------------------------------------------------------------------------
+
+/** Half-width of each chapter-boundary gap, in CSS px (→ 2px total cut). */
+const CHAPTER_GAP_HALF = "1px";
+
+/**
+ * Build a horizontal mask gradient that punches a transparent sliver through
+ * the rail at every interior chapter boundary. The mask's alpha channel drives
+ * masking: opaque (`#000`) keeps the rail painted; `transparent` cuts a hole so
+ * the darker scrim shows through — the true YouTube-style gap (vs. a painted
+ * line). One mask over the bar group cuts track bg + buffered + played at once.
+ *
+ * Boundaries are chapters[1..n-1].start (the first chapter starts at 0 — no
+ * leading cut). Each boundary contributes a ±CHAPTER_GAP_HALF transparent band
+ * with coincident hard stops for crisp edges.
+ */
+function buildChapterGapMask(
+  chapters: NormalizedChapter[],
+  duration: number,
+): string {
+  const stops: string[] = ["#000 0"];
+  for (let i = 1; i < chapters.length; i++) {
+    const pct = (chapters[i].start / duration) * 100;
+    stops.push(
+      `#000 calc(${pct}% - ${CHAPTER_GAP_HALF})`,
+      `transparent calc(${pct}% - ${CHAPTER_GAP_HALF})`,
+      `transparent calc(${pct}% + ${CHAPTER_GAP_HALF})`,
+      `#000 calc(${pct}% + ${CHAPTER_GAP_HALF})`,
+    );
+  }
+  stops.push("#000 100%");
+  return `linear-gradient(to right, ${stops.join(", ")})`;
 }
 
 // ---------------------------------------------------------------------------
@@ -191,6 +240,7 @@ export function Scrubber({
   isTouch = false,
   thumbnailFor,
   prefetchUrlsFor,
+  chapters = [],
 }: ScrubberProps) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -555,6 +605,18 @@ export function Scrubber({
     // unrelated timeupdate doesn't re-emit a stray null.
     pendingPreviewClearRef.current = false;
     onScrubPreview?.(null);
+    // Self-sufficient teardown: also clear any desktop hover state and a queued
+    // hover rAF. During a normal drag hoverState is already null (handlePointerDown
+    // cleared it), so this is defensive there — but it is load-bearing for the
+    // lostpointercapture path (Bug 1): a drag that escapes the window ends with no
+    // pointerleave ever firing, so cancelDrag is the only thing that can take the
+    // preview card down. Mirrors handlePointerLeave's clearing.
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    pendingHoverRef.current = null;
+    setHoverState(null);
   }
 
   // ---------------------------------------------------------------------------
@@ -659,6 +721,26 @@ export function Scrubber({
     commitClientXRef.current = e.clientX;
   }
 
+  // Bug 1 — drag escapes the window (no pointerup ever arrives here).
+  //
+  // handlePointerDown calls setPointerCapture; if the window blurs or the user
+  // releases over another window, the pointerup is delivered to that other window
+  // and handlePointerUp/commitSeek never runs. Without this, isDragging stays
+  // stuck true and the preview card freezes (the seek correctly never commits,
+  // which is the "clicking outside cancels the drag" behaviour the user already
+  // sees — only the visual teardown was missing).
+  //
+  // The browser fires `lostpointercapture` on this element whenever capture ends,
+  // including that abnormal loss, so we treat a still-active drag as a cancel
+  // (no seek committed). Guard on pointerDragRef: a normal pointerup ALSO releases
+  // capture and fires this event, but commitSeek has already flipped pointerDragRef
+  // false by then, so this no-ops and never clobbers the commit's
+  // sticky-preview-until-seek-lands logic.
+  function handleLostPointerCapture() {
+    if (!pointerDragRef.current) return;
+    cancelDrag();
+  }
+
   function handlePointerLeave() {
     // Cancel any pending rAF so a stale hover value does not appear after
     // the pointer has already left the track.
@@ -684,6 +766,26 @@ export function Scrubber({
   displayTimeRef.current = displayTime; // keep value getter in sync
   const playedPct = duration > 0 ? (displayTime / duration) * 100 : 0;
   const bufferedPct = duration > 0 ? (bufferedEnd / duration) * 100 : 0;
+
+  // Chapter segmentation (Subtask B): render interior gap dividers when ≥ 2
+  // chapters are provided and duration is known (Q8 fallback: continuous rail
+  // until loadedmetadata sets duration > 0). Interaction layer is untouched —
+  // dividers are pointer-events-none decoration under the full-width slider.
+  const segmented = chapters.length >= 2 && duration > 0;
+
+  // True-gap separators: rather than painting a line over the rail, mask the
+  // rail group (track bg + buffered + played share one box) so a transparent
+  // sliver is cut at each interior boundary and the darker scrim shows through —
+  // the YouTube look. The mask is fed through a CSS custom property so its value
+  // is reliably introspectable in tests (jsdom drops the mask longhands but
+  // always preserves custom props).
+  const railMaskStyle: React.CSSProperties | undefined = segmented
+    ? ({
+        "--chapter-gap-mask": buildChapterGapMask(chapters, duration),
+        WebkitMaskImage: "var(--chapter-gap-mask)",
+        maskImage: "var(--chapter-gap-mask)",
+      } as React.CSSProperties)
+    : undefined;
 
   // ---------------------------------------------------------------------------
   // Preview card: active position (dragging or hovering).
@@ -762,6 +864,15 @@ export function Scrubber({
     // can grab the otherwise-tiny track; the visual layers inside are unchanged.
     // Deliberately not behind the @max-[480px]/player phone query: hit-testing
     // with a finger is hard at any player width, not just phone-width.
+    //
+    // A precise desktop pointer gets h-3 (12px) instead of the bare 4px track —
+    // a forgiving band so the mouse needn't pixel-hunt the bar. -my-1 (−8px)
+    // overflows that extra height symmetrically above/below the items-center
+    // track, so the visible bar position and the control-bar height are
+    // pixel-identical to a bare 4px slider (no layout shift). Side effect by
+    // design: the wider zone is also the hover root, so the thumbnail preview and
+    // the group-hover/scrub bar+knob thickening wake within ~4px of the bar
+    // (the YouTube/Vimeo "approach to wake" feel).
     <div
       ref={sliderRef}
       role="slider"
@@ -776,8 +887,10 @@ export function Scrubber({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerCancel}
+      onPointerLeave={handlePointerLeave}
+      onLostPointerCapture={handleLostPointerCapture}
       className={`group/scrub relative flex w-full cursor-pointer touch-none select-none items-center ${
-        isTouch ? "h-5" : "h-1"
+        isTouch ? "h-5" : "h-3 -my-1"
       }`}
     >
       {/* ---- Seek bar track + layers (broadcast: brand-red fill + knob) ----
@@ -789,31 +902,63 @@ export function Scrubber({
           isolated <TimeReadout> leaf (see time-readout.tsx) so the 4 Hz
           re-renders stay scoped without the readout sitting under the track.
 
-          onPointerLeave on the inner track div clears the hover preview card
-          when the pointer exits the track area. (pointerleave does not bubble,
-          so it must be registered here rather than on the outer slider div.) */}
+          The hover preview card is cleared by onPointerLeave on the OUTER slider
+          div (above) — the same element that owns onPointerMove (which sets the
+          hover state). Keeping enter and leave on one element is what fixes Bug 2:
+          the slider hit area grows to 20px on touch-capable devices, so a leave
+          handler on the inner 4px rail would miss the pointer exiting through the
+          gap above the rail and the card would stick. */}
       <div
-        className={`relative h-1 w-full rounded-full bg-white/[0.28] transition-[height] duration-150 group-hover/scrub:h-1.5 ${
+        className={`relative h-1 w-full transition-[height] duration-150 group-hover/scrub:h-1.5 ${
           // Phone player has no hover state, so render the track at the hover
           // size (6px) by default. Same isTouch + container-query gate as the
           // hit area on the slider div, so visible size and touch target align.
           isTouch ? " @max-[480px]/player:h-1.5" : ""
         }`}
-        onPointerLeave={handlePointerLeave}
       >
-        {/* Buffered layer (behind played) */}
+        {/* ---- Masked rail group (track bg + buffered + played) ----
+            These three layers share ONE box so a single CSS mask cuts
+            transparent gaps through all of them at the chapter boundaries (see
+            railMaskStyle / buildChapterGapMask). Without chapters the mask is
+            undefined and the rail is the plain continuous track. (The hover-clear
+            onPointerLeave lives on the outer slider div, not here — see Bug 2 note
+            above.) */}
         <div
-          data-testid="buffered-bar"
-          className="absolute inset-y-0 left-0 rounded-full bg-white/40"
-          style={{ width: `${bufferedPct}%` }}
-        />
+          data-testid="chapter-gap-rail"
+          className="absolute inset-0 rounded-full bg-white/[0.28]"
+          style={railMaskStyle}
+        >
+          {/* Buffered layer (behind played) */}
+          <div
+            data-testid="buffered-bar"
+            className="absolute inset-y-0 left-0 rounded-full bg-white/40"
+            style={{ width: `${bufferedPct}%` }}
+          />
 
-        {/* Played progress layer — brand red (#ff3b30) */}
-        <div
-          data-testid="played-bar"
-          className="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-[#ff3b30]"
-          style={{ width: `${playedPct}%` }}
-        />
+          {/* Played progress layer — brand red (#ff3b30) */}
+          <div
+            data-testid="played-bar"
+            className="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-[#ff3b30]"
+            style={{ width: `${playedPct}%` }}
+          />
+        </div>
+
+        {/* ---- Chapter boundary markers (position anchors, Subtask B) ----
+            The visible separator is now the transparent gap cut by the rail mask
+            above; these zero-paint markers stay in the DOM as pointer-events-none
+            position anchors at each interior boundary (chapters[1..n-1].start) so
+            boundary-position tests — and any future per-boundary affordance —
+            keep a stable handle. */}
+        {segmented &&
+          chapters.slice(1).map((ch) => (
+            <div
+              key={ch.start}
+              data-testid="chapter-segment-gap"
+              className="pointer-events-none absolute inset-y-0 w-[2px] -translate-x-1/2"
+              style={{ left: `${(ch.start / duration) * 100}%` }}
+            />
+          ))
+        }
 
         {/* Playhead knob — brand red, 13px round, sits at the played edge.
             Grows to 17px on scrubber hover (mirrors the track's hover growth)
@@ -853,7 +998,7 @@ export function Scrubber({
             thumbnail resolver is wired up. */}
         {activePreview !== null && (
           <div
-            className="pointer-events-none absolute -translate-x-1/2 overflow-hidden rounded-md bg-black/80 shadow-lg ring-1 ring-white/10"
+            className="pointer-events-none absolute max-w-40 -translate-x-1/2 overflow-hidden rounded-md bg-black/80 shadow-lg ring-1 ring-white/10"
             style={{
               left: previewCardLeft(activePreview.pct),
               bottom: "calc(100% + 8px)",
@@ -901,14 +1046,37 @@ export function Scrubber({
               </div>
             )}
 
-            {/* Timestamp caption — always present so SC8/SC9 assertion on
-                data-testid="scrub-bubble" works with or without a thumbnail. */}
-            <div
-              data-testid="scrub-bubble"
-              className="px-1.5 py-0.5 text-center text-xs text-white"
-            >
-              {formatTime(activePreview.time)}
-            </div>
+            {/* Caption. When ≥ 2 chapters are provided the timestamp and the
+                active chapter title share ONE line: time is the fixed left
+                anchor (never clipped) and the title follows, ellipsis-truncating
+                within the card width. The active chapter is resolved from the
+                preview time via chapterIndexAt. Without chapters it's the bare
+                centered timestamp, so the no-chapters card layout is unchanged.
+                Both data-testids are preserved (scrub-bubble for SC8/SC9, plus
+                the thumbnail-only paths; scrub-chapter-title for SC20). */}
+            {chapters.length >= 2 ? (
+              <div className="flex items-center justify-center gap-1 px-1.5 py-0.5 text-xs text-white">
+                <span data-testid="scrub-bubble" className="shrink-0">
+                  {formatTime(activePreview.time)}
+                </span>
+                <span aria-hidden className="shrink-0 text-white/50">
+                  ·
+                </span>
+                <span
+                  data-testid="scrub-chapter-title"
+                  className="min-w-0 truncate font-medium"
+                >
+                  {chapters[chapterIndexAt(chapters, activePreview.time)]?.title}
+                </span>
+              </div>
+            ) : (
+              <div
+                data-testid="scrub-bubble"
+                className="px-1.5 py-0.5 text-center text-xs text-white"
+              >
+                {formatTime(activePreview.time)}
+              </div>
+            )}
           </div>
         )}
       </div>

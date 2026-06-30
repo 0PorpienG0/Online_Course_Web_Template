@@ -22,6 +22,7 @@
 //   SC13 — Pause-while-dragging (pointer drag only; resume on release/cancel).
 //   SC14 — Bar readout preview: onScrubPreview emits during scrub, sticky on
 //          commit (cleared on first timeupdate/seeked), null on cancel.
+//   SC20 — Chapter segmentation: gap dividers + chapter title in preview card.
 //
 // The "currentTime / duration" readout moved out of the Scrubber into the
 // isolated <TimeReadout> leaf (see time-readout.test.tsx).
@@ -31,6 +32,7 @@ import { render, screen, cleanup, act, fireEvent } from "@testing-library/react"
 import React from "react";
 import { Scrubber, previewCardLeft } from "./scrubber";
 import type { ThumbnailFrame } from "./thumbnail-frame";
+import type { NormalizedChapter } from "./chapters";
 
 // ---------------------------------------------------------------------------
 // FakeImage — controllable stand-in for window.Image used in SC10 tests.
@@ -877,20 +879,29 @@ describe("Scrubber — disabled state (SC5)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// SC7 — Touch hit-area gate (D8).
+// SC7 — Touch hit-area gate (D8) + desktop forgiving hit area.
 //
 // On ANY touch device (phone AND iPad/wide-touch) the transparent slider hit
 // zone grows vertically to h-5 (20px) so a finger can grab the otherwise-4px
 // track. This is gated on isTouch alone — deliberately NOT behind the
 // @max-[480px]/player phone query, since fat-finger hit-testing is just as hard
-// on a roomy iPad as on a phone. A non-touch (precise) pointer keeps the slim
-// h-1 (4px) target. The VISIBLE track + knob enlargement below stays phone-only,
-// so iPad's bar still looks 4px — only the hit area widens.
+// on a roomy iPad as on a phone.
+//
+// A non-touch (precise) pointer gets a smaller forgiving band: h-3 (12px) so the
+// mouse doesn't have to pixel-hunt the 4px bar, paired with -my-1 (−8px) so the
+// extra height overflows symmetrically above/below the centered track and the
+// bar's visible position + the control-bar height stay pixel-identical to before
+// (no layout shift — the -my-1 is the entire "nothing visibly moves" guarantee).
+// The VISIBLE track + knob enlargement below stays phone-only, so iPad's bar
+// still looks 4px — only the hit area widens.
 // ---------------------------------------------------------------------------
 
 describe("Scrubber — touch hit-area gate (SC7)", () => {
   const HIT = "h-5";
-  const SLIM = "h-1";
+  const SLIM = "h-3";
+  // -my-1 absorbs the desktop hit zone's extra height so nothing visibly moves;
+  // it must be present on the desktop branch and absent on the touch branch.
+  const ABSORB = "-my-1";
   // On a phone player (no hover state) the VISIBLE track + knob render at the
   // hover size by default — this stays behind the phone-width container query,
   // so an iPad keeps the slim 4px bar (only the hit area above is widened).
@@ -902,24 +913,32 @@ describe("Scrubber — touch hit-area gate (SC7)", () => {
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} isTouch={true} />);
     const cls = screen.getByRole("slider", { name: "Seek" }).className;
     expect(cls).toContain(HIT);
-    // The slim 4px target is replaced, not stacked alongside (avoids the
-    // h-1/h-5 same-specificity ordering ambiguity).
+    // The slim desktop target is replaced, not stacked alongside (avoids the
+    // h-3/h-5 same-specificity ordering ambiguity).
     expect(cls).not.toContain(SLIM);
+    // The desktop-only absorb margin must not leak onto the touch branch — touch
+    // intentionally takes its full 20px of layout height.
+    expect(cls).not.toContain(ABSORB);
   });
 
-  it("uses the slim hit-area target when isTouch is false/omitted", () => {
+  it("uses the slim forgiving hit-area target when isTouch is false/omitted", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
     const cls = screen.getByRole("slider", { name: "Seek" }).className;
     expect(cls).toContain(SLIM);
     expect(cls).not.toContain(HIT);
+    // The 12px band overflows symmetrically so the visible bar stays put.
+    expect(cls).toContain(ABSORB);
   });
 
+  // The visible track's HEIGHT is owned by the outer sizing wrapper: played-bar
+  // lives inside the inset-0 mask rail (chapter-gap-rail), whose parent is the
+  // height-bearing wrapper. So "the track" for sizing is two levels up.
   it("enlarges the visible track + knob to the hover size on a phone player (isTouch=true)", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} isTouch={true} />);
     const track = document.querySelector("[data-testid='played-bar']")!
-      .parentElement as HTMLElement;
+      .parentElement!.parentElement as HTMLElement;
     const knob = document.querySelector("[data-testid='scrub-knob']") as HTMLElement;
     expect(track.className).toContain(TRACK_BIG);
     expect(knob.className).toContain(KNOB_BIG);
@@ -929,7 +948,7 @@ describe("Scrubber — touch hit-area gate (SC7)", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
     const track = document.querySelector("[data-testid='played-bar']")!
-      .parentElement as HTMLElement;
+      .parentElement!.parentElement as HTMLElement;
     const knob = document.querySelector("[data-testid='scrub-knob']") as HTMLElement;
     expect(track.className).not.toContain(TRACK_BIG);
     expect(knob.className).not.toContain(KNOB_BIG);
@@ -1121,18 +1140,106 @@ describe("Scrubber — seek preview thumbnails (SC10)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    // Show the card.
+    // Show the card. pointermove bubbles from the rail up to the slider's
+    // onPointerMove (which sets hover state).
     await act(async () => {
       fireEvent.pointerMove(getTrack(), { clientX: 100 });
     });
     expect(document.querySelector("[data-testid='scrub-bubble']")).not.toBeNull();
 
-    // Leave → card must disappear.
+    // Leave the SLIDER → card must disappear. onPointerLeave lives on the outer
+    // slider (the element that owns onPointerMove), not the inner rail — see SC10-F.
+    const slider = screen.getByRole("slider", { name: "Seek" });
     await act(async () => {
-      fireEvent.pointerLeave(getTrack());
+      fireEvent.pointerLeave(slider);
     });
     expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
     expect(document.querySelector("[data-testid='scrub-thumb']")).toBeNull();
+  });
+
+  // NOTE (Bug 2): the real defect was that onPointerLeave (clears hover) sat on
+  // the inner 4px rail while onPointerMove (sets hover) is on the outer slider,
+  // whose hit area grows to 20px on touch-capable devices — so a pointer exiting
+  // upward through the gap above the rail never fired leave and the card stuck.
+  // The fix moves onPointerLeave onto the slider (SC10-D now leaves via the
+  // slider). The geometric "exit through the gap" path is NOT reproducible under
+  // jsdom (no layout; React synthesizes enter/leave by DOM containment, so a
+  // leave dispatched on the rail still reaches the slider handler) — so there is
+  // no honest unit test that distinguishes slider-vs-rail placement. The real
+  // guard is SC10-D + the code comment + the pending real-device pass.
+
+  // SC10-G (Bug 1) — a drag that escapes the window (lostpointercapture) tears
+  // the preview card down and commits no seek. setPointerCapture means a normal
+  // pointerup is delivered elsewhere when the window blurs, so handlePointerUp
+  // never runs; lostpointercapture is the only signal that the gesture ended.
+  it("SC10-G: lostpointercapture during a drag clears the card and commits no seek (Bug 1)", async () => {
+    const onSeek = vi.fn();
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    const thumbnailFor = (_t: number): ThumbnailFrame => ({
+      url: "https://cdn.example.com/thumb.jpg",
+      x: 0, y: 0, w: 300, h: 168.75,
+    });
+
+    render(<Scrubber videoRef={ref} onSeek={onSeek} thumbnailFor={thumbnailFor} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    // Drag without releasing — card is up (drag path).
+    await act(async () => {
+      dragStart(slider, 90, 120);
+    });
+    expect(document.querySelector("[data-testid='scrub-bubble']")).not.toBeNull();
+
+    // Window blur releases capture → lostpointercapture, no pointerup.
+    await act(async () => {
+      fireEvent.lostPointerCapture(slider, { pointerId: 1 });
+    });
+
+    // Card gone, and the abandoned drag committed no seek (matches the existing
+    // "clicking outside cancels the drag" behaviour).
+    expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
+    expect(document.querySelector("[data-testid='scrub-thumb']")).toBeNull();
+    expect(onSeek).not.toHaveBeenCalled();
+  });
+
+  // SC10-H (Bug 1 guard) — lostpointercapture AFTER a normal commit must no-op.
+  // A real pointerup also releases capture and fires lostpointercapture; the
+  // pointerDragRef guard makes it a no-op so it cannot re-cancel and clobber the
+  // commit's sticky-preview-until-seek-lands logic.
+  it("SC10-H: lostpointercapture after a committed seek does not re-clear (Bug 1 guard)", async () => {
+    const onSeek = vi.fn();
+    const onScrubPreview = vi.fn();
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(
+      <Scrubber
+        videoRef={ref}
+        onSeek={onSeek}
+        onScrubPreview={onScrubPreview}
+      />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    await act(async () => {
+      dragTo(slider, 90, 120); // full drag + pointerUp → commitSeek
+    });
+    expect(onSeek).toHaveBeenCalledWith(90);
+    // Commit holds the preview sticky at 90 (not null) until the seek lands.
+    expect(onScrubPreview.mock.calls.at(-1)).toEqual([90]);
+
+    onScrubPreview.mockClear();
+
+    // The pointerup already released capture; the trailing lostpointercapture
+    // must no-op (pointerDragRef is false) — no stray null preview emit.
+    await act(async () => {
+      fireEvent.lostPointerCapture(slider, { pointerId: 1 });
+    });
+    expect(onScrubPreview).not.toHaveBeenCalled();
   });
 
   // SC10-E — drag (touch path): card shows thumbnail + caption; release hides it.
@@ -2053,5 +2160,260 @@ describe("Scrubber — preview card freeze after release (SC19)", () => {
     const bubble = document.querySelector("[data-testid='scrub-bubble']");
     expect(bubble).not.toBeNull();
     expect(bubble!.textContent).toContain("1:30");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SC20 — Chapter segmentation (visual overlay + preview-card title).
+//
+// When the `chapters` prop has ≥ 2 NormalizedChapter entries the Scrubber
+// renders n-1 interior gap dividers as a pointer-events-none overlay on the
+// continuous track rail. When absent / empty the rail is unchanged.
+// The active chapter title is surfaced in the preview card (above the
+// timestamp) during drags and hovers.
+// ---------------------------------------------------------------------------
+
+describe("Scrubber — chapter segmentation (SC20)", () => {
+  // Shared 3-chapter fixture (n=3 → 2 interior boundaries → 2 gap dividers).
+  const THREE_CHAPTERS: NormalizedChapter[] = [
+    { start: 0,   end: 60,  title: "Intro"        },
+    { start: 60,  end: 120, title: "Main Content"  },
+    { start: 120, end: 180, title: "Outro"         },
+  ];
+
+  // Unstub globals injected inside individual tests (rAF stubs).
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // SC20-A — no chapters prop → no gap dividers; continuous rail unchanged.
+  it("SC20-A: renders no chapter-segment-gap when chapters is omitted", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(
+      document.querySelectorAll("[data-testid='chapter-segment-gap']").length,
+    ).toBe(0);
+  });
+
+  // SC20-B — empty chapters array → same result as no prop.
+  it("SC20-B: renders no chapter-segment-gap when chapters=[]", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} chapters={[]} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(
+      document.querySelectorAll("[data-testid='chapter-segment-gap']").length,
+    ).toBe(0);
+  });
+
+  // SC20-C — 3 chapters → exactly 2 interior gap dividers, all pointer-events-none.
+  it("SC20-C: renders exactly n-1 gap dividers for n chapters, all pointer-events-none", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    const gaps = document.querySelectorAll("[data-testid='chapter-segment-gap']");
+    expect(gaps.length).toBe(2); // n-1 = 3-1 = 2
+    for (const gap of Array.from(gaps)) {
+      expect((gap as HTMLElement).className).toContain("pointer-events-none");
+    }
+  });
+
+  // SC20-D — gap dividers are positioned at the correct interior boundaries.
+  it("SC20-D: gap dividers are left-positioned at chapters[1..n-1].start as percentages", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    const gaps = document.querySelectorAll("[data-testid='chapter-segment-gap']");
+    expect(gaps.length).toBe(2);
+    // chapters[1].start=60, duration=180 → (60/180)*100 ≈ 33.33%
+    // chapters[2].start=120, duration=180 → (120/180)*100 ≈ 66.67%
+    const leftValues = Array.from(gaps).map(
+      (g) => (g as HTMLElement).style.left,
+    );
+    expect(leftValues[0]).toBe(`${(60 / 180) * 100}%`);
+    expect(leftValues[1]).toBe(`${(120 / 180) * 100}%`);
+  });
+
+  // SC20-E — existing played/buffered/knob testids still present when segmented.
+  it("SC20-E: existing played-bar, buffered-bar, scrub-knob all remain in the DOM with chapters", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(document.querySelector("[data-testid='played-bar']")).not.toBeNull();
+    expect(document.querySelector("[data-testid='buffered-bar']")).not.toBeNull();
+    expect(document.querySelector("[data-testid='scrub-knob']")).not.toBeNull();
+  });
+
+  // SC20-F — chapter title absent before any drag/hover (no activePreview).
+  it("SC20-F: scrub-chapter-title absent when there is no active drag or hover", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(
+      document.querySelector("[data-testid='scrub-chapter-title']"),
+    ).toBeNull();
+  });
+
+  // SC20-G — drag surfaces scrub-chapter-title with the correct title.
+  it("SC20-G: drag surfaces scrub-chapter-title with the correct chapter title for the previewed time", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    // Drag to 90s — rect mocked 1:1 so clientX=90 → time=90s (chapter 1 "Main Content").
+    dragStart(slider, 90, 180);
+
+    const title = document.querySelector("[data-testid='scrub-chapter-title']");
+    expect(title).not.toBeNull();
+    expect(title!.textContent).toContain("Main Content");
+    // scrub-bubble is still present beneath the title.
+    expect(
+      document.querySelector("[data-testid='scrub-bubble']"),
+    ).not.toBeNull();
+  });
+
+  // SC20-H — no scrub-chapter-title when chapters omitted, even during a drag.
+  it("SC20-H: no scrub-chapter-title during drag when chapters is omitted", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    dragStart(slider, 90, 180);
+
+    expect(
+      document.querySelector("[data-testid='scrub-chapter-title']"),
+    ).toBeNull();
+    // But the timestamp bubble still shows normally.
+    expect(
+      document.querySelector("[data-testid='scrub-bubble']"),
+    ).not.toBeNull();
+  });
+
+  // SC20-I — desktop hover surfaces the correct chapter title.
+  it("SC20-I: hover surfaces scrub-chapter-title with the correct chapter title", async () => {
+    // rAF synchronous so the throttled hoverState update flushes within act().
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (_id: number) => {});
+    // Stub all element rects so clientX / 180 = pct → time = clientX (1-to-1 over duration=180).
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      left: 0, width: 180, top: 0, right: 180, bottom: 4, height: 4,
+      x: 0, y: 0, toJSON: () => ({}),
+    } as DOMRect);
+
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    // Hover via the track div (event bubbles to slider's onPointerMove).
+    // clientX=150 → time=150s → chapter index 2 → "Outro".
+    const track = document.querySelector("[data-testid='played-bar']")!
+      .parentElement as HTMLElement;
+    await act(async () => {
+      fireEvent.pointerMove(track, { clientX: 150 });
+    });
+
+    const title = document.querySelector("[data-testid='scrub-chapter-title']");
+    expect(title).not.toBeNull();
+    expect(title!.textContent).toContain("Outro");
+    // Timestamp bubble still present beside the chapter title.
+    expect(
+      document.querySelector("[data-testid='scrub-bubble']"),
+    ).not.toBeNull();
+  });
+
+  // SC20-J — time + title share ONE row (same parent), timestamp first.
+  it("SC20-J: timestamp and chapter title render on one line, time before title", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    dragStart(slider, 90, 180); // 90s → "Main Content"
+
+    const bubble = document.querySelector("[data-testid='scrub-bubble']")!;
+    const title = document.querySelector("[data-testid='scrub-chapter-title']")!;
+    // Same line: identical parent row element.
+    expect(bubble.parentElement).toBe(title.parentElement);
+    // Time precedes the title in DOM order (time-first layout).
+    expect(
+      bubble.compareDocumentPosition(title) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  // SC20-K — the rail carries a CSS mask cutting transparent gaps at each
+  // interior boundary (true gap, not a painted-over line). Asserted via the
+  // CSS custom property the mask reads from (jsdom preserves custom props).
+  it("SC20-K: segmented rail masks transparent gaps at interior boundaries", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    const rail = document.querySelector(
+      "[data-testid='chapter-gap-rail']",
+    ) as HTMLElement;
+    expect(rail).not.toBeNull();
+    const mask = rail.style.getPropertyValue("--chapter-gap-mask");
+    expect(mask).toContain("transparent");
+    // Cuts at chapters[1].start=60 (33.33%) and chapters[2].start=120 (66.67%).
+    expect(mask).toContain(`${(60 / 180) * 100}%`);
+    expect(mask).toContain(`${(120 / 180) * 100}%`);
+  });
+
+  // SC20-L — no gap mask when not segmented (continuous rail); the rail box
+  // still renders (it holds the bar layers) but carries no mask custom prop.
+  it("SC20-L: rail carries no gap mask when chapters are omitted", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    const rail = document.querySelector(
+      "[data-testid='chapter-gap-rail']",
+    ) as HTMLElement;
+    expect(rail).not.toBeNull();
+    expect(rail.style.getPropertyValue("--chapter-gap-mask")).toBe("");
   });
 });

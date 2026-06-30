@@ -43,6 +43,7 @@ import {
   Component,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -72,6 +73,11 @@ import { useThumbnailTrack, useThumbnailPrefetch } from "./use-thumbnail-track";
 import { sheetUrlForTime } from "./thumbnail-frame";
 import { shouldPrefetchThumbnails } from "./should-prefetch-thumbnails";
 import { readConnection } from "./read-connection";
+import {
+  type Chapter,
+  normalizeChapters,
+  chapterIndexAt,
+} from "./chapters";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -84,6 +90,11 @@ export interface CoursePlayerProps {
   maskedId: string;
   seed: string;
   initialPositionSeconds: number;
+  /**
+   * YouTube-style chapter markers. Optional; omitting or passing fewer than 2
+   * usable chapters disables all chapter UI (segment rail, widget, nav).
+   */
+  chapters?: Chapter[];
 }
 
 // Mint API response shapes.
@@ -224,6 +235,12 @@ class WatermarkErrorBoundary extends Component<
 const SAVE_DEBOUNCE_MS = 10_000;
 /** Hide controls 2.5 s after last pointer activity (while playing). */
 const CONTROLS_HIDE_DELAY_MS = 2500;
+/**
+ * Seek-backwards threshold (seconds): Shift+← or the ‹ button within this
+ * many seconds of the current chapter's start jumps to the PREVIOUS chapter;
+ * otherwise the current chapter is restarted (YouTube double-back, Q7).
+ */
+const PREV_CHAPTER_RESTART_THRESHOLD = 3;
 
 /**
  * Playback-rate persistence (decision: persist to localStorage so a chosen
@@ -425,6 +442,7 @@ export function CoursePlayer({
   maskedId,
   seed,
   initialPositionSeconds,
+  chapters,
 }: CoursePlayerProps) {
   // --- Fail-closed state ---
   const [watermarkReady, setWatermarkReady] = useState(false);
@@ -571,6 +589,23 @@ export function CoursePlayer({
   // on tab re-focus, since the browser auto-releases the lock when the document
   // is hidden.
   useWakeLock(state.isPlaying);
+
+  // ---------------------------------------------------------------------------
+  // Chapter system — normalization + active-index tracking (Subtask C)
+  // ---------------------------------------------------------------------------
+
+  // Duration-aware chapter array. Returns [] until duration is known (Q8) and
+  // whenever fewer than 2 usable chapters result (Q4/Q8 render-nothing threshold).
+  // Recomputed only when the authored chapters prop or the resolved duration changes.
+  const normalizedChapters = useMemo(
+    () => normalizeChapters(chapters, state.duration),
+    [chapters, state.duration],
+  );
+
+  // Index of the chapter spanning the current playhead. Updated INSIDE
+  // handleTimeUpdate (not a 4 Hz effect) to honour react-hooks/set-state-in-effect.
+  // -1 before the first timeupdate tick.
+  const [currentChapterIndex, setCurrentChapterIndex] = useState(-1);
 
   // Pick the token cell the seek-preview thumbnails resolve against: the stable
   // seek-scoped thumb token when present, else the live stream token (fail-soft).
@@ -852,6 +887,34 @@ export function CoursePlayer({
   }, [hideControlsNow, resetHideTimer]);
 
   // ---------------------------------------------------------------------------
+  // Chapter navigation handlers (Q7 — double-back prev, disabled-on-last next)
+  // ---------------------------------------------------------------------------
+
+  const goToPrevChapter = useCallback(() => {
+    const video = videoRef.current; if (!video) return;
+    const idx = chapterIndexAt(normalizedChapters, video.currentTime);
+    if (idx < 0) return;
+    const curStart = normalizedChapters[idx].start;
+    if (video.currentTime - curStart <= PREV_CHAPTER_RESTART_THRESHOLD && idx > 0) {
+      controls.seek(normalizedChapters[idx - 1].start); // jump to previous chapter
+    } else {
+      controls.seek(curStart);                          // restart current chapter
+    }
+  }, [normalizedChapters, controls]);
+
+  const goToNextChapter = useCallback(() => {
+    const video = videoRef.current; if (!video) return;
+    const idx = chapterIndexAt(normalizedChapters, video.currentTime);
+    if (idx < 0 || idx >= normalizedChapters.length - 1) return; // no-op on last
+    controls.seek(normalizedChapters[idx + 1].start);
+  }, [normalizedChapters, controls]);
+
+  const onSeekToChapter = useCallback(
+    (start: number) => controls.seek(start),
+    [controls],
+  );
+
+  // ---------------------------------------------------------------------------
   // Keyboard handler — scoped to the container (decision D2)
   // ---------------------------------------------------------------------------
 
@@ -883,10 +946,15 @@ export function CoursePlayer({
           break;
         case "ArrowRight":
         case "KeyL":
+          // Shift+→ (arrow key only, NOT L) → next chapter. Must guard BEFORE
+          // the plain seek so the two don't double-fire (Q7 spec note).
+          if (e.code === "ArrowRight" && e.shiftKey) { e.preventDefault(); goToNextChapter(); break; }
           seekByWithFlash(skipSeconds);
           break;
         case "ArrowLeft":
         case "KeyJ":
+          // Shift+← (arrow key only, NOT J) → double-back prev chapter.
+          if (e.code === "ArrowLeft" && e.shiftKey) { e.preventDefault(); goToPrevChapter(); break; }
           seekByWithFlash(-skipSeconds);
           break;
         case "ArrowUp":
@@ -914,6 +982,8 @@ export function CoursePlayer({
       skipSeconds,
       changeVolumeWithFlash,
       toggleMuteWithFlash,
+      goToPrevChapter,
+      goToNextChapter,
     ],
   );
 
@@ -1271,9 +1341,28 @@ export function CoursePlayer({
     };
   }, [hlsUrl, videoRef, activeThumbnailTokenRef]);
 
+  // Recompute the active chapter index from the live playhead. Done inside
+  // event handlers (not an effect) so the react-hooks/set-state-in-effect rule
+  // is honoured; the functional-setState form re-renders only on an actual
+  // boundary crossing.
+  const refreshChapterIndex = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const idx = chapterIndexAt(normalizedChapters, video.currentTime);
+    setCurrentChapterIndex((prev) => (prev === idx ? prev : idx));
+  }, [normalizedChapters]);
+
   const handleTimeUpdate = useCallback(() => {
     scheduleSavePosition();
-  }, [scheduleSavePosition]);
+    refreshChapterIndex();
+  }, [scheduleSavePosition, refreshChapterIndex]);
+
+  // Seek completion (incl. the initial resume seek) refreshes the chapter
+  // index too. While paused, no timeupdate fires, so a mid-lesson resume would
+  // otherwise leave the widget frozen on chapter 0 until first play (F1).
+  const handleSeeked = useCallback(() => {
+    refreshChapterIndex();
+  }, [refreshChapterIndex]);
 
   // ---------------------------------------------------------------------------
   // Flush on pagehide and visibilitychange (hidden).
@@ -1497,6 +1586,7 @@ export function CoursePlayer({
           controlsList="nodownload"
           onLoadedMetadata={handleLoadedMetadata}
           onTimeUpdate={handleTimeUpdate}
+          onSeeked={handleSeeked}
         />
 
         {/* Watermark overlay — z-10. ALWAYS rendered (E2E contract).
@@ -1584,6 +1674,11 @@ export function CoursePlayer({
             thumbnailFor={thumbnailFor}
             prefetchUrlsFor={prefetchUrlsFor}
             onScrubbingChange={setScrubbing}
+            chapters={normalizedChapters}
+            currentChapterIndex={currentChapterIndex}
+            onSeekToChapter={onSeekToChapter}
+            onPrevChapter={goToPrevChapter}
+            onNextChapter={goToNextChapter}
           />
         </div>
 
