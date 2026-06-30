@@ -7,6 +7,8 @@ Raw: [roadmap](../../raw/docs/roadmap.md); [phase-1](../../raw/docs/phases/phase
 
 # Roadmap & Phases
 
+> **⚠️ BEING RE-DERIVED — 2026-07-01 pivot.** See [Pivot — Secure Learning System & Native Delivery](pivot-secure-learning-system.md). The commerce-centric phase line below (Phase 4 = cart/SlipOK M1, Phase 7 = fork/variant machine) no longer reflects the direction: commerce phases are cut, native-shell delivery + admin-driven enrollment move up, and Phase 8 video-protection hardening is partly *realized early* by native capture-blocking. Treat the gating *principle* (deepen one client before widening; provisional until a tutor pays) as still valid; the specific phase contents are stale pending a re-plan.
+
 The roadmap runs the full arc — from a pitchable demo all the way to a forkable multi-client
 template — but it is **gated and single-line.** Each phase carries a **Gate** (what must be true
 before it may start) and assumes the Phase 2 pitch returns a yes. Every phase is an *outcome*,

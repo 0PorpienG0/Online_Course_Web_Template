@@ -7,6 +7,8 @@ Raw: [CONTEXT.md](../../raw/CONTEXT.md); [PRD-01](../../raw/docs/PRD-01-core-wat
 
 # Template Architecture & Delivery Model
 
+> **⚠️ AMENDED — 2026-07-01 pivot.** See [Pivot — Secure Learning System & Native Delivery](pivot-secure-learning-system.md). Stack core (Next.js / TS / Postgres / Prisma / Better Auth / Tailwind / Bunny) still holds, but: delivery is now **native shells (Capacitor mobile + Electron desktop) wrapping the web app over a remote URL**, not a PWA/web-only fork; the `ecommerce` + `payments` feature folders are **cut**; authorization moves to **capability checks** (Better Auth access-control); student video playback is **shell-only** (web = admin/login). Per-client *app publishing* is deferred to client #2 (build the shell client-agnostic now).
+
 One reusable **template** is built first. When a client signs on, the template is **forked** →
 features they bought are enabled via config → their brand tokens are applied → it deploys as a
 standalone site on its own domain, with its own database, video library, and deploy.

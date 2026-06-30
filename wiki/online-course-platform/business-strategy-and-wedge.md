@@ -7,6 +7,8 @@ Raw: [design-big-ideas](../../raw/docs/design-big-ideas-2026-06-04.md); [roadmap
 
 # Business Strategy & the Wedge
 
+> **⚠️ PARTIALLY SUPERSEDED — 2026-07-01 pivot.** See [Pivot — Secure Learning System & Native Delivery](pivot-secure-learning-system.md). The wedge is sharpened, not abandoned: the product is now a **drop-in secure learning system** for tutors who *already* have commerce, delivered as native shells; "the watermark is the product" → "the secure learning system is the product." The looks-finished-demo / hard-pitch-date framing below is stale; the "no committed buyer" risk still stands.
+
 The project is a reusable course-platform **template** sold as forked, custom sites to paying
 Thai tutors / small schools (Bioiui / SmartMathPro lineage). But the architecture is far ahead
 of the business: as of the 2026-06-04 office-hours session, **no committed buyer exists.** For a

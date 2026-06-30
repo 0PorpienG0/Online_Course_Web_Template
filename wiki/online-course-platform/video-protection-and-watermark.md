@@ -7,6 +7,8 @@ Raw: [CONTEXT.md](../../raw/CONTEXT.md); [design-big-ideas](../../raw/docs/desig
 
 # Video Protection & Watermark
 
+> **⚠️ AMENDED — 2026-07-01 pivot.** See [Pivot — Secure Learning System & Native Delivery](pivot-secure-learning-system.md). Native shells change the "never prevention" premise *for capture specifically*: Android `FLAG_SECURE` and Windows/macOS Electron `setContentProtection` **block** screen capture; iOS **detects-and-blanks**; web allows **no student playback**. So the watermark drops to a **supporting** role (analog-hole / camera tracing) and **canvas-burn is dropped from the roadmap**. The single-active-session lock is replaced by a **concurrency cap of 1** via the existing heartbeat. The deterrence-not-prevention philosophy below still holds for the *analog hole*.
+
 **Philosophy: deterrence + traceability, never prevention.** A hard truth is accepted up front:
 perfect protection is impossible. Screen recording (OBS / phone camera) defeats everything; the
 video bytes must reach the browser; "disable inspect / right-click / F12" is trivially bypassed

@@ -1,5 +1,15 @@
 # Wiki Log
 
+## [2026-07-01] ingest | Pivot — Secure Learning System & Native Delivery
+- Created: Pivot — Secure Learning System & Native Delivery
+- Updated: Business Strategy & the Wedge
+- Updated: Template Architecture & Delivery Model
+- Updated: Video Protection & Watermark
+- Updated: Course Content & Access Model
+- Updated: Payments & Slip Verification (marked superseded)
+- Updated: M1 Watch-Path PRD (marked superseded)
+- Updated: Roadmap & Phases (marked being-re-derived)
+
 ## [2026-06-05] ingest | Online Course Platform corpus (12 raw files → 7 articles)
 - Created: Business Strategy & the Wedge
 - Created: Roadmap & Phases

@@ -7,7 +7,9 @@ Raw: [CONTEXT.md](../../raw/CONTEXT.md); [PRD-01](../../raw/docs/PRD-01-core-wat
 
 # Course Content & Access Model
 
-How course material is structured, how access is granted per purchase, and how watch-time is
+> **⚠️ AMENDED — 2026-07-01 pivot.** See [Pivot — Secure Learning System & Native Delivery](pivot-secure-learning-system.md). The `Enrollment` data model is **unchanged**, but access is no longer granted "per purchase" — there is no commerce. Enrollments are created in the **admin page** via **codes (primary) + CSV/manual (fallback)**; signup grants nothing by default. The heartbeat is now also the **concurrency-cap-of-1** enforcement point.
+
+How course material is structured, how access is granted, and how watch-time is
 metered. The metering **heartbeat** described here is also what re-mints video tokens and boots
 stale devices — see [Video Protection & Watermark](video-protection-and-watermark.md).
 

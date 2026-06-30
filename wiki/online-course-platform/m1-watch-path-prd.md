@@ -7,6 +7,8 @@ Raw: [PRD-01](../../raw/docs/PRD-01-core-watch-path.md); [CONTEXT.md](../../raw/
 
 # M1 Watch-Path PRD
 
+> **❌ SUPERSEDED — 2026-07-01 pivot.** See [Pivot — Secure Learning System & Native Delivery](pivot-secure-learning-system.md). This PRD's spine was the **commerce watch-path** (signup→browse→cart→checkout→slip→auto-approve→watch), which the pivot removes. The surviving half (login→course→watch, protected video, heartbeat) lives on under the pivot's access model. Retained for history.
+
 The first end-to-end deliverable of the platform: **one real user flow working fully, everything
 else stubbed**, to prove the two riskiest pieces — automated slip payments and protected video —
 early. In the gated [Roadmap & Phases](roadmap-and-phases.md), this slice is realized by **Phase

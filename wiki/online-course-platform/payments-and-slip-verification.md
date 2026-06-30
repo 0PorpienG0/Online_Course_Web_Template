@@ -7,6 +7,8 @@ Raw: [CONTEXT.md](../../raw/CONTEXT.md); [PRD-01](../../raw/docs/PRD-01-core-wat
 
 # Payments & Slip Verification
 
+> **❌ SUPERSEDED — 2026-07-01 pivot.** See [Pivot — Secure Learning System & Native Delivery](pivot-secure-learning-system.md). **Commerce is dropped entirely** — no cart, checkout, slip upload, or SlipOK verification. Clients keep their own existing sales channel; access is granted by admin (codes/CSV). This article is retained for history only; the code is archived off `main`.
+
 Thai bank-transfer-slip payments, verified automatically against the bank via **SlipOK**, with a
 small human review queue as a safety net. Trusting an automated slip check is one of the two
 highest-risk parts of the project (the other being video protection) — which is why it is
