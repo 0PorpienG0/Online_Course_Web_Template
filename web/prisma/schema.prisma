@@ -149,10 +149,26 @@ model ContentNode {
   course   Course        @relation(fields: [courseId], references: [id], onDelete: Cascade)
   parent   ContentNode?  @relation("NodeChildren", fields: [parentId], references: [id], onDelete: Cascade)
   children ContentNode[] @relation("NodeChildren")
+  chapters Chapter[]
 
   @@index([courseId])
   @@index([parentId])
   @@map("content_node")
+}
+
+model Chapter {
+  id           String      @id @default(cuid())
+  lessonId     String
+  startSeconds Int
+  title        String
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  lesson ContentNode @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([lessonId, startSeconds])
+  @@index([lessonId])
+  @@map("chapter")
 }
 
 // Per user+course live access state (CONTEXT §7). watchCapSeconds /
