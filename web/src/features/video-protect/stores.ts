@@ -14,8 +14,8 @@ import "server-only";
 import { prisma } from "@/shared/db/client";
 import type { LessonStore, LessonRow } from "./authorize-lesson";
 import type { EnrollmentStore } from "@/shared/auth/enrollment-guard";
-import { signDirectoryToken } from "./signer";
-import { TOKEN_TTL_SECONDS } from "./constants";
+import { signDirectoryToken, signPathToken } from "./signer";
+import { TOKEN_TTL_SECONDS, THUMB_TOKEN_TTL_SECONDS } from "./constants";
 
 // ---------------------------------------------------------------------------
 // Prisma-backed LessonStore
@@ -89,4 +89,38 @@ export function mintToken(bunnyVideoId: string): MintResult | MintConfigError {
   const hlsUrl = `https://${cdnHost}/${bunnyVideoId}/playlist.m3u8`;
 
   return { ok: true, token, expires, hlsUrl };
+}
+
+// ---------------------------------------------------------------------------
+// Thumb-token helper — seek-sprite-sheet token, minted once per /mint call
+// ---------------------------------------------------------------------------
+
+export interface MintThumbResult {
+  ok: true;
+  thumbToken: string;
+  thumbExpires: number;
+}
+
+/**
+ * Mint a long-lived, SEEK-SCOPED Bunny token for the seek-preview sprite sheets.
+ *
+ * Scope: the token authorises only `/{videoId}/seek/...` (NOT the whole video
+ * directory), so a long TTL here never weakens stream protection. Minted ONCE at
+ * /mint and never rotated (unlike `mintToken`), giving the sprite sheets a stable
+ * URL the browser HTTP cache can key on. Reads env inside the function (never at
+ * module scope) so a missing var can't crash import/build — mirrors `mintToken`.
+ *
+ * Only the token-auth key is needed: the thumbnail host is derived client-side
+ * from the HLS URL, and the path-prefix grant is host-independent.
+ */
+export function mintThumbToken(
+  bunnyVideoId: string,
+): MintThumbResult | MintConfigError {
+  const key = process.env.BUNNY_TOKEN_AUTH_KEY;
+  if (!key) {
+    return { ok: false, reason: "misconfigured" };
+  }
+  const thumbExpires = Math.floor(Date.now() / 1000) + THUMB_TOKEN_TTL_SECONDS;
+  const thumbToken = signPathToken(key, `/${bunnyVideoId}/seek/`, thumbExpires);
+  return { ok: true, thumbToken, thumbExpires };
 }

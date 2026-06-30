@@ -9,7 +9,7 @@
 //   404 { ok:false, reason:"not_found" }    — lesson missing, wrong type, no bunnyVideoId
 //   403 { ok:false, reason:"none"|"expired"|"capped" } — enrollment gate
 //   500 { ok:false, reason:"misconfigured" }— missing Bunny env vars
-//   200 { token, expires, hlsUrl }          — success
+//   200 { token, expires, hlsUrl[, thumbToken, thumbExpires] } — success
 
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import { authorizeLesson } from "@/features/video-protect/authorize-lesson";
@@ -17,6 +17,7 @@ import {
   lessonStore,
   enrollmentStore,
   mintToken,
+  mintThumbToken,
 } from "@/features/video-protect/stores";
 
 export async function POST(request: Request): Promise<Response> {
@@ -60,7 +61,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ ok: false, reason: auth.reason }, { status: 403 });
   }
 
-  // 4. Mint token — reads env inside the handler, never at module scope.
+  // 4. Mint stream token — reads env inside the handler, never at module scope.
   const mint = mintToken(auth.bunnyVideoId);
   if (!mint.ok) {
     return Response.json(
@@ -69,8 +70,23 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  return Response.json(
-    { token: mint.token, expires: mint.expires, hlsUrl: mint.hlsUrl },
-    { status: 200 },
-  );
+  // 5. Mint the long-lived, seek-scoped thumbnail token (D1/D2). Fail-soft: if
+  // it can't be minted, omit it from the response rather than failing the whole
+  // mint — the client falls back to the rotating stream token (old behavior).
+  const thumb = mintThumbToken(auth.bunnyVideoId);
+
+  const body: {
+    token: string;
+    expires: number;
+    hlsUrl: string;
+    thumbToken?: string;
+    thumbExpires?: number;
+  } = { token: mint.token, expires: mint.expires, hlsUrl: mint.hlsUrl };
+
+  if (thumb.ok) {
+    body.thumbToken = thumb.thumbToken;
+    body.thumbExpires = thumb.thumbExpires;
+  }
+
+  return Response.json(body, { status: 200 });
 }

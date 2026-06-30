@@ -26,11 +26,48 @@
 import { createHmac } from "node:crypto";
 
 /**
+ * Produce a Bunny CDN token scoped to an arbitrary path prefix.
+ *
+ * The token authorises every CDN request whose URL path starts with
+ * `pathPrefix` until `expiresUnixSeconds`. The caller supplies the
+ * fully-formed prefix — e.g. `"/vid123/"` for a whole-video directory token
+ * or `"/vid123/seek/"` for a seek-thumbnail-only token. `signDirectoryToken`
+ * is the directory-scoped special case that builds the prefix automatically.
+ *
+ * @param securityKey         Bunny pull-zone token-authentication security key.
+ * @param pathPrefix          Fully-formed path prefix, e.g. `"/vid123/seek/"`.
+ * @param expiresUnixSeconds  Absolute expiry as a Unix timestamp (seconds).
+ * @returns                   `"HS256-<base64url>"` token string.
+ */
+export function signPathToken(
+  securityKey: string,
+  pathPrefix: string,
+  expiresUnixSeconds: number,
+): string {
+  // Bunny message = signaturePath + expires + signingData + userIp
+  // signingData and userIp are empty for our simple re-mint case.
+  const message = pathPrefix + String(expiresUnixSeconds);
+
+  const digest = createHmac("sha256", securityKey).update(message).digest();
+
+  return (
+    "HS256-" +
+    digest
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "")
+  );
+}
+
+/**
  * Produce a Bunny CDN directory-scoped token for the given video.
  *
  * The token authorises every request under `/{videoId}/` (playlist + all
  * segments) until `expiresUnixSeconds`. Caller builds the full CDN URL; this
  * function returns only the token string.
+ *
+ * Delegates to `signPathToken` with `pathPrefix = "/{videoId}/"`.
  *
  * @param securityKey      Bunny pull-zone token-authentication security key.
  * @param videoId          Bunny video/library ID used as the directory prefix.
@@ -42,22 +79,5 @@ export function signDirectoryToken(
   videoId: string,
   expiresUnixSeconds: number,
 ): string {
-  // Directory prefix: grants access to all files under /{videoId}/
-  const signaturePath = `/${videoId}/`;
-
-  // Bunny message = signaturePath + expires + signingData + userIp
-  // signingData and userIp are empty for our simple re-mint case.
-  const message = signaturePath + String(expiresUnixSeconds);
-
-  const digest = createHmac("sha256", securityKey).update(message).digest();
-
-  const token =
-    "HS256-" +
-    digest
-      .toString("base64")
-      .replace(/\+/g, "-")
-      .replace(/\//g, "_")
-      .replace(/=+$/, "");
-
-  return token;
+  return signPathToken(securityKey, `/${videoId}/`, expiresUnixSeconds);
 }

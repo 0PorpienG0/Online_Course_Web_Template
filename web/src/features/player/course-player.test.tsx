@@ -249,6 +249,7 @@ function setupMatchMediaMatching(matches: (query: string) => boolean) {
 // Import the component AFTER mocks are declared (hoisted by vitest).
 // ---------------------------------------------------------------------------
 import { CoursePlayer } from "./course-player";
+import { useThumbnailTrack } from "./use-thumbnail-track";
 
 // ---------------------------------------------------------------------------
 // Test data
@@ -1742,5 +1743,67 @@ describe("CoursePlayer — desktop seek-flash accumulation (CP22)", () => {
       fireEvent.keyDown(container, { code: "ArrowRight" });
     });
     expect(screen.queryByTestId("player-flash")).toBeNull();
+  });
+});
+
+// ===========================================================================
+// CP23 — Thumbnail token wiring (D1/D2)
+//
+// The mint response now carries optional thumbToken/thumbExpires. When present,
+// CoursePlayer seeds thumbTokenRef and flips thumbTokenReady, so
+// activeThumbnailTokenRef switches from tokenRef to thumbTokenRef and the
+// thumbnail hooks are re-invoked with the stable long-lived ref.
+// Fail-soft: when the server omits the thumb token, the hooks keep using the
+// rotating stream tokenRef (old behavior).
+// ===========================================================================
+
+describe("CoursePlayer — thumbnail token wiring (D1/D2)", () => {
+  it("seeds thumbTokenRef from the mint thumbToken and resolves thumbnails against it", async () => {
+    global.fetch = vi.fn(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            token: "tok_abc",
+            expires: 9999999999,
+            hlsUrl: "https://cdn.example.com/video.m3u8",
+            thumbToken: "thumb_xyz",
+            thumbExpires: 1700021600,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+    const mockTrack = vi.mocked(useThumbnailTrack);
+    mockTrack.mockClear();
+
+    await renderAndWaitForBootstrap();
+
+    // After mint resolves, thumbTokenReady flips true and the hook is re-invoked
+    // with the seeded thumb ref. The last call's 3rd arg carries the thumb token.
+    await waitFor(() => {
+      const lastCall = mockTrack.mock.calls.at(-1);
+      expect(
+        (lastCall?.[2] as { current: unknown }).current,
+      ).toEqual({
+        token: "thumb_xyz",
+        expires: 1700021600,
+      });
+    });
+  });
+
+  it("fails soft to the rotating stream token when the server omits the thumb token", async () => {
+    // Default fetch (mintOkResponse) carries no thumbToken.
+    const mockTrack = vi.mocked(useThumbnailTrack);
+    mockTrack.mockClear();
+
+    await renderAndWaitForBootstrap();
+
+    const lastCall = mockTrack.mock.calls.at(-1);
+    expect(
+      (lastCall?.[2] as { current: unknown }).current,
+    ).toEqual({
+      token: "tok_abc",
+      expires: 9999999999,
+    });
   });
 });

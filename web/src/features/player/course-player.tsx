@@ -89,6 +89,11 @@ interface MintOkResponse {
   token: string;
   expires: number;
   hlsUrl: string;
+  // Long-lived seek-scoped thumbnail token (D1/D2). Optional: a server that
+  // omits it triggers the fail-soft path (thumbnails fall back to the rotating
+  // stream token).
+  thumbToken?: string;
+  thumbExpires?: number;
 }
 
 type BootstrapFailReason =
@@ -543,6 +548,15 @@ export function CoursePlayer({
   // (Handoff D-subtask-4: "lift tokenRef to a useRef".)
   const tokenRef = useRef<TokenValue | null>(null);
 
+  // Long-lived, seek-scoped thumbnail token cell (D1/D2). Minted once at /mint
+  // with a ~6h TTL and never rotated, so sprite-sheet URLs stay stable and the
+  // browser HTTP cache can key on them. `thumbTokenReady` flips true only once
+  // the mint response carries a thumb token; until then — and in the fail-soft
+  // case where the server omits it — the thumbnail hooks read the live rotating
+  // stream `tokenRef` instead (the old behavior).
+  const thumbTokenRef = useRef<TokenValue | null>(null);
+  const [thumbTokenReady, setThumbTokenReady] = useState(false);
+
   // ---------------------------------------------------------------------------
   // Real hooks — wire media state + fullscreen
   // ---------------------------------------------------------------------------
@@ -556,19 +570,23 @@ export function CoursePlayer({
   // is hidden.
   useWakeLock(state.isPlaying);
 
+  // Pick the token cell the seek-preview thumbnails resolve against: the stable
+  // seek-scoped thumb token when present, else the live stream token (fail-soft).
+  const activeThumbnailTokenRef = thumbTokenReady ? thumbTokenRef : tokenRef;
+
   // Seek-preview thumbnails: compute a stable resolver from sprite-sheet
   // arithmetic once hlsUrl is known; no VTT fetch, no network request.
   // videoRef is passed so the resolver can read duration/videoWidth/videoHeight
-  // lazily at call time. tokenRef satisfies TokenRef structurally
+  // lazily at call time. activeThumbnailTokenRef satisfies TokenRef structurally
   // ({ current: TokenValue | null }) and is passed without a .current read
   // so the ESLint react-hooks/refs rule is satisfied. The resolver is
   // passed down to <ControlBar> → <Scrubber> to show frame previews on hover.
-  const thumbnailFor = useThumbnailTrack(hlsUrl, videoRef, tokenRef);
+  const thumbnailFor = useThumbnailTrack(hlsUrl, videoRef, activeThumbnailTokenRef);
   // Neighbor-sheet prefetch resolver: maps any playback time to the token-signed
   // URLs of the adjacent sprite sheets (sheet−1 and sheet+1). Passed down to
   // <ControlBar> → <Scrubber> → useHeldThumbnail so crossing a sheet boundary
   // is instant rather than showing a one-frame black flicker.
-  const prefetchUrlsFor = useThumbnailPrefetch(hlsUrl, videoRef, tokenRef);
+  const prefetchUrlsFor = useThumbnailPrefetch(hlsUrl, videoRef, activeThumbnailTokenRef);
 
   // ---------------------------------------------------------------------------
   // Seek flash: single choke point for every discrete relative seek.
@@ -1001,6 +1019,19 @@ export function CoursePlayer({
       // next loader request and by useThumbnailTrack's VTT fetch.
       tokenRef.current = { token: mintBody.token, expires: mintBody.expires };
 
+      // Seed the seek-scoped thumbnail token (D1/D2). When the server provides
+      // it, thumbnails resolve against this stable, long-lived token; flipping
+      // thumbTokenReady re-renders so the thumbnail hooks switch to thumbTokenRef.
+      // Fail-soft: if the server omits it, leave thumbTokenReady false so the
+      // hooks keep using the rotating stream tokenRef (old behavior).
+      if (mintBody.thumbToken != null && mintBody.thumbExpires != null) {
+        thumbTokenRef.current = {
+          token: mintBody.thumbToken,
+          expires: mintBody.thumbExpires,
+        };
+        if (!cancelled) setThumbTokenReady(true);
+      }
+
       // Dynamic import of hls.js — MUST be inside the effect, never at module top.
       const { default: Hls } = await import("hls.js");
       if (cancelled) return;
@@ -1219,7 +1250,7 @@ export function CoursePlayer({
         if (sheetUrl && !seenSheets.has(sheetUrl)) {
           seenSheets.add(sheetUrl);
           const img = new Image();
-          img.src = appendToken(sheetUrl, tokenRef);
+          img.src = appendToken(sheetUrl, activeThumbnailTokenRef);
         }
       }
     };
@@ -1228,7 +1259,7 @@ export function CoursePlayer({
     return () => {
       video.removeEventListener("loadedmetadata", onReady);
     };
-  }, [hlsUrl, videoRef, tokenRef]);
+  }, [hlsUrl, videoRef, activeThumbnailTokenRef]);
 
   const handleTimeUpdate = useCallback(() => {
     scheduleSavePosition();
