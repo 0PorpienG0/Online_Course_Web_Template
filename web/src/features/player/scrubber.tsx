@@ -149,10 +149,12 @@ export interface ScrubberProps {
    * visual track is unchanged) so a finger can grab the otherwise-tiny bar.
    * This is intentionally NOT gated on the phone-width container query: an iPad
    * or wide touch player has the same fat-finger problem as a phone, so the
-   * enlarged target applies whenever the pointer is coarse. Gated on touch so a
-   * (precise) desktop pointer keeps the slim 4px target. The phone-only
-   * treatment (6px visible bar, dropped transport controls) still lives behind
-   * the @max-[480px]/player query elsewhere — only the hit area is widened here.
+   * enlarged target applies whenever the pointer is coarse. A (precise) desktop
+   * pointer gets a smaller forgiving band — 12px (h-3) with -my-1 absorbing the
+   * extra height so the visible 4px bar never moves — big enough not to
+   * pixel-hunt, well clear of the 20px touch tier. The phone-only treatment
+   * (6px visible bar, dropped transport controls) still lives behind the
+   * @max-[480px]/player query elsewhere — only the hit area is widened here.
    * SSR/default false.
    */
   isTouch?: boolean;
@@ -862,6 +864,15 @@ export function Scrubber({
     // can grab the otherwise-tiny track; the visual layers inside are unchanged.
     // Deliberately not behind the @max-[480px]/player phone query: hit-testing
     // with a finger is hard at any player width, not just phone-width.
+    //
+    // A precise desktop pointer gets h-3 (12px) instead of the bare 4px track —
+    // a forgiving band so the mouse needn't pixel-hunt the bar. -my-1 (−8px)
+    // overflows that extra height symmetrically above/below the items-center
+    // track, so the visible bar position and the control-bar height are
+    // pixel-identical to a bare 4px slider (no layout shift). Side effect by
+    // design: the wider zone is also the hover root, so the thumbnail preview and
+    // the group-hover/scrub bar+knob thickening wake within ~4px of the bar
+    // (the YouTube/Vimeo "approach to wake" feel).
     <div
       ref={sliderRef}
       role="slider"
@@ -879,7 +890,7 @@ export function Scrubber({
       onPointerLeave={handlePointerLeave}
       onLostPointerCapture={handleLostPointerCapture}
       className={`group/scrub relative flex w-full cursor-pointer touch-none select-none items-center ${
-        isTouch ? "h-5" : "h-1"
+        isTouch ? "h-5" : "h-3 -my-1"
       }`}
     >
       {/* ---- Seek bar track + layers (broadcast: brand-red fill + knob) ----
