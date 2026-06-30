@@ -131,6 +131,12 @@ export default async function WatchPage({
         maskedId={maskedSampleId(guard.user.email)}
         seed={guard.session.id}
         initialPositionSeconds={resumeRow?.lastPositionSeconds ?? 0}
+        chapters={[
+          { start: 0, title: "Introduction" },
+          { start: 90, title: "Core concept" },
+          { start: 300, title: "Worked example" },
+          { start: 540, title: "Recap" },
+        ]}
       />
     </WatchShell>
   );
