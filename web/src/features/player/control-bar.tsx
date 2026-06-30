@@ -62,6 +62,8 @@ import { TimeReadout } from "./time-readout";
 import { VolumeGlyph } from "./volume-glyph";
 import { BottomSheet } from "./bottom-sheet";
 import type { ThumbnailFrame } from "./thumbnail-frame";
+import type { NormalizedChapter } from "./chapters";
+import { formatTime } from "./format-time";
 
 // ---------------------------------------------------------------------------
 // Icons — inline SVGs traced 1:1 from the approved mockup
@@ -288,6 +290,22 @@ export interface ControlBarProps {
    * button up over the thumbnail preview). Optional + fail-soft.
    */
   onScrubbingChange?: (scrubbing: boolean) => void;
+  /**
+   * Normalized chapters (duration-resolved) from CoursePlayer. Widget is hidden
+   * when length < 2. Default [] so existing renders are unaffected.
+   */
+  chapters?: NormalizedChapter[];
+  /**
+   * Index of the active chapter (CoursePlayer's currentChapterIndex).
+   * -1 before the first timeupdate tick. Default -1.
+   */
+  currentChapterIndex?: number;
+  /** Seek to a chapter's start time. Wired to controls.seek in CoursePlayer. */
+  onSeekToChapter?: (start: number) => void;
+  /** Previous-chapter nav (double-back semantics live in CoursePlayer). */
+  onPrevChapter?: () => void;
+  /** Next-chapter nav. */
+  onNextChapter?: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -448,6 +466,11 @@ export function ControlBar({
   thumbnailFor,
   prefetchUrlsFor,
   onScrubbingChange,
+  chapters = [],
+  currentChapterIndex = -1,
+  onSeekToChapter,
+  onPrevChapter,
+  onNextChapter,
 }: ControlBarProps): React.JSX.Element {
   // Readout-follows-the-drag: the Scrubber lifts its live drag value here so the
   // TimeReadout's left value tracks the drag (the floating bubble alone would
@@ -466,12 +489,15 @@ export function ControlBar({
   const [panel, setPanel] = useState<"root" | "quality" | "skip" | "shortcuts">(
     "root",
   );
+  // Chapter list panel open/closed state — local UI state only.
+  const [chaptersOpen, setChaptersOpen] = useState(false);
 
   // Keyboard shortcuts reference shown in the gear's shortcut panel. The skip
   // rows reflect the live interval so the card never drifts from real behaviour.
   const shortcuts: ReadonlyArray<{ keys: string; action: string }> = [
     { keys: "Space / K", action: "Play / pause" },
     { keys: "← / →", action: `Skip ${skipSeconds}s back / forward` },
+    { keys: "Shift + ← / →", action: "Previous / next chapter" },
     { keys: "J / L", action: `Skip ${skipSeconds}s back / forward` },
     { keys: "↑ / ↓", action: "Volume up / down" },
     { keys: "M", action: "Mute / unmute" },
@@ -480,6 +506,7 @@ export function ControlBar({
 
   const settingsWrapRef = useRef<HTMLDivElement>(null);
   const speedWrapRef = useRef<HTMLDivElement>(null);
+  const chaptersWrapRef = useRef<HTMLDivElement>(null);
 
   // Derived: muted OR volume at zero both show the "muted" icon / Unmute label.
   const isMuted = state.muted || state.volume === 0;
@@ -505,6 +532,10 @@ export function ControlBar({
       ? autoLabel
       : `${qualityLevels.find((l) => l.index === currentQuality)?.height ?? "?"}p`;
 
+  // Chapter widget: resolve which chapter is active and its display title.
+  const activeChapterIdx = currentChapterIndex >= 0 ? currentChapterIndex : 0;
+  const activeChapterTitle = chapters[activeChapterIdx]?.title ?? "";
+
   // Convenience: close the whole gear menu and reset to the root panel.
   const closeSettings = () => {
     setSettingsOpen(false);
@@ -518,7 +549,7 @@ export function ControlBar({
 
   // Notify parent when any menu (sheet OR popover) opens or closes. Keyed on the
   // derived boolean so it fires exactly on transitions, not on every render.
-  const menuIsOpen = speedOpen || settingsOpen;
+  const menuIsOpen = speedOpen || settingsOpen || chaptersOpen;
   useEffect(() => {
     onMenuOpenChange?.(menuIsOpen);
   }, [menuIsOpen]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -534,6 +565,7 @@ export function ControlBar({
     if (fullscreen.isFullscreen) {
       setSpeedOpen(false);
       setSettingsOpen(false);
+      setChaptersOpen(false);
       setPanel("root");
     }
   }
@@ -603,6 +635,32 @@ export function ControlBar({
     };
   }, [speedOpen, useSheet]);
 
+  // Same outside-dismiss for the chapter list panel. Uses `pointerdown` for
+  // consistency with the gear and speed panels above.
+  useEffect(() => {
+    if (!chaptersOpen) return;
+    // Sheet self-dismisses — skip document listener on the sheet path.
+    if (useSheet) return;
+
+    function onPointerDown(e: PointerEvent) {
+      if (!chaptersWrapRef.current?.contains(e.target as Node)) {
+        setChaptersOpen(false);
+      }
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setChaptersOpen(false);
+      }
+    }
+
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [chaptersOpen, useSheet]);
+
   // Shared icon-button styling — matches the mockup's .iconbtn exactly:
   // 38×38, 4px radius, bare icon that lights up to rgba(255,255,255,.12) on hover.
   const iconBtn =
@@ -644,7 +702,7 @@ export function ControlBar({
   return (
     <div className="flex w-full flex-col gap-1.5 bg-gradient-to-t from-black/[0.78] via-black/40 to-transparent px-3 pb-2 pt-6">
       {/* ---- Row 1: full-width scrubber ---- */}
-      <Scrubber videoRef={videoRef} onSeek={controls.seek} onScrubPause={controls.pause} onScrubResume={controls.play} onScrubPreview={setScrubPreview} onScrubbingChange={onScrubbingChange} disabled={!canPlay} isTouch={isTouch} thumbnailFor={thumbnailFor} prefetchUrlsFor={prefetchUrlsFor} />
+      <Scrubber videoRef={videoRef} onSeek={controls.seek} onScrubPause={controls.pause} onScrubResume={controls.play} onScrubPreview={setScrubPreview} onScrubbingChange={onScrubbingChange} disabled={!canPlay} isTouch={isTouch} thumbnailFor={thumbnailFor} prefetchUrlsFor={prefetchUrlsFor} chapters={chapters} />
 
       {/* ---- Row 2: transport + controls (40px tall, 6px gaps — per mockup) ----
           Transport order (decision D-UI): play · back-5s · forward-5s. */}
@@ -711,6 +769,93 @@ export function ControlBar({
         {/* ---- Time readout (inline, per mockup) ----
             Isolated subscriber leaf (D6): only this span re-renders at 4 Hz. */}
         <TimeReadout videoRef={videoRef} previewTime={scrubPreview} />
+
+        {/* ---- Chapter widget: active chapter name + nav chevrons + list ----
+            Hidden when chapters.length < 2 (including the default []).
+            Adaptive: desktop renders ‹ title › chevrons; touch shows only the
+            title button (no chevrons — Q7). Like speed/settings, the wrapper is
+            intentionally NOT `relative`: the list popover anchors to the
+            full-width control-bar wrap. */}
+        {chapters.length >= 2 && (
+          <div className="shrink-0" ref={chaptersWrapRef}>
+            {/* Desktop only: previous-chapter chevron (never disabled — Q7) */}
+            {!isTouch && (
+              <button
+                type="button"
+                aria-label="Previous chapter"
+                onClick={onPrevChapter}
+                className={txtBtn}
+              >
+                ‹
+              </button>
+            )}
+            {/* Title button — desktop and touch */}
+            <button
+              type="button"
+              aria-label="Chapters"
+              aria-haspopup="true"
+              aria-expanded={chaptersOpen}
+              onClick={() => setChaptersOpen((prev) => !prev)}
+              className={`${txtBtn} max-w-[12ch] truncate`}
+            >
+              {activeChapterTitle}
+            </button>
+            {/* Desktop only: next-chapter chevron — disabled on the last chapter */}
+            {!isTouch && (
+              <button
+                type="button"
+                aria-label="Next chapter"
+                onClick={onNextChapter}
+                disabled={activeChapterIdx >= chapters.length - 1}
+                className={`${txtBtn} disabled:cursor-not-allowed disabled:opacity-40`}
+              >
+                ›
+              </button>
+            )}
+            {/* Chapter list: BottomSheet on touch+windowed, anchored popover otherwise.
+                Mirrors the speed/settings dual path. */}
+            {(() => {
+              const chapterRows = chapters.map((ch, i) => (
+                <button
+                  key={ch.start}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={i === activeChapterIdx}
+                  aria-label={`Go to chapter: ${ch.title}`}
+                  onClick={() => {
+                    onSeekToChapter?.(ch.start);
+                    setChaptersOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] ${
+                    i === activeChapterIdx ? "text-white" : ""
+                  }`}
+                >
+                  <span>{ch.title}</span>
+                  <span className="text-[#9aa0ad]">{formatTime(ch.start)}</span>
+                </button>
+              ));
+
+              return useSheet ? (
+                <BottomSheet
+                  open={chaptersOpen}
+                  onClose={() => setChaptersOpen(false)}
+                  title="Chapters"
+                >
+                  <div role="menu" className="p-1.5">
+                    {chapterRows}
+                  </div>
+                </BottomSheet>
+              ) : chaptersOpen ? (
+                <div
+                  role="menu"
+                  className={`absolute bottom-[52px] left-0 ml-3 w-[min(280px,calc(100%-1.5rem))] overflow-hidden ${menuPanel} p-1.5`}
+                >
+                  {chapterRows}
+                </div>
+              ) : null;
+            })()}
+          </div>
+        )}
 
         {/* ---- Spacer ---- */}
         <span className="ml-auto" />

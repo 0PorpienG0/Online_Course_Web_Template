@@ -1807,3 +1807,202 @@ describe("CoursePlayer — thumbnail token wiring (D1/D2)", () => {
     });
   });
 });
+
+// ===========================================================================
+// CP24 — Chapter system integration (Subtask C)
+//
+// Tests for the chapters prop, currentChapterIndex tracking, chapter nav
+// handlers (goToPrevChapter / goToNextChapter / onSeekToChapter), and the
+// Shift+Arrow keyboard shortcuts. Uses the same video-element + hls mock
+// harness as the rest of this file.
+// ===========================================================================
+
+describe("CoursePlayer — chapter system (CP24)", () => {
+  // Three chapters across a 120-second video.
+  const SAMPLE_CHAPTERS = [
+    { start: 0, title: "Introduction" },
+    { start: 30, title: "Main Content" },
+    { start: 60, title: "Conclusion" },
+  ];
+
+  /**
+   * Render with the given chapters, open the canPlay gate, mock duration=120,
+   * and fire durationchange so state.duration propagates to normalizedChapters.
+   */
+  async function renderWithChapters(
+    chapters: Array<{ start: number; title: string }> = SAMPLE_CHAPTERS,
+  ) {
+    await act(async () => {
+      render(<CoursePlayer {...VALID_PROPS} chapters={chapters} />);
+    });
+    // Wait for bootstrap (HLS loadSource is the signal).
+    await waitFor(() => {
+      expect(mockHlsLoadSource).toHaveBeenCalled();
+    }, { timeout: 3000 });
+    // Open canPlay gate so controls.seek works.
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video")!;
+
+    // Mock video.duration — jsdom returns NaN by default; normalizeChapters
+    // returns [] for NaN/0, so we must stub this before firing durationchange.
+    Object.defineProperty(video, "duration", {
+      get: () => 120,
+      configurable: true,
+    });
+    // Fire durationchange so usePlayerControls mirrors state.duration → 120,
+    // which triggers the normalizedChapters useMemo to produce a real array.
+    await act(async () => {
+      video.dispatchEvent(new Event("durationchange"));
+    });
+
+    const container = video.parentElement as HTMLElement;
+    return { video, container };
+  }
+
+  it("no chapters prop → chapter widget not rendered", async () => {
+    await renderAndWaitForBootstrap();
+    expect(screen.queryByRole("button", { name: "Chapters" })).toBeNull();
+  });
+
+  it("chapters with 2+ entries → chapter widget rendered", async () => {
+    await renderWithChapters();
+    expect(screen.getByRole("button", { name: "Chapters" })).toBeInTheDocument();
+  });
+
+  it("currentChapterIndex updates as timeupdate crosses a chapter boundary", async () => {
+    const { video } = await renderWithChapters();
+
+    // Move playhead into chapter 1 (Main Content, start=30).
+    video.currentTime = 35;
+    await act(async () => {
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+
+    // The Chapters button text reflects the active chapter title.
+    expect(
+      screen.getByRole("button", { name: "Chapters" }).textContent,
+    ).toContain("Main Content");
+  });
+
+  it("Shift+ArrowRight seeks to the next chapter start", async () => {
+    const { video, container } = await renderWithChapters();
+
+    // Playhead in chapter 0 (Introduction, start=0).
+    video.currentTime = 5;
+    await act(async () => {
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowRight", shiftKey: true });
+    });
+
+    // Should seek to chapter 1 start (30).
+    expect(video.currentTime).toBe(30);
+  });
+
+  it("Shift+ArrowLeft within 3s of chapter start jumps to previous chapter", async () => {
+    const { video, container } = await renderWithChapters();
+
+    // Chapter 1 starts at 30; currentTime=31 is within the 3s threshold.
+    video.currentTime = 31;
+    await act(async () => {
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowLeft", shiftKey: true });
+    });
+
+    // Double-back → seek to chapter 0 start (0).
+    expect(video.currentTime).toBe(0);
+  });
+
+  it("Shift+ArrowLeft more than 3s into chapter restarts the current chapter", async () => {
+    const { video, container } = await renderWithChapters();
+
+    // Chapter 1 starts at 30; currentTime=35 is more than 3s in.
+    video.currentTime = 35;
+    await act(async () => {
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowLeft", shiftKey: true });
+    });
+
+    // Restart current chapter → seek to 30.
+    expect(video.currentTime).toBe(30);
+  });
+
+  it("Shift+ArrowRight on the last chapter is a no-op", async () => {
+    const { video, container } = await renderWithChapters();
+
+    // Chapter 2 (Conclusion, start=60) is the last chapter.
+    video.currentTime = 65;
+    await act(async () => {
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowRight", shiftKey: true });
+    });
+
+    // No seek should occur — currentTime stays at 65.
+    expect(video.currentTime).toBe(65);
+  });
+
+  it("plain ArrowRight still performs the normal skip, not chapter nav", async () => {
+    const { video, container } = await renderWithChapters();
+
+    video.currentTime = 5;
+    await act(async () => {
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+
+    // Plain arrow (no shiftKey) — should skip by skipSeconds (default 10s).
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowRight", shiftKey: false });
+    });
+
+    // 5 + 10 = 15, NOT chapter nav to 30.
+    expect(video.currentTime).toBe(15);
+  });
+
+  it("plain ArrowLeft still performs the normal skip, not chapter nav", async () => {
+    const { video, container } = await renderWithChapters();
+
+    video.currentTime = 50;
+    await act(async () => {
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowLeft", shiftKey: false });
+    });
+
+    // 50 - 10 = 40, NOT chapter start.
+    expect(video.currentTime).toBe(40);
+  });
+
+  it("Shift+KeyL does NOT trigger chapter nav (only arrow codes do)", async () => {
+    const { video, container } = await renderWithChapters();
+
+    video.currentTime = 5;
+    await act(async () => {
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+
+    // Shift+L — the shiftKey guard checks e.code === "ArrowRight", so this
+    // falls through to the normal seekByWithFlash path.
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "KeyL", shiftKey: true });
+    });
+
+    // Normal skip (5 + 10 = 15), NOT chapter nav to 30.
+    expect(video.currentTime).toBe(15);
+  });
+});

@@ -22,6 +22,7 @@
 //   SC13 — Pause-while-dragging (pointer drag only; resume on release/cancel).
 //   SC14 — Bar readout preview: onScrubPreview emits during scrub, sticky on
 //          commit (cleared on first timeupdate/seeked), null on cancel.
+//   SC20 — Chapter segmentation: gap dividers + chapter title in preview card.
 //
 // The "currentTime / duration" readout moved out of the Scrubber into the
 // isolated <TimeReadout> leaf (see time-readout.test.tsx).
@@ -31,6 +32,7 @@ import { render, screen, cleanup, act, fireEvent } from "@testing-library/react"
 import React from "react";
 import { Scrubber, previewCardLeft } from "./scrubber";
 import type { ThumbnailFrame } from "./thumbnail-frame";
+import type { NormalizedChapter } from "./chapters";
 
 // ---------------------------------------------------------------------------
 // FakeImage — controllable stand-in for window.Image used in SC10 tests.
@@ -915,11 +917,14 @@ describe("Scrubber — touch hit-area gate (SC7)", () => {
     expect(cls).not.toContain(HIT);
   });
 
+  // The visible track's HEIGHT is owned by the outer sizing wrapper: played-bar
+  // lives inside the inset-0 mask rail (chapter-gap-rail), whose parent is the
+  // height-bearing wrapper. So "the track" for sizing is two levels up.
   it("enlarges the visible track + knob to the hover size on a phone player (isTouch=true)", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} isTouch={true} />);
     const track = document.querySelector("[data-testid='played-bar']")!
-      .parentElement as HTMLElement;
+      .parentElement!.parentElement as HTMLElement;
     const knob = document.querySelector("[data-testid='scrub-knob']") as HTMLElement;
     expect(track.className).toContain(TRACK_BIG);
     expect(knob.className).toContain(KNOB_BIG);
@@ -929,7 +934,7 @@ describe("Scrubber — touch hit-area gate (SC7)", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
     const track = document.querySelector("[data-testid='played-bar']")!
-      .parentElement as HTMLElement;
+      .parentElement!.parentElement as HTMLElement;
     const knob = document.querySelector("[data-testid='scrub-knob']") as HTMLElement;
     expect(track.className).not.toContain(TRACK_BIG);
     expect(knob.className).not.toContain(KNOB_BIG);
@@ -2053,5 +2058,260 @@ describe("Scrubber — preview card freeze after release (SC19)", () => {
     const bubble = document.querySelector("[data-testid='scrub-bubble']");
     expect(bubble).not.toBeNull();
     expect(bubble!.textContent).toContain("1:30");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// SC20 — Chapter segmentation (visual overlay + preview-card title).
+//
+// When the `chapters` prop has ≥ 2 NormalizedChapter entries the Scrubber
+// renders n-1 interior gap dividers as a pointer-events-none overlay on the
+// continuous track rail. When absent / empty the rail is unchanged.
+// The active chapter title is surfaced in the preview card (above the
+// timestamp) during drags and hovers.
+// ---------------------------------------------------------------------------
+
+describe("Scrubber — chapter segmentation (SC20)", () => {
+  // Shared 3-chapter fixture (n=3 → 2 interior boundaries → 2 gap dividers).
+  const THREE_CHAPTERS: NormalizedChapter[] = [
+    { start: 0,   end: 60,  title: "Intro"        },
+    { start: 60,  end: 120, title: "Main Content"  },
+    { start: 120, end: 180, title: "Outro"         },
+  ];
+
+  // Unstub globals injected inside individual tests (rAF stubs).
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // SC20-A — no chapters prop → no gap dividers; continuous rail unchanged.
+  it("SC20-A: renders no chapter-segment-gap when chapters is omitted", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(
+      document.querySelectorAll("[data-testid='chapter-segment-gap']").length,
+    ).toBe(0);
+  });
+
+  // SC20-B — empty chapters array → same result as no prop.
+  it("SC20-B: renders no chapter-segment-gap when chapters=[]", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} chapters={[]} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(
+      document.querySelectorAll("[data-testid='chapter-segment-gap']").length,
+    ).toBe(0);
+  });
+
+  // SC20-C — 3 chapters → exactly 2 interior gap dividers, all pointer-events-none.
+  it("SC20-C: renders exactly n-1 gap dividers for n chapters, all pointer-events-none", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    const gaps = document.querySelectorAll("[data-testid='chapter-segment-gap']");
+    expect(gaps.length).toBe(2); // n-1 = 3-1 = 2
+    for (const gap of Array.from(gaps)) {
+      expect((gap as HTMLElement).className).toContain("pointer-events-none");
+    }
+  });
+
+  // SC20-D — gap dividers are positioned at the correct interior boundaries.
+  it("SC20-D: gap dividers are left-positioned at chapters[1..n-1].start as percentages", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    const gaps = document.querySelectorAll("[data-testid='chapter-segment-gap']");
+    expect(gaps.length).toBe(2);
+    // chapters[1].start=60, duration=180 → (60/180)*100 ≈ 33.33%
+    // chapters[2].start=120, duration=180 → (120/180)*100 ≈ 66.67%
+    const leftValues = Array.from(gaps).map(
+      (g) => (g as HTMLElement).style.left,
+    );
+    expect(leftValues[0]).toBe(`${(60 / 180) * 100}%`);
+    expect(leftValues[1]).toBe(`${(120 / 180) * 100}%`);
+  });
+
+  // SC20-E — existing played/buffered/knob testids still present when segmented.
+  it("SC20-E: existing played-bar, buffered-bar, scrub-knob all remain in the DOM with chapters", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(document.querySelector("[data-testid='played-bar']")).not.toBeNull();
+    expect(document.querySelector("[data-testid='buffered-bar']")).not.toBeNull();
+    expect(document.querySelector("[data-testid='scrub-knob']")).not.toBeNull();
+  });
+
+  // SC20-F — chapter title absent before any drag/hover (no activePreview).
+  it("SC20-F: scrub-chapter-title absent when there is no active drag or hover", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(
+      document.querySelector("[data-testid='scrub-chapter-title']"),
+    ).toBeNull();
+  });
+
+  // SC20-G — drag surfaces scrub-chapter-title with the correct title.
+  it("SC20-G: drag surfaces scrub-chapter-title with the correct chapter title for the previewed time", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    // Drag to 90s — rect mocked 1:1 so clientX=90 → time=90s (chapter 1 "Main Content").
+    dragStart(slider, 90, 180);
+
+    const title = document.querySelector("[data-testid='scrub-chapter-title']");
+    expect(title).not.toBeNull();
+    expect(title!.textContent).toContain("Main Content");
+    // scrub-bubble is still present beneath the title.
+    expect(
+      document.querySelector("[data-testid='scrub-bubble']"),
+    ).not.toBeNull();
+  });
+
+  // SC20-H — no scrub-chapter-title when chapters omitted, even during a drag.
+  it("SC20-H: no scrub-chapter-title during drag when chapters is omitted", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    dragStart(slider, 90, 180);
+
+    expect(
+      document.querySelector("[data-testid='scrub-chapter-title']"),
+    ).toBeNull();
+    // But the timestamp bubble still shows normally.
+    expect(
+      document.querySelector("[data-testid='scrub-bubble']"),
+    ).not.toBeNull();
+  });
+
+  // SC20-I — desktop hover surfaces the correct chapter title.
+  it("SC20-I: hover surfaces scrub-chapter-title with the correct chapter title", async () => {
+    // rAF synchronous so the throttled hoverState update flushes within act().
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (_id: number) => {});
+    // Stub all element rects so clientX / 180 = pct → time = clientX (1-to-1 over duration=180).
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      left: 0, width: 180, top: 0, right: 180, bottom: 4, height: 4,
+      x: 0, y: 0, toJSON: () => ({}),
+    } as DOMRect);
+
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    // Hover via the track div (event bubbles to slider's onPointerMove).
+    // clientX=150 → time=150s → chapter index 2 → "Outro".
+    const track = document.querySelector("[data-testid='played-bar']")!
+      .parentElement as HTMLElement;
+    await act(async () => {
+      fireEvent.pointerMove(track, { clientX: 150 });
+    });
+
+    const title = document.querySelector("[data-testid='scrub-chapter-title']");
+    expect(title).not.toBeNull();
+    expect(title!.textContent).toContain("Outro");
+    // Timestamp bubble still present beside the chapter title.
+    expect(
+      document.querySelector("[data-testid='scrub-bubble']"),
+    ).not.toBeNull();
+  });
+
+  // SC20-J — time + title share ONE row (same parent), timestamp first.
+  it("SC20-J: timestamp and chapter title render on one line, time before title", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    dragStart(slider, 90, 180); // 90s → "Main Content"
+
+    const bubble = document.querySelector("[data-testid='scrub-bubble']")!;
+    const title = document.querySelector("[data-testid='scrub-chapter-title']")!;
+    // Same line: identical parent row element.
+    expect(bubble.parentElement).toBe(title.parentElement);
+    // Time precedes the title in DOM order (time-first layout).
+    expect(
+      bubble.compareDocumentPosition(title) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  // SC20-K — the rail carries a CSS mask cutting transparent gaps at each
+  // interior boundary (true gap, not a painted-over line). Asserted via the
+  // CSS custom property the mask reads from (jsdom preserves custom props).
+  it("SC20-K: segmented rail masks transparent gaps at interior boundaries", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(
+      <Scrubber videoRef={ref} onSeek={vi.fn()} chapters={THREE_CHAPTERS} />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    const rail = document.querySelector(
+      "[data-testid='chapter-gap-rail']",
+    ) as HTMLElement;
+    expect(rail).not.toBeNull();
+    const mask = rail.style.getPropertyValue("--chapter-gap-mask");
+    expect(mask).toContain("transparent");
+    // Cuts at chapters[1].start=60 (33.33%) and chapters[2].start=120 (66.67%).
+    expect(mask).toContain(`${(60 / 180) * 100}%`);
+    expect(mask).toContain(`${(120 / 180) * 100}%`);
+  });
+
+  // SC20-L — no gap mask when not segmented (continuous rail); the rail box
+  // still renders (it holds the bar layers) but carries no mask custom prop.
+  it("SC20-L: rail carries no gap mask when chapters are omitted", async () => {
+    const ref = buildVideoRef({ duration: 180, currentTime: 0 });
+    render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    const rail = document.querySelector(
+      "[data-testid='chapter-gap-rail']",
+    ) as HTMLElement;
+    expect(rail).not.toBeNull();
+    expect(rail.style.getPropertyValue("--chapter-gap-mask")).toBe("");
   });
 });

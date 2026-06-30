@@ -22,6 +22,7 @@ import { ControlBar, type QualityLevel } from "./control-bar";
 import type { PlayerControlsState, PlayerControls } from "./use-player-controls";
 import type { UseFullscreenResult } from "./use-fullscreen";
 import type { ThumbnailFrame } from "./thumbnail-frame";
+import type { NormalizedChapter } from "./chapters";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -97,6 +98,16 @@ function renderBar(opts: {
   prefetchUrlsFor?: (time: number) => string[];
   /** Passed straight through to <Scrubber> for the CB14 scrubbing-signal assertion. */
   onScrubbingChange?: (scrubbing: boolean) => void;
+  /** Normalized chapters for the chapter widget (CB18). */
+  chapters?: NormalizedChapter[];
+  /** Active chapter index for the chapter widget (CB18). Default -1. */
+  currentChapterIndex?: number;
+  /** Called when a chapter row is clicked (CB18). */
+  onSeekToChapter?: (start: number) => void;
+  /** Called when the previous-chapter chevron is clicked (CB18). */
+  onPrevChapter?: () => void;
+  /** Called when the next-chapter chevron is clicked (CB18). */
+  onNextChapter?: () => void;
 } = {}) {
   const controls = buildControls(opts.controls);
   const isTouch = opts.isTouch ?? false;
@@ -117,6 +128,9 @@ function renderBar(opts: {
   const thumbnailFor = opts.thumbnailFor;
   const prefetchUrlsFor = opts.prefetchUrlsFor;
   const onScrubbingChange = opts.onScrubbingChange;
+  const onSeekToChapter = opts.onSeekToChapter;
+  const onPrevChapter = opts.onPrevChapter;
+  const onNextChapter = opts.onNextChapter;
   const videoRef = buildVideoRef();
 
   const { rerender, ...rest } = render(
@@ -141,6 +155,11 @@ function renderBar(opts: {
       thumbnailFor={thumbnailFor}
       prefetchUrlsFor={prefetchUrlsFor}
       onScrubbingChange={onScrubbingChange}
+      chapters={opts.chapters}
+      currentChapterIndex={opts.currentChapterIndex}
+      onSeekToChapter={onSeekToChapter}
+      onPrevChapter={onPrevChapter}
+      onNextChapter={onNextChapter}
     />,
   );
 
@@ -1238,5 +1257,218 @@ describe("ControlBar — popover surfaces disable text selection (CB17)", () => 
     const slider = screen.getByRole("slider", { name: "Playback speed" });
     // The popover panel is the slider's nearest select-none ancestor.
     expect(slider.closest(".select-none")).not.toBeNull();
+  });
+});
+
+// ===========================================================================
+// CB18 — Chapter widget + list
+//
+// Tests the adaptive chapter widget added in Subtask D. Key scenarios:
+//   • Widget is hidden when chapters.length < 2.
+//   • Title button shows active chapter; clicking opens the list.
+//   • Row click calls onSeekToChapter and closes the list.
+//   • Desktop-only: ‹ prev / next › chevrons; next disabled on last chapter.
+//   • Touch + narrow: no chevrons; BottomSheet path.
+//   • onMenuOpenChange fires true when the list opens.
+// ===========================================================================
+
+const CHAPTERS: NormalizedChapter[] = [
+  { start: 0, end: 30, title: "Intro" },
+  { start: 30, end: 60, title: "Chapter 2" },
+  { start: 60, end: 120, title: "Chapter 3" },
+];
+
+describe("ControlBar — chapter widget + list (CB18)", () => {
+  // ---- Hidden when chapters.length < 2 ----
+
+  it("no Chapters button when chapters prop is omitted", () => {
+    renderBar();
+    expect(screen.queryByRole("button", { name: "Chapters" })).toBeNull();
+  });
+
+  it("no Chapters button when chapters is an empty array", () => {
+    renderBar({ chapters: [] });
+    expect(screen.queryByRole("button", { name: "Chapters" })).toBeNull();
+  });
+
+  it("no Chapters button when chapters has exactly one entry", () => {
+    renderBar({ chapters: [{ start: 0, end: 120, title: "Only" }] });
+    expect(screen.queryByRole("button", { name: "Chapters" })).toBeNull();
+  });
+
+  // ---- Trigger button visible with >= 2 chapters ----
+
+  it("shows the Chapters trigger button when chapters.length >= 2", () => {
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 0 });
+    expect(screen.getByRole("button", { name: "Chapters" })).toBeInTheDocument();
+  });
+
+  it("title button shows the active chapter title (index 1 = Chapter 2)", () => {
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 1 });
+    expect(screen.getByRole("button", { name: "Chapters" }).textContent).toContain("Chapter 2");
+  });
+
+  it("defaults to first chapter title when currentChapterIndex is -1", () => {
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: -1 });
+    expect(screen.getByRole("button", { name: "Chapters" }).textContent).toContain("Intro");
+  });
+
+  // ---- List opens / closes / calls callback ----
+
+  it("clicking the trigger opens a list with one row per chapter (popover path)", () => {
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, isTouch: false });
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(3);
+  });
+
+  it("each row has aria-label 'Go to chapter: <title>'", () => {
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, isTouch: false });
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    for (const ch of CHAPTERS) {
+      expect(
+        screen.getByRole("menuitemradio", { name: `Go to chapter: ${ch.title}` }),
+      ).toBeInTheDocument();
+    }
+  });
+
+  it("clicking a row calls onSeekToChapter with that chapter's start time", () => {
+    const onSeekToChapter = vi.fn();
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, onSeekToChapter, isTouch: false });
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Go to chapter: Chapter 2" }));
+    expect(onSeekToChapter).toHaveBeenCalledWith(30);
+  });
+
+  it("clicking a row closes the chapter list", () => {
+    const onSeekToChapter = vi.fn();
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, onSeekToChapter, isTouch: false });
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Go to chapter: Chapter 2" }));
+    expect(screen.queryByRole("menuitemradio")).toBeNull();
+  });
+
+  it("active row is aria-checked='true', others are 'false'", () => {
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch: false });
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    expect(
+      screen.getByRole("menuitemradio", { name: "Go to chapter: Chapter 2" }),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(
+      screen.getByRole("menuitemradio", { name: "Go to chapter: Intro" }),
+    ).toHaveAttribute("aria-checked", "false");
+    expect(
+      screen.getByRole("menuitemradio", { name: "Go to chapter: Chapter 3" }),
+    ).toHaveAttribute("aria-checked", "false");
+  });
+
+  // ---- Desktop: prev/next chevrons ----
+
+  it("desktop: renders Previous chapter and Next chapter buttons", () => {
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch: false });
+    expect(screen.getByRole("button", { name: "Previous chapter" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next chapter" })).toBeInTheDocument();
+  });
+
+  it("desktop: Next chapter button is NOT disabled when not on the last chapter", () => {
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch: false });
+    expect(screen.getByRole("button", { name: "Next chapter" })).not.toBeDisabled();
+  });
+
+  it("desktop: Next chapter button IS disabled when on the last chapter", () => {
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 2, isTouch: false });
+    expect(screen.getByRole("button", { name: "Next chapter" })).toBeDisabled();
+  });
+
+  it("desktop: Previous chapter is never disabled (even on the first chapter)", () => {
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, isTouch: false });
+    expect(screen.getByRole("button", { name: "Previous chapter" })).not.toBeDisabled();
+  });
+
+  it("desktop: clicking Previous chapter calls onPrevChapter", () => {
+    const onPrevChapter = vi.fn();
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch: false, onPrevChapter });
+    fireEvent.click(screen.getByRole("button", { name: "Previous chapter" }));
+    expect(onPrevChapter).toHaveBeenCalledTimes(1);
+  });
+
+  it("desktop: clicking Next chapter calls onNextChapter", () => {
+    const onNextChapter = vi.fn();
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch: false, onNextChapter });
+    fireEvent.click(screen.getByRole("button", { name: "Next chapter" }));
+    expect(onNextChapter).toHaveBeenCalledTimes(1);
+  });
+
+  // ---- Touch + narrow: no chevrons, BottomSheet path ----
+
+  it("touch+narrow: no Previous chapter or Next chapter buttons", () => {
+    renderBar({
+      chapters: CHAPTERS,
+      currentChapterIndex: 1,
+      isTouch: true,
+      viewportNarrow: true,
+    });
+    expect(screen.queryByRole("button", { name: "Previous chapter" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next chapter" })).toBeNull();
+  });
+
+  it("touch+narrow: opening the chapter list uses the BottomSheet path (dialog)", () => {
+    renderBar({
+      chapters: CHAPTERS,
+      currentChapterIndex: 0,
+      isTouch: true,
+      viewportNarrow: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("touch+narrow: chapter rows appear inside the sheet dialog", () => {
+    renderBar({
+      chapters: CHAPTERS,
+      currentChapterIndex: 0,
+      isTouch: true,
+      viewportNarrow: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    const dialog = screen.getByRole("dialog");
+    const rows = screen.getAllByRole("menuitemradio");
+    expect(rows).toHaveLength(3);
+    expect(dialog.contains(rows[0])).toBe(true);
+  });
+
+  // ---- onMenuOpenChange ----
+
+  it("onMenuOpenChange fires true when the chapter list opens", () => {
+    const onMenuOpenChange = vi.fn();
+    renderBar({
+      chapters: CHAPTERS,
+      currentChapterIndex: 0,
+      onMenuOpenChange,
+      isTouch: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    expect(onMenuOpenChange).toHaveBeenCalledWith(true);
+  });
+
+  it("onMenuOpenChange fires false when the chapter list closes via outside pointerdown", () => {
+    const onMenuOpenChange = vi.fn();
+    renderBar({
+      chapters: CHAPTERS,
+      currentChapterIndex: 0,
+      onMenuOpenChange,
+      isTouch: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    expect(onMenuOpenChange).toHaveBeenCalledWith(true);
+    fireEvent.pointerDown(document.body);
+    expect(onMenuOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("chapter list closes on Escape", () => {
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, isTouch: false });
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(3);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menuitemradio")).toBeNull();
   });
 });
