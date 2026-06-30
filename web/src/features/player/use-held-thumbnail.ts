@@ -183,6 +183,9 @@ export function useHeldThumbnail(args: {
       if (!warmedUrlsRef.current.has(url)) {
         warmedUrlsRef.current.add(url);
         const i = new Image();
+        // Speculative warm — keep off the critical path so it never contends
+        // with HLS media segments. The on-demand decode above stays default.
+        i.fetchPriority = "low";
         i.src = url;
       }
     }

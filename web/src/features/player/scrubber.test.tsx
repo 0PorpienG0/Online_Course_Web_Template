@@ -43,6 +43,10 @@ let scrubbingCreatedImages: FakeImageForScrubber[] = [];
 
 class FakeImageForScrubber {
   src: string = "";
+  // Mirrors HTMLImageElement.fetchPriority. Default "" (browser default).
+  // Speculative fetches (prefetch + warm-on-ready) set this to "low" so they
+  // don't contend with HLS media segments; the on-demand decode image stays "".
+  fetchPriority: string = "";
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
 
@@ -1213,6 +1217,26 @@ describe("Scrubber — seek preview thumbnails (SC10)", () => {
     const srcs = scrubbingCreatedImages.map((i) => i.src);
     expect(srcs).toContain("https://cdn.example.com/seek/_0.jpg");
     expect(srcs).toContain("https://cdn.example.com/seek/_2.jpg");
+
+    // D3: speculative prefetch images must use low fetchPriority so they don't
+    // contend with HLS media segments.
+    const prefetched = scrubbingCreatedImages.filter(
+      (i) =>
+        i.src === "https://cdn.example.com/seek/_0.jpg" ||
+        i.src === "https://cdn.example.com/seek/_2.jpg",
+    );
+    expect(prefetched.length).toBeGreaterThan(0);
+    for (const i of prefetched) {
+      expect(i.fetchPriority).toBe("low");
+    }
+
+    // The on-demand hover image (the frame the user is actively scrubbing to)
+    // must stay at default priority — never downgraded.
+    const onDemand = scrubbingCreatedImages.find(
+      (i) => i.src === "https://cdn.example.com/seek/_1.jpg",
+    );
+    expect(onDemand).toBeDefined();
+    expect(onDemand!.fetchPriority).toBe("");
 
     // Hovering again with the same URLs must NOT create duplicate Images (Set dedup).
     const countAfter = scrubbingCreatedImages.filter(

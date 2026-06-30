@@ -1250,6 +1250,9 @@ export function CoursePlayer({
         if (sheetUrl && !seenSheets.has(sheetUrl)) {
           seenSheets.add(sheetUrl);
           const img = new Image();
+          // Speculative warm-on-ready — low priority so it never contends with
+          // HLS media segments. Only the on-demand hover image stays default.
+          img.fetchPriority = "low";
           img.src = appendToken(sheetUrl, activeThumbnailTokenRef);
         }
       }
