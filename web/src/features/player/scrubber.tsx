@@ -603,6 +603,18 @@ export function Scrubber({
     // unrelated timeupdate doesn't re-emit a stray null.
     pendingPreviewClearRef.current = false;
     onScrubPreview?.(null);
+    // Self-sufficient teardown: also clear any desktop hover state and a queued
+    // hover rAF. During a normal drag hoverState is already null (handlePointerDown
+    // cleared it), so this is defensive there — but it is load-bearing for the
+    // lostpointercapture path (Bug 1): a drag that escapes the window ends with no
+    // pointerleave ever firing, so cancelDrag is the only thing that can take the
+    // preview card down. Mirrors handlePointerLeave's clearing.
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    pendingHoverRef.current = null;
+    setHoverState(null);
   }
 
   // ---------------------------------------------------------------------------
@@ -705,6 +717,26 @@ export function Scrubber({
     // Same synthetic-release-move suppression as a normal commit.
     suppressHoverRef.current = true;
     commitClientXRef.current = e.clientX;
+  }
+
+  // Bug 1 — drag escapes the window (no pointerup ever arrives here).
+  //
+  // handlePointerDown calls setPointerCapture; if the window blurs or the user
+  // releases over another window, the pointerup is delivered to that other window
+  // and handlePointerUp/commitSeek never runs. Without this, isDragging stays
+  // stuck true and the preview card freezes (the seek correctly never commits,
+  // which is the "clicking outside cancels the drag" behaviour the user already
+  // sees — only the visual teardown was missing).
+  //
+  // The browser fires `lostpointercapture` on this element whenever capture ends,
+  // including that abnormal loss, so we treat a still-active drag as a cancel
+  // (no seek committed). Guard on pointerDragRef: a normal pointerup ALSO releases
+  // capture and fires this event, but commitSeek has already flipped pointerDragRef
+  // false by then, so this no-ops and never clobbers the commit's
+  // sticky-preview-until-seek-lands logic.
+  function handleLostPointerCapture() {
+    if (!pointerDragRef.current) return;
+    cancelDrag();
   }
 
   function handlePointerLeave() {
@@ -844,6 +876,8 @@ export function Scrubber({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerCancel}
+      onPointerLeave={handlePointerLeave}
+      onLostPointerCapture={handleLostPointerCapture}
       className={`group/scrub relative flex w-full cursor-pointer touch-none select-none items-center ${
         isTouch ? "h-5" : "h-1"
       }`}
@@ -857,9 +891,12 @@ export function Scrubber({
           isolated <TimeReadout> leaf (see time-readout.tsx) so the 4 Hz
           re-renders stay scoped without the readout sitting under the track.
 
-          onPointerLeave on the inner track div clears the hover preview card
-          when the pointer exits the track area. (pointerleave does not bubble,
-          so it must be registered here rather than on the outer slider div.) */}
+          The hover preview card is cleared by onPointerLeave on the OUTER slider
+          div (above) — the same element that owns onPointerMove (which sets the
+          hover state). Keeping enter and leave on one element is what fixes Bug 2:
+          the slider hit area grows to 20px on touch-capable devices, so a leave
+          handler on the inner 4px rail would miss the pointer exiting through the
+          gap above the rail and the card would stick. */}
       <div
         className={`relative h-1 w-full transition-[height] duration-150 group-hover/scrub:h-1.5 ${
           // Phone player has no hover state, so render the track at the hover
@@ -872,15 +909,13 @@ export function Scrubber({
             These three layers share ONE box so a single CSS mask cuts
             transparent gaps through all of them at the chapter boundaries (see
             railMaskStyle / buildChapterGapMask). Without chapters the mask is
-            undefined and the rail is the plain continuous track. Owns
-            onPointerLeave: the hover-clear path treats played-bar's direct
-            parent as "the track", and pointerleave does not bubble, so the
-            handler must sit on the element the pointer actually exits. */}
+            undefined and the rail is the plain continuous track. (The hover-clear
+            onPointerLeave lives on the outer slider div, not here — see Bug 2 note
+            above.) */}
         <div
           data-testid="chapter-gap-rail"
           className="absolute inset-0 rounded-full bg-white/[0.28]"
           style={railMaskStyle}
-          onPointerLeave={handlePointerLeave}
         >
           {/* Buffered layer (behind played) */}
           <div

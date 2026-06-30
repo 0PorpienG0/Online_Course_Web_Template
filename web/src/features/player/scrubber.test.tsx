@@ -1126,18 +1126,106 @@ describe("Scrubber — seek preview thumbnails (SC10)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    // Show the card.
+    // Show the card. pointermove bubbles from the rail up to the slider's
+    // onPointerMove (which sets hover state).
     await act(async () => {
       fireEvent.pointerMove(getTrack(), { clientX: 100 });
     });
     expect(document.querySelector("[data-testid='scrub-bubble']")).not.toBeNull();
 
-    // Leave → card must disappear.
+    // Leave the SLIDER → card must disappear. onPointerLeave lives on the outer
+    // slider (the element that owns onPointerMove), not the inner rail — see SC10-F.
+    const slider = screen.getByRole("slider", { name: "Seek" });
     await act(async () => {
-      fireEvent.pointerLeave(getTrack());
+      fireEvent.pointerLeave(slider);
     });
     expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
     expect(document.querySelector("[data-testid='scrub-thumb']")).toBeNull();
+  });
+
+  // NOTE (Bug 2): the real defect was that onPointerLeave (clears hover) sat on
+  // the inner 4px rail while onPointerMove (sets hover) is on the outer slider,
+  // whose hit area grows to 20px on touch-capable devices — so a pointer exiting
+  // upward through the gap above the rail never fired leave and the card stuck.
+  // The fix moves onPointerLeave onto the slider (SC10-D now leaves via the
+  // slider). The geometric "exit through the gap" path is NOT reproducible under
+  // jsdom (no layout; React synthesizes enter/leave by DOM containment, so a
+  // leave dispatched on the rail still reaches the slider handler) — so there is
+  // no honest unit test that distinguishes slider-vs-rail placement. The real
+  // guard is SC10-D + the code comment + the pending real-device pass.
+
+  // SC10-G (Bug 1) — a drag that escapes the window (lostpointercapture) tears
+  // the preview card down and commits no seek. setPointerCapture means a normal
+  // pointerup is delivered elsewhere when the window blurs, so handlePointerUp
+  // never runs; lostpointercapture is the only signal that the gesture ended.
+  it("SC10-G: lostpointercapture during a drag clears the card and commits no seek (Bug 1)", async () => {
+    const onSeek = vi.fn();
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+    const thumbnailFor = (_t: number): ThumbnailFrame => ({
+      url: "https://cdn.example.com/thumb.jpg",
+      x: 0, y: 0, w: 300, h: 168.75,
+    });
+
+    render(<Scrubber videoRef={ref} onSeek={onSeek} thumbnailFor={thumbnailFor} />);
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    // Drag without releasing — card is up (drag path).
+    await act(async () => {
+      dragStart(slider, 90, 120);
+    });
+    expect(document.querySelector("[data-testid='scrub-bubble']")).not.toBeNull();
+
+    // Window blur releases capture → lostpointercapture, no pointerup.
+    await act(async () => {
+      fireEvent.lostPointerCapture(slider, { pointerId: 1 });
+    });
+
+    // Card gone, and the abandoned drag committed no seek (matches the existing
+    // "clicking outside cancels the drag" behaviour).
+    expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
+    expect(document.querySelector("[data-testid='scrub-thumb']")).toBeNull();
+    expect(onSeek).not.toHaveBeenCalled();
+  });
+
+  // SC10-H (Bug 1 guard) — lostpointercapture AFTER a normal commit must no-op.
+  // A real pointerup also releases capture and fires lostpointercapture; the
+  // pointerDragRef guard makes it a no-op so it cannot re-cancel and clobber the
+  // commit's sticky-preview-until-seek-lands logic.
+  it("SC10-H: lostpointercapture after a committed seek does not re-clear (Bug 1 guard)", async () => {
+    const onSeek = vi.fn();
+    const onScrubPreview = vi.fn();
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(
+      <Scrubber
+        videoRef={ref}
+        onSeek={onSeek}
+        onScrubPreview={onScrubPreview}
+      />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    await act(async () => {
+      dragTo(slider, 90, 120); // full drag + pointerUp → commitSeek
+    });
+    expect(onSeek).toHaveBeenCalledWith(90);
+    // Commit holds the preview sticky at 90 (not null) until the seek lands.
+    expect(onScrubPreview.mock.calls.at(-1)).toEqual([90]);
+
+    onScrubPreview.mockClear();
+
+    // The pointerup already released capture; the trailing lostpointercapture
+    // must no-op (pointerDragRef is false) — no stray null preview emit.
+    await act(async () => {
+      fireEvent.lostPointerCapture(slider, { pointerId: 1 });
+    });
+    expect(onScrubPreview).not.toHaveBeenCalled();
   });
 
   // SC10-E — drag (touch path): card shows thumbnail + caption; release hides it.
