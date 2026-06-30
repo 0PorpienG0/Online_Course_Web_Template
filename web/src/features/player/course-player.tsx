@@ -1341,18 +1341,28 @@ export function CoursePlayer({
     };
   }, [hlsUrl, videoRef, activeThumbnailTokenRef]);
 
+  // Recompute the active chapter index from the live playhead. Done inside
+  // event handlers (not an effect) so the react-hooks/set-state-in-effect rule
+  // is honoured; the functional-setState form re-renders only on an actual
+  // boundary crossing.
+  const refreshChapterIndex = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const idx = chapterIndexAt(normalizedChapters, video.currentTime);
+    setCurrentChapterIndex((prev) => (prev === idx ? prev : idx));
+  }, [normalizedChapters]);
+
   const handleTimeUpdate = useCallback(() => {
     scheduleSavePosition();
-    // Update the active chapter index — done here (inside an event handler, not
-    // an effect) so the react-hooks/set-state-in-effect rule is honoured. The
-    // functional-setState form ensures a re-render only on an actual boundary
-    // crossing, not on every timeupdate tick.
-    const video = videoRef.current;
-    if (video) {
-      const idx = chapterIndexAt(normalizedChapters, video.currentTime);
-      setCurrentChapterIndex((prev) => (prev === idx ? prev : idx));
-    }
-  }, [scheduleSavePosition, normalizedChapters]);
+    refreshChapterIndex();
+  }, [scheduleSavePosition, refreshChapterIndex]);
+
+  // Seek completion (incl. the initial resume seek) refreshes the chapter
+  // index too. While paused, no timeupdate fires, so a mid-lesson resume would
+  // otherwise leave the widget frozen on chapter 0 until first play (F1).
+  const handleSeeked = useCallback(() => {
+    refreshChapterIndex();
+  }, [refreshChapterIndex]);
 
   // ---------------------------------------------------------------------------
   // Flush on pagehide and visibilitychange (hidden).
@@ -1576,6 +1586,7 @@ export function CoursePlayer({
           controlsList="nodownload"
           onLoadedMetadata={handleLoadedMetadata}
           onTimeUpdate={handleTimeUpdate}
+          onSeeked={handleSeeked}
         />
 
         {/* Watermark overlay — z-10. ALWAYS rendered (E2E contract).
