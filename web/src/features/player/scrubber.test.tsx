@@ -43,6 +43,10 @@ let scrubbingCreatedImages: FakeImageForScrubber[] = [];
 
 class FakeImageForScrubber {
   src: string = "";
+  // Mirrors HTMLImageElement.fetchPriority. Default "" (browser default).
+  // Speculative fetches (prefetch + warm-on-ready) set this to "low" so they
+  // don't contend with HLS media segments; the on-demand decode image stays "".
+  fetchPriority: string = "";
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
 
@@ -873,31 +877,42 @@ describe("Scrubber — disabled state (SC5)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// SC7 — Phone hit-area gate (D8).
+// SC7 — Touch hit-area gate (D8).
 //
-// On a phone-width touch player the transparent <input> hit zone grows
-// vertically (@max-[480px]/player:h-5) so a thumb can grab the otherwise-4px
-// track. The container-query threshold itself is browser-only; here we just
-// assert the gate — the enlarge class is applied only when isTouch is true.
+// On ANY touch device (phone AND iPad/wide-touch) the transparent slider hit
+// zone grows vertically to h-5 (20px) so a finger can grab the otherwise-4px
+// track. This is gated on isTouch alone — deliberately NOT behind the
+// @max-[480px]/player phone query, since fat-finger hit-testing is just as hard
+// on a roomy iPad as on a phone. A non-touch (precise) pointer keeps the slim
+// h-1 (4px) target. The VISIBLE track + knob enlargement below stays phone-only,
+// so iPad's bar still looks 4px — only the hit area widens.
 // ---------------------------------------------------------------------------
 
-describe("Scrubber — phone hit-area gate (SC7)", () => {
-  const HIT = "@max-[480px]/player:h-5";
+describe("Scrubber — touch hit-area gate (SC7)", () => {
+  const HIT = "h-5";
+  const SLIM = "h-1";
   // On a phone player (no hover state) the VISIBLE track + knob render at the
-  // hover size by default — same container-query gate as the hit area above.
+  // hover size by default — this stays behind the phone-width container query,
+  // so an iPad keeps the slim 4px bar (only the hit area above is widened).
   const TRACK_BIG = "@max-[480px]/player:h-1.5";
   const KNOB_BIG = "@max-[480px]/player:h-[17px]";
 
-  it("adds the enlarged hit-area class when isTouch=true", () => {
+  it("adds the enlarged hit-area class on any touch device (isTouch=true)", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} isTouch={true} />);
-    expect(screen.getByRole("slider", { name: "Seek" }).className).toContain(HIT);
+    const cls = screen.getByRole("slider", { name: "Seek" }).className;
+    expect(cls).toContain(HIT);
+    // The slim 4px target is replaced, not stacked alongside (avoids the
+    // h-1/h-5 same-specificity ordering ambiguity).
+    expect(cls).not.toContain(SLIM);
   });
 
-  it("omits the enlarged hit-area class when isTouch is false/omitted", () => {
+  it("uses the slim hit-area target when isTouch is false/omitted", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
-    expect(screen.getByRole("slider", { name: "Seek" }).className).not.toContain(HIT);
+    const cls = screen.getByRole("slider", { name: "Seek" }).className;
+    expect(cls).toContain(SLIM);
+    expect(cls).not.toContain(HIT);
   });
 
   it("enlarges the visible track + knob to the hover size on a phone player (isTouch=true)", () => {
@@ -1203,6 +1218,26 @@ describe("Scrubber — seek preview thumbnails (SC10)", () => {
     expect(srcs).toContain("https://cdn.example.com/seek/_0.jpg");
     expect(srcs).toContain("https://cdn.example.com/seek/_2.jpg");
 
+    // D3: speculative prefetch images must use low fetchPriority so they don't
+    // contend with HLS media segments.
+    const prefetched = scrubbingCreatedImages.filter(
+      (i) =>
+        i.src === "https://cdn.example.com/seek/_0.jpg" ||
+        i.src === "https://cdn.example.com/seek/_2.jpg",
+    );
+    expect(prefetched.length).toBeGreaterThan(0);
+    for (const i of prefetched) {
+      expect(i.fetchPriority).toBe("low");
+    }
+
+    // The on-demand hover image (the frame the user is actively scrubbing to)
+    // must stay at default priority — never downgraded.
+    const onDemand = scrubbingCreatedImages.find(
+      (i) => i.src === "https://cdn.example.com/seek/_1.jpg",
+    );
+    expect(onDemand).toBeDefined();
+    expect(onDemand!.fetchPriority).toBe("");
+
     // Hovering again with the same URLs must NOT create duplicate Images (Set dedup).
     const countAfter = scrubbingCreatedImages.filter(
       (i) =>
@@ -1218,6 +1253,61 @@ describe("Scrubber — seek preview thumbnails (SC10)", () => {
         i.src === "https://cdn.example.com/seek/_2.jpg",
     ).length;
     expect(countAfterSecondMove).toBe(countAfter);
+  });
+
+  // SC10-G-2 — D5 connection gating: no speculative prefetch on a constrained
+  // connection (2g), but the on-demand hover image still loads.
+  it("SC10-G-2: skips prefetch on a 2g connection while on-demand image still loads", async () => {
+    // Stub navigator.connection to a constrained class. The scrubber reads it
+    // via readConnection() at the prefetch call site; shouldPrefetchThumbnails
+    // then yields [] so no neighbor sheets are warmed. Restore afterward so
+    // sibling tests (which rely on the API being absent) are unaffected.
+    const original = Object.getOwnPropertyDescriptor(navigator, "connection");
+    Object.defineProperty(navigator, "connection", {
+      configurable: true,
+      value: { effectiveType: "2g" },
+    });
+    try {
+      const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+      const frame: ThumbnailFrame = {
+        url: "https://cdn.example.com/seek/_1.jpg",
+        x: 0, y: 0, w: 300, h: 168.75,
+      };
+      const thumbnailFor = (_t: number): ThumbnailFrame => frame;
+      const neighborUrls = [
+        "https://cdn.example.com/seek/_0.jpg",
+        "https://cdn.example.com/seek/_2.jpg",
+      ];
+      const prefetchUrlsFor = (_t: number): string[] => neighborUrls;
+
+      render(
+        <Scrubber
+          videoRef={ref}
+          onSeek={vi.fn()}
+          thumbnailFor={thumbnailFor}
+          prefetchUrlsFor={prefetchUrlsFor}
+        />,
+      );
+      await act(async () => {
+        ref.current!.dispatchEvent(new Event("loadedmetadata"));
+      });
+      await act(async () => {
+        fireEvent.pointerMove(getTrack(), { clientX: 100 });
+      });
+
+      const srcs = scrubbingCreatedImages.map((i) => i.src);
+      // Neighbor (speculative) sheets must NOT be warmed on a 2g connection.
+      expect(srcs).not.toContain("https://cdn.example.com/seek/_0.jpg");
+      expect(srcs).not.toContain("https://cdn.example.com/seek/_2.jpg");
+      // The on-demand hover frame still loads — connection gating never touches it.
+      expect(srcs).toContain("https://cdn.example.com/seek/_1.jpg");
+    } finally {
+      if (original) {
+        Object.defineProperty(navigator, "connection", original);
+      } else {
+        delete (navigator as { connection?: unknown }).connection;
+      }
+    }
   });
 
   // SC10-F — img src matches resolver output at two different hover positions.

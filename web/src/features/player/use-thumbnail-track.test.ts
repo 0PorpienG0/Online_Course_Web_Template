@@ -431,3 +431,66 @@ describe("useThumbnailPrefetch — single-sheet video returns [] (TP7)", () => {
     expect(result.current(35)).toEqual([]);
   });
 });
+
+// ===========================================================================
+// D7 — thumbnail URL is byte-identical across a stream-token rotation
+//
+// The D1/D2 acceptance bar: seek-preview thumbnails resolve against a dedicated
+// long-lived token ref, so rotating the (separate) stream token must NOT change
+// the resolved URL. jsdom has no real HTTP cache, so a byte-identical URL across
+// a rotation is the deterministic proxy for "the browser can cache this".
+// ===========================================================================
+
+describe("useThumbnailTrack — URL stable across stream-token rotation (D7)", () => {
+  it("returns a byte-identical URL when an unrelated stream token rotates", () => {
+    const videoRef = makeVideoRef();
+    const thumbTokenRef: TokenRef = { current: { token: "thumb", expires: 1700021600 } };
+    // A separate ref standing in for the rotating stream token. The hook is
+    // wired to thumbTokenRef, NOT this one.
+    const streamTokenRef: TokenRef = { current: { token: "stream-v1", expires: 1700000300 } };
+    const { result } = renderHook(() =>
+      useThumbnailTrack(HLS_URL, videoRef, thumbTokenRef),
+    );
+
+    const url1 = result.current(100)!.url;
+    // Simulate a heartbeat rotation overwriting the stream token in place.
+    streamTokenRef.current = { token: "stream-v2", expires: 1700000315 };
+    const url2 = result.current(100)!.url;
+
+    expect(url1).toBe(url2);
+    expect(url1).toContain("token=thumb");
+  });
+
+  it("DOES change the URL when the thumbnail token ref itself rotates (sanity)", () => {
+    const videoRef = makeVideoRef();
+    const thumbTokenRef: TokenRef = { current: { token: "thumb-v1", expires: 1700021600 } };
+    const { result } = renderHook(() =>
+      useThumbnailTrack(HLS_URL, videoRef, thumbTokenRef),
+    );
+
+    const url1 = result.current(100)!.url;
+    thumbTokenRef.current = { token: "thumb-v2", expires: 1700025200 };
+    const url2 = result.current(100)!.url;
+
+    expect(url1).not.toBe(url2);
+  });
+});
+
+describe("useThumbnailPrefetch — URLs stable across stream-token rotation (D7)", () => {
+  it("returns byte-identical URLs when an unrelated stream token rotates", () => {
+    const videoRef = makeVideoRef();
+    const thumbTokenRef: TokenRef = { current: { token: "thumb", expires: 1700021600 } };
+    const streamTokenRef: TokenRef = { current: { token: "stream-v1", expires: 1700000300 } };
+    const { result } = renderHook(() =>
+      useThumbnailPrefetch(HLS_URL, videoRef, thumbTokenRef),
+    );
+
+    const urls1 = result.current(400);
+    streamTokenRef.current = { token: "stream-v2", expires: 1700000315 };
+    const urls2 = result.current(400);
+
+    expect(urls1).toEqual(urls2);
+    expect(urls1.length).toBeGreaterThan(0);
+    for (const u of urls1) expect(u).toContain("token=thumb");
+  });
+});

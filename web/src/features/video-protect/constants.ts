@@ -30,3 +30,15 @@ export const MAX_INTERVAL_SECONDS = 30;
  * least one dropped beat of headroom before a gap-free re-mint fails.
  */
 export const TOKEN_TTL_SECONDS = 300;
+
+/**
+ * Bunny CDN token TTL for SEEK-PREVIEW thumbnails, in seconds (~6 hours).
+ *
+ * Deliberately decoupled from the stream `TOKEN_TTL_SECONDS` invariant chain.
+ * The stream token is short-lived and rotated every heartbeat so a leaked stream
+ * URL dies in minutes. Seek sprite sheets are low-value and re-fetched constantly,
+ * so their token is instead minted ONCE and never rotated: a stable, long-lived
+ * URL lets the browser HTTP cache key on it (rotation would bust the cache on
+ * every beat for byte-identical sheets).
+ */
+export const THUMB_TOKEN_TTL_SECONDS = 21600;

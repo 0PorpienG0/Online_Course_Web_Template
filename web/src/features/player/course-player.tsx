@@ -70,6 +70,8 @@ import { createTokenLoaderConfig } from "@/features/video-protect/hls-loader";
 import type { ProtectionStatus } from "@/features/video-protect/controller";
 import { useThumbnailTrack, useThumbnailPrefetch } from "./use-thumbnail-track";
 import { sheetUrlForTime } from "./thumbnail-frame";
+import { shouldPrefetchThumbnails } from "./should-prefetch-thumbnails";
+import { readConnection } from "./read-connection";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -89,6 +91,11 @@ interface MintOkResponse {
   token: string;
   expires: number;
   hlsUrl: string;
+  // Long-lived seek-scoped thumbnail token (D1/D2). Optional: a server that
+  // omits it triggers the fail-soft path (thumbnails fall back to the rotating
+  // stream token).
+  thumbToken?: string;
+  thumbExpires?: number;
 }
 
 type BootstrapFailReason =
@@ -525,6 +532,11 @@ export function CoursePlayer({
   // hidden bar on a touch device. The onClickCapture on control-bar-wrap clears
   // it after stopping the first click, so the NEXT tap acts normally.
   const swallowRevealClickRef = useRef(false);
+  // Edge-seek reveal suppression: while CenterControls is running a touch
+  // edge-seek burst it sets this true (via onRevealSuppressChange) so the
+  // container's reveal-on-pointer-activity does NOT pop the control bar up mid-
+  // burst. Reset to false when the gesture disarms or a centre tap lands.
+  const suppressEdgeRevealRef = useRef(false);
 
   // Stable token cell, created once per mount (refs persist across re-renders).
   // `.current` is null until the mint bootstrap seeds it; the protection
@@ -537,6 +549,15 @@ export function CoursePlayer({
   // no `.current` read during render — only reads inside effects/handlers.
   // (Handoff D-subtask-4: "lift tokenRef to a useRef".)
   const tokenRef = useRef<TokenValue | null>(null);
+
+  // Long-lived, seek-scoped thumbnail token cell (D1/D2). Minted once at /mint
+  // with a ~6h TTL and never rotated, so sprite-sheet URLs stay stable and the
+  // browser HTTP cache can key on them. `thumbTokenReady` flips true only once
+  // the mint response carries a thumb token; until then — and in the fail-soft
+  // case where the server omits it — the thumbnail hooks read the live rotating
+  // stream `tokenRef` instead (the old behavior).
+  const thumbTokenRef = useRef<TokenValue | null>(null);
+  const [thumbTokenReady, setThumbTokenReady] = useState(false);
 
   // ---------------------------------------------------------------------------
   // Real hooks — wire media state + fullscreen
@@ -551,19 +572,23 @@ export function CoursePlayer({
   // is hidden.
   useWakeLock(state.isPlaying);
 
+  // Pick the token cell the seek-preview thumbnails resolve against: the stable
+  // seek-scoped thumb token when present, else the live stream token (fail-soft).
+  const activeThumbnailTokenRef = thumbTokenReady ? thumbTokenRef : tokenRef;
+
   // Seek-preview thumbnails: compute a stable resolver from sprite-sheet
   // arithmetic once hlsUrl is known; no VTT fetch, no network request.
   // videoRef is passed so the resolver can read duration/videoWidth/videoHeight
-  // lazily at call time. tokenRef satisfies TokenRef structurally
+  // lazily at call time. activeThumbnailTokenRef satisfies TokenRef structurally
   // ({ current: TokenValue | null }) and is passed without a .current read
   // so the ESLint react-hooks/refs rule is satisfied. The resolver is
   // passed down to <ControlBar> → <Scrubber> to show frame previews on hover.
-  const thumbnailFor = useThumbnailTrack(hlsUrl, videoRef, tokenRef);
+  const thumbnailFor = useThumbnailTrack(hlsUrl, videoRef, activeThumbnailTokenRef);
   // Neighbor-sheet prefetch resolver: maps any playback time to the token-signed
   // URLs of the adjacent sprite sheets (sheet−1 and sheet+1). Passed down to
   // <ControlBar> → <Scrubber> → useHeldThumbnail so crossing a sheet boundary
   // is instant rather than showing a one-frame black flicker.
-  const prefetchUrlsFor = useThumbnailPrefetch(hlsUrl, videoRef, tokenRef);
+  const prefetchUrlsFor = useThumbnailPrefetch(hlsUrl, videoRef, activeThumbnailTokenRef);
 
   // ---------------------------------------------------------------------------
   // Seek flash: single choke point for every discrete relative seek.
@@ -585,21 +610,61 @@ export function CoursePlayer({
   const seekFlashKeyRef = useRef(0);
   const seekFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Desktop accumulation (parity with the touch edge-seek burst). Repeated
+  // same-direction skips from the Back/Forward buttons or keyboard ←/→ make the
+  // flash climb 5 / 10 / 15…, matching what the touch path already shows. The
+  // touch path supplies its own running total via `displayTotal` and is left
+  // untouched; these refs only drive the desktop (no-displayTotal) callers.
+  //   seekAccumRef    — running magnitude shown in the flash.
+  //   seekAccumDirRef — direction of the active run (−1 back, +1 forward, 0 none),
+  //                     so an opposite-direction press restarts at one step.
+  // The run resets whenever the flash fades (the clear timer below), so a press
+  // after the splash is gone starts fresh at a single step.
+  const seekAccumRef = useRef(0);
+  const seekAccumDirRef = useRef<-1 | 0 | 1>(0);
+
   const seekByWithFlash = useCallback(
-    (seconds: number) => {
+    (seconds: number, displayTotal?: number) => {
       controls.seekBy(seconds);
       // Gate closed → controls.seekBy is a no-op, so suppress the flash too.
       if (!canPlay) return;
+
+      // Display magnitude. Touch bursts pass their own accumulated total. Desktop
+      // callers (keyboard, ControlBar) omit it: accumulate here while a flash is
+      // still on screen (seekFlashTimerRef pending) and the direction is unchanged
+      // — read BEFORE the clearTimeout below so "still visible" reflects the
+      // PREVIOUS press, not this one. A direction flip or a faded flash restarts
+      // at one step.
+      let shownSeconds: number;
+      if (displayTotal !== undefined) {
+        shownSeconds = displayTotal;
+        // Keep the desktop accumulator out of the way of the touch path.
+        seekAccumRef.current = 0;
+        seekAccumDirRef.current = 0;
+      } else {
+        const dir = seconds < 0 ? -1 : 1;
+        if (seekFlashTimerRef.current !== null && dir === seekAccumDirRef.current) {
+          seekAccumRef.current += Math.abs(seconds);
+        } else {
+          seekAccumRef.current = Math.abs(seconds);
+        }
+        seekAccumDirRef.current = dir;
+        shownSeconds = seekAccumRef.current;
+      }
+
       seekFlashKeyRef.current += 1;
       setSeekFlash({
         dir: seconds < 0 ? "back" : "forward",
-        seconds: Math.abs(seconds),
+        seconds: shownSeconds,
         key: seekFlashKeyRef.current,
       });
       if (seekFlashTimerRef.current !== null) clearTimeout(seekFlashTimerRef.current);
       seekFlashTimerRef.current = setTimeout(() => {
         setSeekFlash(null);
         seekFlashTimerRef.current = null;
+        // Run ended with the splash — next press starts fresh at one step.
+        seekAccumRef.current = 0;
+        seekAccumDirRef.current = 0;
       }, SEEK_FLASH_DURATION_MS);
     },
     [controls, canPlay],
@@ -725,6 +790,9 @@ export function CoursePlayer({
   // ---------------------------------------------------------------------------
 
   const handlePointerActivity = useCallback(() => {
+    // Suppress the reveal while a touch edge-seek burst is armed: a rapid edge
+    // tap-train should seek without the control bar flickering up each tap.
+    if (suppressEdgeRevealRef.current) return;
     resetHideTimer();
   }, [resetHideTimer]);
 
@@ -736,6 +804,10 @@ export function CoursePlayer({
     (e: React.PointerEvent<HTMLDivElement>) => {
       swallowRevealClickRef.current =
         e.pointerType === "touch" && !barVisibleRef.current;
+      // CenterControls sets suppressEdgeRevealRef synchronously on its own
+      // (earlier-bubbling) pointerdown handler, so it is already current here:
+      // skip the reveal while an edge-seek burst owns the gesture.
+      if (suppressEdgeRevealRef.current) return;
       resetHideTimer();
     },
     [resetHideTimer],
@@ -949,6 +1021,19 @@ export function CoursePlayer({
       // next loader request and by useThumbnailTrack's VTT fetch.
       tokenRef.current = { token: mintBody.token, expires: mintBody.expires };
 
+      // Seed the seek-scoped thumbnail token (D1/D2). When the server provides
+      // it, thumbnails resolve against this stable, long-lived token; flipping
+      // thumbTokenReady re-renders so the thumbnail hooks switch to thumbTokenRef.
+      // Fail-soft: if the server omits it, leave thumbTokenReady false so the
+      // hooks keep using the rotating stream tokenRef (old behavior).
+      if (mintBody.thumbToken != null && mintBody.thumbExpires != null) {
+        thumbTokenRef.current = {
+          token: mintBody.thumbToken,
+          expires: mintBody.thumbExpires,
+        };
+        if (!cancelled) setThumbTokenReady(true);
+      }
+
       // Dynamic import of hls.js — MUST be inside the effect, never at module top.
       const { default: Hls } = await import("hls.js");
       if (cancelled) return;
@@ -1151,6 +1236,11 @@ export function CoursePlayer({
 
     const onReady = () => {
       if (warmOnReadyRef.current) return; // already warmed for this source
+      // D5 — skip the speculative warm-on-ready cache prime on a constrained
+      // connection (Save-Data or 2g/slow-2g) so it never contends with HLS media
+      // segments. The on-demand hover fetch is never gated. navigator.connection
+      // is absent on iOS/Safari → the pure util defaults to allowing.
+      if (!shouldPrefetchThumbnails(readConnection())) return;
       warmOnReadyRef.current = true;
 
       const base = new URL(".", hlsUrl).toString();
@@ -1167,7 +1257,10 @@ export function CoursePlayer({
         if (sheetUrl && !seenSheets.has(sheetUrl)) {
           seenSheets.add(sheetUrl);
           const img = new Image();
-          img.src = appendToken(sheetUrl, tokenRef);
+          // Speculative warm-on-ready — low priority so it never contends with
+          // HLS media segments. Only the on-demand hover image stays default.
+          img.fetchPriority = "low";
+          img.src = appendToken(sheetUrl, activeThumbnailTokenRef);
         }
       }
     };
@@ -1176,7 +1269,7 @@ export function CoursePlayer({
     return () => {
       video.removeEventListener("loadedmetadata", onReady);
     };
-  }, [hlsUrl, videoRef, tokenRef]);
+  }, [hlsUrl, videoRef, activeThumbnailTokenRef]);
 
   const handleTimeUpdate = useCallback(() => {
     scheduleSavePosition();
@@ -1422,8 +1515,12 @@ export function CoursePlayer({
 
         {/* Center click-layer — z-15 (between watermark z-10 and control bar
             z-20). Owns click-to-toggle, the persistent center play button, the
-            action/seek flash, desktop double-click fullscreen, and touch
-            reveal-first + edge double-tap seek. Inert unless centerActive. */}
+            action/seek flash, and desktop double-click fullscreen. On touch it
+            runs the YouTube-style edge gesture: a double-tap arms a seek, then
+            each further edge tap within the sustain window repeats the seek and
+            ACCUMULATES the magnitude shown in the flash (5 / 10 / 15…). While a
+            burst is armed it drives onRevealSuppressChange so the container does
+            not pop the control bar up between taps. Inert unless centerActive. */}
         <CenterControls
           active={centerActive}
           isPlaying={state.isPlaying}
@@ -1435,6 +1532,10 @@ export function CoursePlayer({
           onSeekBy={seekByWithFlash}
           skipSeconds={skipSeconds}
           onFullscreen={fullscreen.toggle}
+          onSetControlsVisible={(v) => (v ? resetHideTimer() : hideControlsNow())}
+          onRevealSuppressChange={(s) => {
+            suppressEdgeRevealRef.current = s;
+          }}
         />
 
         {/* Seek flash — z-15, decorative, pointer-events-none. Pulsed by

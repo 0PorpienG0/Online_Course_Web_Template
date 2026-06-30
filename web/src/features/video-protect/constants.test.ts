@@ -3,6 +3,7 @@ import {
   BEAT_SECONDS,
   MAX_INTERVAL_SECONDS,
   TOKEN_TTL_SECONDS,
+  THUMB_TOKEN_TTL_SECONDS,
 } from "./constants";
 
 // TC6 — Tunable invariant assertions. These run over the real exported constants
@@ -13,6 +14,24 @@ import {
 //   MAX_INTERVAL_SECONDS * 2 <= TOKEN_TTL_SECONDS  — ≥1 dropped beat of headroom
 //
 // If either assertion fails, the constants have drifted out of safe range.
+
+// TC-THUMB — Thumbnail token TTL is deliberately decoupled from the stream token
+// invariant chain. The stream token is short-lived and rotated every heartbeat so
+// a leaked stream URL dies in minutes. Seek sprite sheets are low-value and
+// re-fetched constantly, so their token is minted ONCE and never rotated: a
+// stable, long-lived URL lets the browser HTTP cache key on it (rotation would
+// bust the cache on every beat for byte-identical sheets).
+describe("video-protect constants — thumbnail token TTL", () => {
+  it("THUMB_TOKEN_TTL_SECONDS is 21600 (6 hours)", () => {
+    expect(THUMB_TOKEN_TTL_SECONDS).toBe(21600);
+  });
+
+  it("THUMB_TOKEN_TTL_SECONDS >> TOKEN_TTL_SECONDS (stable cacheable URL vs. rotating stream token)", () => {
+    // Thumbnail tokens are long-lived for HTTP cache stability; stream tokens
+    // are short-lived so a stolen URL dies in minutes.
+    expect(THUMB_TOKEN_TTL_SECONDS).toBeGreaterThan(TOKEN_TTL_SECONDS);
+  });
+});
 
 describe("video-protect constants — tunable invariant chain", () => {
   it("BEAT_SECONDS <= MAX_INTERVAL_SECONDS (normal beats are never clamped)", () => {
