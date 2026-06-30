@@ -1255,6 +1255,61 @@ describe("Scrubber — seek preview thumbnails (SC10)", () => {
     expect(countAfterSecondMove).toBe(countAfter);
   });
 
+  // SC10-G-2 — D5 connection gating: no speculative prefetch on a constrained
+  // connection (2g), but the on-demand hover image still loads.
+  it("SC10-G-2: skips prefetch on a 2g connection while on-demand image still loads", async () => {
+    // Stub navigator.connection to a constrained class. The scrubber reads it
+    // via readConnection() at the prefetch call site; shouldPrefetchThumbnails
+    // then yields [] so no neighbor sheets are warmed. Restore afterward so
+    // sibling tests (which rely on the API being absent) are unaffected.
+    const original = Object.getOwnPropertyDescriptor(navigator, "connection");
+    Object.defineProperty(navigator, "connection", {
+      configurable: true,
+      value: { effectiveType: "2g" },
+    });
+    try {
+      const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+      const frame: ThumbnailFrame = {
+        url: "https://cdn.example.com/seek/_1.jpg",
+        x: 0, y: 0, w: 300, h: 168.75,
+      };
+      const thumbnailFor = (_t: number): ThumbnailFrame => frame;
+      const neighborUrls = [
+        "https://cdn.example.com/seek/_0.jpg",
+        "https://cdn.example.com/seek/_2.jpg",
+      ];
+      const prefetchUrlsFor = (_t: number): string[] => neighborUrls;
+
+      render(
+        <Scrubber
+          videoRef={ref}
+          onSeek={vi.fn()}
+          thumbnailFor={thumbnailFor}
+          prefetchUrlsFor={prefetchUrlsFor}
+        />,
+      );
+      await act(async () => {
+        ref.current!.dispatchEvent(new Event("loadedmetadata"));
+      });
+      await act(async () => {
+        fireEvent.pointerMove(getTrack(), { clientX: 100 });
+      });
+
+      const srcs = scrubbingCreatedImages.map((i) => i.src);
+      // Neighbor (speculative) sheets must NOT be warmed on a 2g connection.
+      expect(srcs).not.toContain("https://cdn.example.com/seek/_0.jpg");
+      expect(srcs).not.toContain("https://cdn.example.com/seek/_2.jpg");
+      // The on-demand hover frame still loads — connection gating never touches it.
+      expect(srcs).toContain("https://cdn.example.com/seek/_1.jpg");
+    } finally {
+      if (original) {
+        Object.defineProperty(navigator, "connection", original);
+      } else {
+        delete (navigator as { connection?: unknown }).connection;
+      }
+    }
+  });
+
   // SC10-F — img src matches resolver output at two different hover positions.
   it("SC10-F: img src correctly reflects the resolver output at each hover position", async () => {
     const ref = buildVideoRef({ duration: 120, currentTime: 0 });

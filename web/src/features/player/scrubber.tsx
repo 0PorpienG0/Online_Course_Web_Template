@@ -50,6 +50,8 @@ import type React from "react";
 import { formatTime } from "./format-time";
 import type { ThumbnailFrame } from "./thumbnail-frame";
 import { useHeldThumbnail } from "./use-held-thumbnail";
+import { shouldPrefetchThumbnails } from "./should-prefetch-thumbnails";
+import { readConnection } from "./read-connection";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -712,8 +714,15 @@ export function Scrubber({
   // useHeldThumbnail's prefetch effect dedups every URL through warmedUrlsRef
   // (a Set), so re-running it with a fresh array identity is an idempotent no-op
   // loop over at most two strings — the token is stable within a single gesture.
+  // D5 — also skip speculative prefetch on a constrained connection (Save-Data
+  // or 2g/slow-2g). Read navigator.connection defensively at the call site; the
+  // pure shouldPrefetchThumbnails util makes the decision. The on-demand hover
+  // image (useHeldThumbnail's decode of `requestedFrame`) is never gated — the
+  // user explicitly wants that frame.
   const prefetchUrls =
-    activePreviewTime !== undefined && prefetchUrlsFor
+    activePreviewTime !== undefined &&
+    prefetchUrlsFor &&
+    shouldPrefetchThumbnails(readConnection())
       ? prefetchUrlsFor(activePreviewTime)
       : [];
   const displayed = useHeldThumbnail({

@@ -70,6 +70,8 @@ import { createTokenLoaderConfig } from "@/features/video-protect/hls-loader";
 import type { ProtectionStatus } from "@/features/video-protect/controller";
 import { useThumbnailTrack, useThumbnailPrefetch } from "./use-thumbnail-track";
 import { sheetUrlForTime } from "./thumbnail-frame";
+import { shouldPrefetchThumbnails } from "./should-prefetch-thumbnails";
+import { readConnection } from "./read-connection";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1234,6 +1236,11 @@ export function CoursePlayer({
 
     const onReady = () => {
       if (warmOnReadyRef.current) return; // already warmed for this source
+      // D5 — skip the speculative warm-on-ready cache prime on a constrained
+      // connection (Save-Data or 2g/slow-2g) so it never contends with HLS media
+      // segments. The on-demand hover fetch is never gated. navigator.connection
+      // is absent on iOS/Safari → the pure util defaults to allowing.
+      if (!shouldPrefetchThumbnails(readConnection())) return;
       warmOnReadyRef.current = true;
 
       const base = new URL(".", hlsUrl).toString();
