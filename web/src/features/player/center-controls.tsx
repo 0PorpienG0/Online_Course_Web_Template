@@ -14,14 +14,22 @@
 //   • Desktop: double-click toggles fullscreen. The first click has ALREADY
 //     toggled play/pause (optimistic — see below), so a double-click undoes
 //     that toggle and goes fullscreen, leaving play state unchanged.
-//   • Touch: a single body tap toggles the control chrome (bar) — show if
-//     hidden, hide if visible — and NEVER toggles play/pause. Play/pause on
-//     touch happens only via the centre ▶ / ⏸ button. Double-tap on the
-//     left/right edges still seeks ∓ the configured skip interval.
+//   • Touch — CENTRE zone: a body tap toggles the control chrome (bar) —
+//     show if hidden (handled by the parent's reveal-on-pointerdown), hide if
+//     visible (handled here via onToggleControls on pointerup). Never toggles
+//     play/pause on touch. Play/pause on touch happens only via the centre
+//     ▶ / ⏸ button.
+//   • Touch — EDGE zone: YouTube-style activate-then-repeat + accumulate seek
+//     gesture. Phase machine (idle → pending → armed):
+//       tap-1  (idle→pending):  optimistic chrome toggle via onSetControlsVisible.
+//       tap-2  (pending→armed): PROMOTE — revert chrome, seek ±skip.
+//       tap-3+ (armed):         seek again immediately; displayTotal climbs.
+//     The gesture fires on pointerup (not click) so the parent can suppress its
+//     own reveal-on-pointerdown for the duration of the burst.
 //
 // This is a pure gesture layer: the seek confirmation flash lives in
 // <SeekFlash> (seek-flash.tsx), driven by CoursePlayer's single seek choke
-// point so EVERY seek source flashes, not just the touch double-tap here.
+// point so EVERY seek source flashes, not just the touch gesture here.
 //
 // Why a dedicated layer rather than onClick on <video>: the persistent button
 // has to render in the overlay stack anyway, and routing a click on the button
@@ -32,20 +40,18 @@
 // While inert it renders nothing and ignores pointer input — the centred
 // spinner / terminal overlay (z-30 in CoursePlayer) own those moments.
 //
-// Disambiguation: single vs double click. The two pointer types resolve it
-// differently:
+// Disambiguation — single vs double click/tap. The two pointer types resolve
+// it differently:
 //   • Desktop (mouse/pen) — OPTIMISTIC: toggle play/pause immediately on the
 //     first click (zero latency). If a second click lands within
 //     DOUBLE_CLICK_MS it was a double-click → undo the toggle and go
 //     fullscreen. A real double-click briefly blips the play state, which is
 //     imperceptible and the price of an instant single-click response.
-//   • Touch — OPTIMISTIC (every zone): a tap resolves the chrome toggle
-//     immediately (zero latency, centre AND edges). An edge tap also arms a
-//     DOUBLE_CLICK_MS window: if a second edge tap lands, it's a ±5s seek. The
-//     first tap's optimistic chrome toggle is reconciled by the parent's
-//     reveal-on-pointerdown on that second tap (a brief bar flicker when the
-//     bar was visible — the same imperceptible tradeoff as the desktop
-//     optimistic play toggle), so we never delay the single-tap chrome toggle.
+//   • Touch — ALL gesture resolution moves to pointerup. The onClick handler
+//     is a deliberate no-op for touch (the browser fires a synthetic click
+//     after pointerup; we bail immediately). This lets onRevealSuppressChange
+//     gate the parent's reveal-on-pointerdown reliably without the click-based
+//     path interfering.
 
 import { useCallback, useEffect, useRef } from "react";
 
@@ -53,15 +59,32 @@ import { useCallback, useEffect, useRef } from "react";
 // Tunables
 // ---------------------------------------------------------------------------
 
-/** Window to wait for a second click before committing a single-click. */
+/** Window to wait for a second click before committing a single-click (desktop),
+ *  and the activation window within which a second edge tap must land to promote
+ *  a tap-1 into an armed seek gesture (touch). */
 const DOUBLE_CLICK_MS = 250;
 /**
+ * Relaxed repeat window once the edge gesture is armed. A subsequent edge tap
+ * within this window accumulates seek magnitude without needing a fresh
+ * double-tap activation sequence.
+ */
+const SEEK_SUSTAIN_MS = 600;
+/**
+ * Maximum pixel distance between pointerdown and pointerup before the contact
+ * is classified as a swipe (ignored) rather than a tap. Applies to both X and
+ * Y axes independently.
+ */
+const TAP_MOVE_TOLERANCE_PX = 10;
+/**
  * Touch tap zones across the frame width: left 40% / centre 20% / right 40%.
- * Edge zones drive double-tap seek; the centre is the toggle target.
+ * Edge zones drive the edge-seek gesture; the centre is the chrome-toggle
+ * target.
  */
 const EDGE_ZONE_FRACTION = 0.4;
 
 type Zone = "left" | "center" | "right";
+/** Touch edge-gesture phase machine state. */
+type Phase = "idle" | "pending" | "armed";
 
 // ---------------------------------------------------------------------------
 // Props
@@ -96,14 +119,32 @@ export interface CenterControlsProps {
   controlsVisible: boolean;
   /** Toggle playback (gate-aware in the parent). */
   onTogglePlay(): void;
-  /** Show/hide the control chrome (touch body tap). */
+  /** Show/hide the control chrome (touch CENTRE-zone tap). */
   onToggleControls(): void;
-  /** Relative seek in seconds (touch edge double-tap). */
-  onSeekBy(seconds: number): void;
-  /** Magnitude of an edge double-tap seek (the configured skip interval). */
+  /**
+   * Relative seek in seconds. `displayTotal` (optional) is the accumulated
+   * burst magnitude to show in the flash overlay; omitted by every non-touch-
+   * burst seek source (keyboard, ControlBar).
+   */
+  onSeekBy(seconds: number, displayTotal?: number): void;
+  /** Magnitude of each edge-seek step (the configured skip interval). */
   skipSeconds: number;
   /** Toggle fullscreen (desktop double-click). */
   onFullscreen(): void;
+  /**
+   * Explicit chrome setter (NOT a toggle). Lets the edge gesture deterministically
+   * revert tap-1's optimistic chrome change when it promotes to a seek on tap-2,
+   * and fires the optimistic toggle itself on tap-1.
+   */
+  onSetControlsVisible(visible: boolean): void;
+  /**
+   * Tell the parent to suppress its reveal-on-pointerdown for the current
+   * pointer interaction (true) or allow it (false). Called synchronously at the
+   * TOP of the child's pointerdown handler — before the event bubbles — so the
+   * parent's handler sees the correct value. Also called false when the gesture
+   * disarms (sustain window expiry or centre-tap disarm).
+   */
+  onRevealSuppressChange(suppress: boolean): void;
 }
 
 // ---------------------------------------------------------------------------
@@ -141,28 +182,76 @@ export function CenterControls({
   onSeekBy,
   skipSeconds,
   onFullscreen,
+  onSetControlsVisible,
+  onRevealSuppressChange,
 }: CenterControlsProps): React.JSX.Element | null {
-  // --- Mutable interaction state (refs so the deferred click handler reads
-  //     live values without re-arming listeners). ---
+  // -------------------------------------------------------------------------
+  // Shared mutable interaction state (refs so deferred handlers read live
+  // values without re-arming listeners).
+  // -------------------------------------------------------------------------
+
+  /** Pointer type of the most recent pointerdown ("mouse", "pen", "touch"). */
+  const pointerTypeRef = useRef<string>("mouse");
+  /** Zone resolved at pointerdown; held for the deferred click / pointerup handler. */
+  const zoneRef = useRef<Zone>("center");
+  /**
+   * Snapshot of controlsVisible taken at pointerdown, BEFORE the parent's
+   * reveal-on-pointerdown lands (that reveal arrives in a later render so the
+   * reactive prop still holds the pre-reveal value at this instant).
+   */
+  const wasControlsVisibleRef = useRef(false);
+
+  // Desktop double-click: click counter + disambiguation timer.
   const clickCountRef = useRef(0);
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pointerTypeRef = useRef<string>("mouse");
-  const zoneRef = useRef<Zone>("center");
-  const wasControlsVisibleRef = useRef(false);
-  // Live mirror for the deferred (setTimeout) click handlers — kept current via
-  // an effect (the codebase's canPlayRef pattern) so we never read a ref during
-  // render. Lets a deferred resolve bail if the gate closed during the
-  // disambiguation window.
+
+  // -------------------------------------------------------------------------
+  // Touch edge-gesture phase machine (refs only — no re-render needed).
+  // -------------------------------------------------------------------------
+
+  /** Current phase of the touch edge gesture state machine. */
+  const phaseRef = useRef<Phase>("idle");
+  /** Direction of the active burst ("left" / "right"). */
+  const dirRef = useRef<Zone | null>(null);
+  /**
+   * Accumulated seek magnitude in seconds for the current burst. Passed as
+   * `displayTotal` to onSeekBy so the flash can show the running total.
+   */
+  const accumRef = useRef<number>(0);
+  /**
+   * Chrome visibility snapshotted at the first pointerdown of a gesture (when
+   * phase === "idle"). Used to revert tap-1's optimistic toggle on promote and
+   * to set the correct visibility on any subsequent disarm.
+   */
+  const gestureStartVisibleRef = useRef<boolean>(false);
+  /** Raw pointer position at pointerdown — used by the swipe guard on pointerup. */
+  const downXRef = useRef<number>(0);
+  const downYRef = useRef<number>(0);
+  /**
+   * Single reusable timer for the touch phase machine. Doubles as the
+   * activation timer (DOUBLE_CLICK_MS, pending phase) and the sustain timer
+   * (SEEK_SUSTAIN_MS, armed phase). Cleared on promote / disarm / unmount.
+   */
+  const touchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Live mirror of `active` for deferred (setTimeout) callbacks — kept current
+  // via an effect (the codebase's canPlayRef pattern) so we never close over a
+  // stale gate value. Lets any pending timer bail if the gate closed during the
+  // disambiguation / sustain window.
   const activeRef = useRef(active);
   useEffect(() => {
     activeRef.current = active;
   });
 
-  // --- Pointer / click handling -------------------------------------------
+  // -------------------------------------------------------------------------
+  // Pointer-down: zone + state capture
+  // -------------------------------------------------------------------------
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       pointerTypeRef.current = e.pointerType || "mouse";
+
+      // Zone: left 40% / centre 20% / right 40% of the element width.
       const rect = e.currentTarget.getBoundingClientRect();
       const frac = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
       zoneRef.current =
@@ -171,81 +260,175 @@ export function CenterControls({
           : frac > 1 - EDGE_ZONE_FRACTION
             ? "right"
             : "center";
+
       // Snapshot control-bar visibility BEFORE the parent's pointerdown handler
-      // reveals it. This child handler bubbles first AND the parent's reveal
-      // lands in a later render, so the reactive `controlsVisible` prop still
-      // holds the PRE-reveal value at this instant.
+      // reveals it. This child handler fires first (bubbling) AND the parent's
+      // reveal lands in a later render, so the reactive prop still holds the
+      // PRE-reveal value at this instant.
       wasControlsVisibleRef.current = controlsVisible;
+
+      if (e.pointerType !== "touch") return;
+
+      // Touch-specific: record raw position for the swipe guard.
+      downXRef.current = e.clientX;
+      downYRef.current = e.clientY;
+
+      // Suppress / allow the parent's reveal-on-pointerdown. Called synchronously
+      // here (before the event bubbles) so the parent sees the correct value in
+      // its own pointerdown handler.
+      if (zoneRef.current !== "center") {
+        onRevealSuppressChange(true);
+      } else {
+        onRevealSuppressChange(false);
+      }
+
+      // Capture the chrome state at the START of a fresh gesture (phase=idle).
+      // If the user is mid-burst (pending/armed), gestureStartVisible stays from
+      // the original tap-1 pointerdown so the revert lands at the right value.
+      if (phaseRef.current === "idle") {
+        gestureStartVisibleRef.current = controlsVisible;
+      }
     },
-    [controlsVisible],
+    [controlsVisible, onRevealSuppressChange],
   );
 
-  // Touch-only resolvers (desktop resolves inline in handleClick, optimistically).
-  const resolveSingle = useCallback(() => {
-    if (!activeRef.current) return; // gate closed during the disambiguation wait
-    // Touch single-tap toggles the control chrome — it NEVER toggles play/pause
-    // (that lives on the centre ▶ / ⏸ button). The parent's pointer-activity
-    // handler already revealed the bar on pointerdown, so:
-    //   • bar was HIDDEN → that reveal IS the gesture; nothing to do here (the
-    //     2.5 s auto-hide is already armed by the reveal).
-    //   • bar was VISIBLE → the user wants it gone; hide it now. Owning the hide
-    //     here (rather than reveal-then-timer) avoids a reveal-then-hide flicker.
-    if (wasControlsVisibleRef.current) {
-      onToggleControls();
-    }
-  }, [onToggleControls]);
+  // -------------------------------------------------------------------------
+  // Pointer-up: TOUCH gesture resolution (all zones)
+  // -------------------------------------------------------------------------
 
-  const resolveDouble = useCallback(() => {
-    if (!activeRef.current) return; // gate closed during the disambiguation wait
-    // Edge double-tap → seek; centre double-tap → nothing. The seek flash is
-    // owned by <SeekFlash> upstream — onSeekBy routes through CoursePlayer's
-    // seek choke point, which pulses it.
-    if (zoneRef.current === "left") {
-      onSeekBy(-skipSeconds);
-    } else if (zoneRef.current === "right") {
-      onSeekBy(skipSeconds);
-    }
-  }, [onSeekBy, skipSeconds]);
+  const handlePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.pointerType !== "touch") return;
+      if (!activeRef.current) return; // gate: bail if the layer went inert
+
+      // Swipe guard: if the pointer moved more than TAP_MOVE_TOLERANCE_PX in
+      // either axis, treat it as a swipe — ignore entirely. An active burst
+      // survives (timer is NOT cleared) so subsequent clean taps still seek.
+      if (
+        Math.abs(e.clientX - downXRef.current) > TAP_MOVE_TOLERANCE_PX ||
+        Math.abs(e.clientY - downYRef.current) > TAP_MOVE_TOLERANCE_PX
+      ) {
+        return;
+      }
+
+      const zone = zoneRef.current; // fixed at pointerdown
+      const wasVisible = wasControlsVisibleRef.current;
+
+      // -----------------------------------------------------------------------
+      // CENTER zone: disarm any edge gesture, then toggle chrome if bar visible.
+      // -----------------------------------------------------------------------
+      if (zone === "center") {
+        // Disarm: clear any pending activation or sustain timer, reset phase.
+        if (touchTimerRef.current !== null) {
+          clearTimeout(touchTimerRef.current);
+          touchTimerRef.current = null;
+        }
+        phaseRef.current = "idle";
+        accumRef.current = 0;
+
+        // Allow the parent's reveal-on-pointerdown from here on.
+        onRevealSuppressChange(false);
+
+        // Centre chrome toggle: hide if the bar was visible when the tap started
+        // (show is handled by the parent's unrestricted reveal-on-pointerdown).
+        if (wasVisible) {
+          onToggleControls();
+        }
+        return;
+      }
+
+      // -----------------------------------------------------------------------
+      // EDGE zone (left / right): phase-machine resolution.
+      // -----------------------------------------------------------------------
+      const d = zone; // "left" | "right"
+
+      if (phaseRef.current === "armed") {
+        // ---- Burst: armed → seek again immediately ----
+        if (d === dirRef.current) {
+          // Same direction: accumulate.
+          accumRef.current += skipSeconds;
+        } else {
+          // Direction switch: reset accumulator to a single step, update dir.
+          accumRef.current = skipSeconds;
+          dirRef.current = d;
+        }
+        onSeekBy(d === "left" ? -skipSeconds : skipSeconds, accumRef.current);
+
+        // Restart the sustain window from zero.
+        if (touchTimerRef.current !== null) clearTimeout(touchTimerRef.current);
+        touchTimerRef.current = setTimeout(() => {
+          // Sustain expires → disarm.
+          phaseRef.current = "idle";
+          accumRef.current = 0;
+          touchTimerRef.current = null;
+          if (!activeRef.current) return;
+          onRevealSuppressChange(false);
+        }, SEEK_SUSTAIN_MS);
+
+      } else if (phaseRef.current === "pending") {
+        // ---- Tap-2 within the activation window → PROMOTE ----
+        // Revert tap-1's optimistic chrome toggle so the double-tap is
+        // chrome-neutral (the parent's reveal-on-pointerdown from tap-2's
+        // pointerdown is still suppressed so it cannot race the revert).
+        onSetControlsVisible(gestureStartVisibleRef.current);
+
+        dirRef.current = d;
+        accumRef.current = skipSeconds;
+        phaseRef.current = "armed";
+
+        onSeekBy(d === "left" ? -skipSeconds : skipSeconds, accumRef.current);
+
+        // Clear the activation timer; start the sustain window.
+        if (touchTimerRef.current !== null) clearTimeout(touchTimerRef.current);
+        touchTimerRef.current = setTimeout(() => {
+          phaseRef.current = "idle";
+          accumRef.current = 0;
+          touchTimerRef.current = null;
+          if (!activeRef.current) return;
+          onRevealSuppressChange(false);
+        }, SEEK_SUSTAIN_MS);
+
+      } else {
+        // ---- Tap-1 (phase === "idle") ----
+        // Optimistic chrome toggle: act now without waiting on the activation
+        // window. If no second tap arrives within DOUBLE_CLICK_MS the toggle
+        // stays (lone edge tap). If tap-2 does arrive, PROMOTE reverts it.
+        onSetControlsVisible(!gestureStartVisibleRef.current);
+        phaseRef.current = "pending";
+
+        touchTimerRef.current = setTimeout(() => {
+          // Activation window expired: this was a lone tap-1. Its chrome toggle
+          // stays (no revert). Phase returns to idle so the next tap starts fresh.
+          if (phaseRef.current === "pending") {
+            phaseRef.current = "idle";
+          }
+          touchTimerRef.current = null;
+          // Note: onRevealSuppressChange is NOT called here — the next
+          // pointerdown will set it fresh (contract note: "Tap-1's
+          // onRevealSuppressChange(true) needs no explicit reset here").
+        }, DOUBLE_CLICK_MS);
+      }
+    },
+    [
+      onToggleControls,
+      onSeekBy,
+      skipSeconds,
+      onSetControlsVisible,
+      onRevealSuppressChange,
+    ],
+  );
+
+  // -------------------------------------------------------------------------
+  // Click: DESKTOP gesture resolution (touch is a no-op here)
+  // -------------------------------------------------------------------------
 
   const handleClick = useCallback(() => {
     if (!active) return;
 
-    // Touch: resolve the chrome toggle OPTIMISTICALLY everywhere — centre AND
-    // edges — so a body tap is never delayed. A CENTRE tap has no double-tap
-    // gesture, so it resolves and is done. An EDGE tap also arms a window: a
-    // second edge tap within it is a ±5s seek. The first edge tap's optimistic
-    // toggle is reconciled by the parent's reveal-on-pointerdown on that second
-    // tap (mirrors the desktop optimistic play toggle below).
-    if (pointerTypeRef.current === "touch") {
-      if (zoneRef.current === "center") {
-        // Drop any pending edge window so it can't fire a stray seek later.
-        if (clickTimerRef.current !== null) {
-          clearTimeout(clickTimerRef.current);
-          clickTimerRef.current = null;
-        }
-        clickCountRef.current = 0;
-        resolveSingle();
-        return;
-      }
-      // Edge: toggle now (instant), but watch for a second tap → seek.
-      clickCountRef.current += 1;
-      if (clickCountRef.current === 1) {
-        resolveSingle(); // act now — don't wait on the disambiguation window
-        clickTimerRef.current = setTimeout(() => {
-          clickCountRef.current = 0;
-          clickTimerRef.current = null;
-        }, DOUBLE_CLICK_MS);
-      } else {
-        // Second tap within the window → edge double-tap seek.
-        if (clickTimerRef.current !== null) {
-          clearTimeout(clickTimerRef.current);
-          clickTimerRef.current = null;
-        }
-        clickCountRef.current = 0;
-        resolveDouble();
-      }
-      return;
-    }
+    // Touch: pointerup owns ALL touch interactions. The browser fires a
+    // synthetic click after pointerup on touch — bail immediately so the
+    // desktop double-click path does not also fire.
+    if (pointerTypeRef.current === "touch") return;
 
     // Desktop (mouse/pen): optimistic toggle for zero latency.
     clickCountRef.current += 1;
@@ -267,7 +450,7 @@ export function CenterControls({
       onTogglePlay();
       onFullscreen();
     }
-  }, [active, resolveSingle, resolveDouble, onTogglePlay, onFullscreen]);
+  }, [active, onTogglePlay, onFullscreen]);
 
   // Explicit centre button: a real control, no disambiguation. stopPropagation
   // keeps the surrounding layer's click handler from also firing.
@@ -279,12 +462,13 @@ export function CenterControls({
     [onTogglePlay],
   );
 
-  // Clear the pending click timer on unmount. While mounted-but-inert (gate
-  // closed) the component returns null and the resolve* guards bail on
-  // activeRef — so no inert-transition effect is needed.
+  // Clear all pending timers on unmount. While mounted-but-inert (gate closed)
+  // the component returns null and the resolve guards bail on activeRef — so no
+  // inert-transition effect is needed.
   useEffect(() => {
     return () => {
       if (clickTimerRef.current !== null) clearTimeout(clickTimerRef.current);
+      if (touchTimerRef.current !== null) clearTimeout(touchTimerRef.current);
     };
   }, []);
 
@@ -310,6 +494,7 @@ export function CenterControls({
       data-testid="center-controls"
       className="absolute inset-0 z-[15]"
       onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
       onClick={handleClick}
     >
       {/* ---- Persistent centre button: ▶ while paused, ⏸ while playing (touch) ---- */}

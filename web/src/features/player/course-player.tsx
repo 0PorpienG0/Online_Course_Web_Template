@@ -525,6 +525,11 @@ export function CoursePlayer({
   // hidden bar on a touch device. The onClickCapture on control-bar-wrap clears
   // it after stopping the first click, so the NEXT tap acts normally.
   const swallowRevealClickRef = useRef(false);
+  // Edge-seek reveal suppression: while CenterControls is running a touch
+  // edge-seek burst it sets this true (via onRevealSuppressChange) so the
+  // container's reveal-on-pointer-activity does NOT pop the control bar up mid-
+  // burst. Reset to false when the gesture disarms or a centre tap lands.
+  const suppressEdgeRevealRef = useRef(false);
 
   // Stable token cell, created once per mount (refs persist across re-renders).
   // `.current` is null until the mint bootstrap seeds it; the protection
@@ -585,21 +590,61 @@ export function CoursePlayer({
   const seekFlashKeyRef = useRef(0);
   const seekFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Desktop accumulation (parity with the touch edge-seek burst). Repeated
+  // same-direction skips from the Back/Forward buttons or keyboard ←/→ make the
+  // flash climb 5 / 10 / 15…, matching what the touch path already shows. The
+  // touch path supplies its own running total via `displayTotal` and is left
+  // untouched; these refs only drive the desktop (no-displayTotal) callers.
+  //   seekAccumRef    — running magnitude shown in the flash.
+  //   seekAccumDirRef — direction of the active run (−1 back, +1 forward, 0 none),
+  //                     so an opposite-direction press restarts at one step.
+  // The run resets whenever the flash fades (the clear timer below), so a press
+  // after the splash is gone starts fresh at a single step.
+  const seekAccumRef = useRef(0);
+  const seekAccumDirRef = useRef<-1 | 0 | 1>(0);
+
   const seekByWithFlash = useCallback(
-    (seconds: number) => {
+    (seconds: number, displayTotal?: number) => {
       controls.seekBy(seconds);
       // Gate closed → controls.seekBy is a no-op, so suppress the flash too.
       if (!canPlay) return;
+
+      // Display magnitude. Touch bursts pass their own accumulated total. Desktop
+      // callers (keyboard, ControlBar) omit it: accumulate here while a flash is
+      // still on screen (seekFlashTimerRef pending) and the direction is unchanged
+      // — read BEFORE the clearTimeout below so "still visible" reflects the
+      // PREVIOUS press, not this one. A direction flip or a faded flash restarts
+      // at one step.
+      let shownSeconds: number;
+      if (displayTotal !== undefined) {
+        shownSeconds = displayTotal;
+        // Keep the desktop accumulator out of the way of the touch path.
+        seekAccumRef.current = 0;
+        seekAccumDirRef.current = 0;
+      } else {
+        const dir = seconds < 0 ? -1 : 1;
+        if (seekFlashTimerRef.current !== null && dir === seekAccumDirRef.current) {
+          seekAccumRef.current += Math.abs(seconds);
+        } else {
+          seekAccumRef.current = Math.abs(seconds);
+        }
+        seekAccumDirRef.current = dir;
+        shownSeconds = seekAccumRef.current;
+      }
+
       seekFlashKeyRef.current += 1;
       setSeekFlash({
         dir: seconds < 0 ? "back" : "forward",
-        seconds: Math.abs(seconds),
+        seconds: shownSeconds,
         key: seekFlashKeyRef.current,
       });
       if (seekFlashTimerRef.current !== null) clearTimeout(seekFlashTimerRef.current);
       seekFlashTimerRef.current = setTimeout(() => {
         setSeekFlash(null);
         seekFlashTimerRef.current = null;
+        // Run ended with the splash — next press starts fresh at one step.
+        seekAccumRef.current = 0;
+        seekAccumDirRef.current = 0;
       }, SEEK_FLASH_DURATION_MS);
     },
     [controls, canPlay],
@@ -725,6 +770,9 @@ export function CoursePlayer({
   // ---------------------------------------------------------------------------
 
   const handlePointerActivity = useCallback(() => {
+    // Suppress the reveal while a touch edge-seek burst is armed: a rapid edge
+    // tap-train should seek without the control bar flickering up each tap.
+    if (suppressEdgeRevealRef.current) return;
     resetHideTimer();
   }, [resetHideTimer]);
 
@@ -736,6 +784,10 @@ export function CoursePlayer({
     (e: React.PointerEvent<HTMLDivElement>) => {
       swallowRevealClickRef.current =
         e.pointerType === "touch" && !barVisibleRef.current;
+      // CenterControls sets suppressEdgeRevealRef synchronously on its own
+      // (earlier-bubbling) pointerdown handler, so it is already current here:
+      // skip the reveal while an edge-seek burst owns the gesture.
+      if (suppressEdgeRevealRef.current) return;
       resetHideTimer();
     },
     [resetHideTimer],
@@ -1422,8 +1474,12 @@ export function CoursePlayer({
 
         {/* Center click-layer — z-15 (between watermark z-10 and control bar
             z-20). Owns click-to-toggle, the persistent center play button, the
-            action/seek flash, desktop double-click fullscreen, and touch
-            reveal-first + edge double-tap seek. Inert unless centerActive. */}
+            action/seek flash, and desktop double-click fullscreen. On touch it
+            runs the YouTube-style edge gesture: a double-tap arms a seek, then
+            each further edge tap within the sustain window repeats the seek and
+            ACCUMULATES the magnitude shown in the flash (5 / 10 / 15…). While a
+            burst is armed it drives onRevealSuppressChange so the container does
+            not pop the control bar up between taps. Inert unless centerActive. */}
         <CenterControls
           active={centerActive}
           isPlaying={state.isPlaying}
@@ -1435,6 +1491,10 @@ export function CoursePlayer({
           onSeekBy={seekByWithFlash}
           skipSeconds={skipSeconds}
           onFullscreen={fullscreen.toggle}
+          onSetControlsVisible={(v) => (v ? resetHideTimer() : hideControlsNow())}
+          onRevealSuppressChange={(s) => {
+            suppressEdgeRevealRef.current = s;
+          }}
         />
 
         {/* Seek flash — z-15, decorative, pointer-events-none. Pulsed by

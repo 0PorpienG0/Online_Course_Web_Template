@@ -3,15 +3,17 @@
 // Lane D — CenterControls component tests.
 //
 // Covers the in-frame click/tap interaction layer (a pure gesture layer — the
-// ±5s seek confirmation flash now lives in <SeekFlash>, see seek-flash.test.tsx):
+// ±Ns seek confirmation flash lives in <SeekFlash>, see seek-flash.test.tsx):
 //   CC1 — inert gate (active=false renders nothing).
 //   CC2 — persistent center button: ▶ while paused; ⏸ while playing on touch
 //         (only with the bar visible); nothing while playing on desktop.
 //   CC3 — desktop single-click toggles immediately (optimistic, no wait).
 //   CC4 — desktop double-click → fullscreen with net-zero play change.
-//   CC5 — touch body-tap toggles the chrome (never play): visible→hide,
-//         hidden→reveal (handled by the parent, so no-op here).
-//   CC6 — touch edge double-tap → seek ∓5s; center double-tap → nothing.
+//   CC5 — touch body-tap toggles chrome: center=onToggleControls, edge=onSetControlsVisible.
+//         Detection moved to pointerup; onRevealSuppressChange gating wired in.
+//   CC6 — touch edge gesture: YouTube-style activate-then-repeat + accumulate.
+//         Phase machine: idle→pending (tap-1) →armed (tap-2) →burst (tap-3+).
+//   CC7 — scrubbing suppresses the center play button.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, act, fireEvent } from "@testing-library/react";
@@ -32,17 +34,50 @@ function makeProps(over: Partial<React.ComponentProps<typeof CenterControls>> = 
     onSeekBy: vi.fn(),
     skipSeconds: 10,
     onFullscreen: vi.fn(),
+    onSetControlsVisible: vi.fn(),
+    onRevealSuppressChange: vi.fn(),
     ...over,
   };
 }
 
-/** Fire a pointerdown (sets pointerType/zone) followed by a click. */
+/**
+ * Fire a pointerdown then a click — for DESKTOP (mouse/pen) tests only.
+ * The new touch path is pointerup-based; do NOT use this for touch tests.
+ */
 function tap(
   el: HTMLElement,
   { pointerType = "mouse", clientX = 0 }: { pointerType?: string; clientX?: number } = {},
 ) {
   fireEvent.pointerDown(el, { pointerType, clientX });
   fireEvent.click(el, { clientX });
+}
+
+/**
+ * Fire a pointerdown then a pointerup — for TOUCH tests.
+ * upX/upY default to the same position as the down (a clean tap, not a swipe).
+ */
+function tapUp(
+  el: HTMLElement,
+  {
+    pointerType = "touch",
+    clientX = 0,
+    clientY = 0,
+    upX,
+    upY,
+  }: {
+    pointerType?: string;
+    clientX?: number;
+    clientY?: number;
+    upX?: number;
+    upY?: number;
+  } = {},
+) {
+  fireEvent.pointerDown(el, { pointerType, clientX, clientY });
+  fireEvent.pointerUp(el, {
+    pointerType,
+    clientX: upX ?? clientX,
+    clientY: upY ?? clientY,
+  });
 }
 
 beforeEach(() => {
@@ -128,10 +163,10 @@ describe("CenterControls — persistent button (CC2)", () => {
 // ===========================================================================
 // CC7 — scrubbing suppresses the center play button
 //
-// While a scrub gesture is active the video pauses (pause-on-scrub), which flips
-// isPlaying to false and would normally pop the center ▶ up over the thumbnail
-// preview. The `scrubbing` prop suppresses it for the whole gesture, whether the
-// video was playing OR already paused when the bar was grabbed:
+// While a scrub gesture is active the video pauses (pause-on-scrub), which
+// flips isPlaying to false and would otherwise pop the center ▶ up over the
+// thumbnail preview. The `scrubbing` prop suppresses it for the whole gesture,
+// whether the video was playing OR already paused when the bar was grabbed:
 //   showPlayButton = !isPlaying && !scrubbing
 // ===========================================================================
 describe("CenterControls — scrubbing suppresses center button (CC7)", () => {
@@ -200,88 +235,143 @@ describe("CenterControls — desktop double-click (CC4)", () => {
 });
 
 // ===========================================================================
-// CC5 — touch body-tap toggles the chrome (never play)
+// CC5 — touch body-tap toggles chrome (rewritten for pointerup model)
+//
+// Detection moves from `click` to `pointerup`. The onClick handler is a no-op
+// for touch. Two separate paths:
+//   • Center zone: calls onToggleControls() (hide if visible) or no-op (show
+//     is handled by the parent's unrestricted reveal-on-pointerdown).
+//   • Edge zone: calls onSetControlsVisible() for the optimistic tap-1 toggle.
+//     The YouTube-style repeat/accumulate contract is in CC6.
 // ===========================================================================
 describe("CenterControls — touch tap toggles chrome (CC5)", () => {
-  it("tap with the bar visible hides the chrome and never toggles play", () => {
+  it("center tap with bar visible hides chrome (onToggleControls) and never seeks", () => {
     const onTogglePlay = vi.fn();
     const onToggleControls = vi.fn();
+    const onSeekBy = vi.fn();
     render(
       <CenterControls
-        {...makeProps({ onTogglePlay, onToggleControls, controlsVisible: true })}
+        {...makeProps({
+          onTogglePlay,
+          onToggleControls,
+          onSeekBy,
+          controlsVisible: true,
+        })}
       />,
     );
     const layer = screen.getByTestId("center-controls");
-
-    tap(layer, { pointerType: "touch" });
-    act(() => {
-      vi.advanceTimersByTime(250);
-    });
+    // clientX=0 in zero-width jsdom rect → frac=0.5 → center zone.
+    tapUp(layer, { pointerType: "touch", clientX: 0 });
     expect(onToggleControls).toHaveBeenCalledTimes(1);
     expect(onTogglePlay).not.toHaveBeenCalled();
+    expect(onSeekBy).not.toHaveBeenCalled();
   });
 
-  it("a centre tap toggles the chrome IMMEDIATELY (no 250ms wait)", () => {
+  it("center tap toggles chrome IMMEDIATELY on pointerup (no timer wait)", () => {
     const onToggleControls = vi.fn();
     render(
       <CenterControls {...makeProps({ onToggleControls, controlsVisible: true })} />,
     );
     const layer = screen.getByTestId("center-controls");
-    // Default zero-width rect → clientX 0 lands in the centre zone.
-    tap(layer, { pointerType: "touch", clientX: 0 });
-    // Fires synchronously, before any timer elapses.
+    // Fire pointerdown + pointerup — action must fire synchronously, before any timer.
+    tapUp(layer, { pointerType: "touch", clientX: 0 });
     expect(onToggleControls).toHaveBeenCalledTimes(1);
   });
 
-  it("an edge tap toggles the chrome IMMEDIATELY (optimistic, no 250ms wait)", () => {
+  it("center tap with bar hidden is a no-op here (parent reveal owns it)", () => {
     const onToggleControls = vi.fn();
+    const onTogglePlay = vi.fn();
     render(
-      <CenterControls {...makeProps({ onToggleControls, controlsVisible: true })} />,
+      <CenterControls
+        {...makeProps({ onToggleControls, onTogglePlay, controlsVisible: false })}
+      />,
+    );
+    const layer = screen.getByTestId("center-controls");
+    tapUp(layer, { pointerType: "touch", clientX: 0 });
+    act(() => vi.advanceTimersByTime(300));
+    expect(onToggleControls).not.toHaveBeenCalled();
+    expect(onTogglePlay).not.toHaveBeenCalled();
+  });
+
+  it("center tap fires onRevealSuppressChange(false) in pointerdown", () => {
+    const onRevealSuppressChange = vi.fn();
+    render(<CenterControls {...makeProps({ onRevealSuppressChange })} />);
+    const layer = screen.getByTestId("center-controls");
+    // Only pointerdown is needed to observe the synchronous suppress call.
+    fireEvent.pointerDown(layer, { pointerType: "touch", clientX: 0 });
+    expect(onRevealSuppressChange).toHaveBeenCalledWith(false);
+  });
+
+  it("edge tap-1 fires onSetControlsVisible(!controlsVisible) immediately on pointerup", () => {
+    const onSetControlsVisible = vi.fn();
+    render(
+      <CenterControls
+        {...makeProps({ onSetControlsVisible, controlsVisible: true })}
+      />,
     );
     const layer = screen.getByTestId("center-controls");
     vi.spyOn(layer, "getBoundingClientRect").mockReturnValue({
       left: 0, width: 1000, top: 0, right: 1000, bottom: 0, height: 0, x: 0, y: 0,
       toJSON: () => ({}),
     } as DOMRect);
-
-    tap(layer, { pointerType: "touch", clientX: 50 }); // 5% → left edge
-    // Optimistic: the toggle fires now, before the seek-disambiguation window.
-    expect(onToggleControls).toHaveBeenCalledTimes(1);
-    // Letting the window elapse with no second tap does not toggle again.
-    act(() => {
-      vi.advanceTimersByTime(250);
-    });
-    expect(onToggleControls).toHaveBeenCalledTimes(1);
+    tapUp(layer, { pointerType: "touch", clientX: 50 }); // 5% → left edge, tap-1
+    // Optimistic toggle fires synchronously in pointerup, before any timer.
+    expect(onSetControlsVisible).toHaveBeenCalledWith(false); // was true → now false
   });
 
-  it("tap with the bar hidden is a no-op here (the parent's reveal owns it)", () => {
-    const onTogglePlay = vi.fn();
-    const onToggleControls = vi.fn();
-    render(
-      <CenterControls
-        {...makeProps({ onTogglePlay, onToggleControls, controlsVisible: false })}
-      />,
-    );
+  it("edge pointerdown fires onRevealSuppressChange(true)", () => {
+    const onRevealSuppressChange = vi.fn();
+    render(<CenterControls {...makeProps({ onRevealSuppressChange })} />);
     const layer = screen.getByTestId("center-controls");
+    vi.spyOn(layer, "getBoundingClientRect").mockReturnValue({
+      left: 0, width: 1000, top: 0, right: 1000, bottom: 0, height: 0, x: 0, y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+    fireEvent.pointerDown(layer, { pointerType: "touch", clientX: 50 }); // left edge
+    expect(onRevealSuppressChange).toHaveBeenCalledWith(true);
+  });
 
-    tap(layer, { pointerType: "touch" });
-    act(() => {
-      vi.advanceTimersByTime(250);
-    });
-    expect(onToggleControls).not.toHaveBeenCalled();
-    expect(onTogglePlay).not.toHaveBeenCalled();
+  it("edge tap-1 never seeks even after the activation window elapses", () => {
+    const onSeekBy = vi.fn();
+    render(<CenterControls {...makeProps({ onSeekBy })} />);
+    const layer = screen.getByTestId("center-controls");
+    vi.spyOn(layer, "getBoundingClientRect").mockReturnValue({
+      left: 0, width: 1000, top: 0, right: 1000, bottom: 0, height: 0, x: 0, y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+    tapUp(layer, { pointerType: "touch", clientX: 50 }); // tap-1 only
+    act(() => vi.advanceTimersByTime(300)); // activation window expires
+    expect(onSeekBy).not.toHaveBeenCalled();
   });
 });
 
 // ===========================================================================
-// CC6 — touch edge double-tap seek
+// CC6 — touch edge gesture: YouTube-style activate-then-repeat + accumulate
+//
+// Phase machine:
+//   idle  → tap-1 pointerup on edge → "pending" (optimistic chrome toggle via
+//            onSetControlsVisible; activation window DOUBLE_CLICK_MS = 250ms).
+//   pending → tap-2 pointerup on edge within 250ms → "armed" (PROMOTE: revert
+//             chrome, fire seek). No-op if activation window expires (phase→idle).
+//   armed  → any subsequent edge tap within SEEK_SUSTAIN_MS = 600ms → seek again
+//             (accum accumulates). Sustain timer restarts. On expiry → idle.
+//
+// Net effects verified here:
+//   • Clean double-tap: chrome-neutral (tap-1 toggles, tap-2 reverts). One seek.
+//   • 3rd/4th/… tap within 600ms: immediate seek with climbing displayTotal.
+//   • Opposite-edge tap while armed: seek other way, accum resets to skip.
+//   • >600ms gap: disarm; next edge tap is a fresh tap-1 (chrome toggle, no seek).
+//   • Swipe (>10px) never seeks; does not break an active burst.
+//   • onRevealSuppressChange(true) on edge pointerdown; (false) on disarm.
 // ===========================================================================
-describe("CenterControls — touch edge double-tap seek (CC6)", () => {
-  function renderWithWidth(skipSeconds = 10) {
-    const onSeekBy = vi.fn();
-    render(<CenterControls {...makeProps({ onSeekBy, skipSeconds })} />);
+describe("CenterControls — touch edge gesture (CC6)", () => {
+  /** Render with a 1000px-wide mock rect so zone math resolves correctly. */
+  function renderWithWidth(
+    over: Partial<React.ComponentProps<typeof CenterControls>> = {},
+  ) {
+    const props = makeProps({ skipSeconds: 10, ...over });
+    render(<CenterControls {...props} />);
     const layer = screen.getByTestId("center-controls");
-    // jsdom returns a zero-rect; stub a real width so zone math works.
     vi.spyOn(layer, "getBoundingClientRect").mockReturnValue({
       left: 0,
       width: 1000,
@@ -293,38 +383,232 @@ describe("CenterControls — touch edge double-tap seek (CC6)", () => {
       y: 0,
       toJSON: () => ({}),
     } as DOMRect);
-    return { layer, onSeekBy };
+    return { layer, props };
   }
 
-  it("double-tap on the left edge seeks back by skipSeconds", () => {
-    const { layer, onSeekBy } = renderWithWidth();
-    tap(layer, { pointerType: "touch", clientX: 100 }); // 10% → left
-    tap(layer, { pointerType: "touch", clientX: 100 });
-    act(() => vi.advanceTimersByTime(300));
-    expect(onSeekBy).toHaveBeenCalledWith(-10);
+  // -------------------------------------------------------------------------
+  // Basic double-tap activation
+  // -------------------------------------------------------------------------
+
+  it("double-tap on the left edge fires onSeekBy(-skip, skip) on tap-2", () => {
+    const onSeekBy = vi.fn();
+    const { layer } = renderWithWidth({ onSeekBy });
+    tapUp(layer, { clientX: 100 }); // 10% → left, tap-1 (idle→pending)
+    act(() => vi.advanceTimersByTime(100)); // still within 250ms window
+    tapUp(layer, { clientX: 100 }); // tap-2 (pending→armed)
+    expect(onSeekBy).toHaveBeenCalledTimes(1);
+    expect(onSeekBy).toHaveBeenCalledWith(-10, 10);
   });
 
-  it("double-tap on the right edge seeks forward by skipSeconds", () => {
-    const { layer, onSeekBy } = renderWithWidth();
-    tap(layer, { pointerType: "touch", clientX: 900 }); // 90% → right
-    tap(layer, { pointerType: "touch", clientX: 900 });
-    act(() => vi.advanceTimersByTime(300));
-    expect(onSeekBy).toHaveBeenCalledWith(10);
+  it("double-tap on the right edge fires onSeekBy(+skip, skip)", () => {
+    const onSeekBy = vi.fn();
+    const { layer } = renderWithWidth({ onSeekBy });
+    tapUp(layer, { clientX: 900 }); // 90% → right, tap-1
+    tapUp(layer, { clientX: 900 }); // tap-2
+    expect(onSeekBy).toHaveBeenCalledTimes(1);
+    expect(onSeekBy).toHaveBeenCalledWith(10, 10);
   });
 
   it("uses the configured skipSeconds for the edge double-tap magnitude", () => {
-    const { layer, onSeekBy } = renderWithWidth(30);
-    tap(layer, { pointerType: "touch", clientX: 900 }); // 90% → right
-    tap(layer, { pointerType: "touch", clientX: 900 });
-    act(() => vi.advanceTimersByTime(300));
-    expect(onSeekBy).toHaveBeenCalledWith(30);
+    const onSeekBy = vi.fn();
+    const { layer } = renderWithWidth({ onSeekBy, skipSeconds: 30 });
+    tapUp(layer, { clientX: 900 });
+    tapUp(layer, { clientX: 900 });
+    expect(onSeekBy).toHaveBeenCalledWith(30, 30);
   });
 
-  it("double-tap in the center does not seek", () => {
-    const { layer, onSeekBy } = renderWithWidth();
-    tap(layer, { pointerType: "touch", clientX: 500 }); // 50% → center
-    tap(layer, { pointerType: "touch", clientX: 500 });
+  it("double-tap is chrome-neutral: tap-1 toggles, tap-2 reverts to gestureStartVisible", () => {
+    const onSetControlsVisible = vi.fn();
+    const { layer } = renderWithWidth({ onSetControlsVisible, controlsVisible: true });
+    tapUp(layer, { clientX: 100 }); // tap-1: phase=idle→pending, set(false)
+    tapUp(layer, { clientX: 100 }); // tap-2: phase=pending→armed, set(true) revert
+    // Two calls: [false (tap-1 optimistic), true (tap-2 revert)] — net zero.
+    expect(onSetControlsVisible).toHaveBeenCalledTimes(2);
+    expect(onSetControlsVisible).toHaveBeenNthCalledWith(1, false);
+    expect(onSetControlsVisible).toHaveBeenNthCalledWith(2, true);
+  });
+
+  it("double-tap does NOT call onToggleControls (chrome managed via onSetControlsVisible)", () => {
+    const onToggleControls = vi.fn();
+    const { layer } = renderWithWidth({ onToggleControls });
+    tapUp(layer, { clientX: 900 });
+    tapUp(layer, { clientX: 900 });
+    expect(onToggleControls).not.toHaveBeenCalled();
+  });
+
+  // -------------------------------------------------------------------------
+  // Burst accumulation (3rd, 4th tap)
+  // -------------------------------------------------------------------------
+
+  it("third edge tap within 600ms seeks again with displayTotal = 2 * skip", () => {
+    const onSeekBy = vi.fn();
+    const { layer } = renderWithWidth({ onSeekBy });
+    tapUp(layer, { clientX: 900 }); // tap-1 → pending
+    tapUp(layer, { clientX: 900 }); // tap-2 → armed, onSeekBy(10, 10)
+    act(() => vi.advanceTimersByTime(300)); // within sustain window
+    tapUp(layer, { clientX: 900 }); // tap-3 → burst, onSeekBy(10, 20)
+    expect(onSeekBy).toHaveBeenCalledTimes(2);
+    expect(onSeekBy).toHaveBeenNthCalledWith(2, 10, 20);
+  });
+
+  it("fourth edge tap within 600ms seeks with displayTotal = 3 * skip", () => {
+    const onSeekBy = vi.fn();
+    const { layer } = renderWithWidth({ onSeekBy });
+    tapUp(layer, { clientX: 900 }); // tap-1 → pending
+    tapUp(layer, { clientX: 900 }); // tap-2 → armed, onSeekBy(10, 10)
+    act(() => vi.advanceTimersByTime(200));
+    tapUp(layer, { clientX: 900 }); // tap-3, onSeekBy(10, 20)
+    act(() => vi.advanceTimersByTime(200));
+    tapUp(layer, { clientX: 900 }); // tap-4, onSeekBy(10, 30)
+    expect(onSeekBy).toHaveBeenCalledTimes(3);
+    expect(onSeekBy).toHaveBeenNthCalledWith(3, 10, 30);
+  });
+
+  it("burst taps do not change chrome (no onSetControlsVisible after PROMOTE)", () => {
+    const onSetControlsVisible = vi.fn();
+    const { layer } = renderWithWidth({ onSetControlsVisible, controlsVisible: true });
+    tapUp(layer, { clientX: 900 }); // tap-1: set(false)
+    tapUp(layer, { clientX: 900 }); // tap-2 PROMOTE: set(true)
+    const callCount = onSetControlsVisible.mock.calls.length; // should be 2
+    act(() => vi.advanceTimersByTime(200));
+    tapUp(layer, { clientX: 900 }); // tap-3 (armed): seek, no chrome change
+    expect(onSetControlsVisible).toHaveBeenCalledTimes(callCount); // unchanged
+  });
+
+  // -------------------------------------------------------------------------
+  // Opposite-edge direction switch
+  // -------------------------------------------------------------------------
+
+  it("opposite-edge tap while armed seeks other direction with displayTotal reset to skip", () => {
+    const onSeekBy = vi.fn();
+    const { layer } = renderWithWidth({ onSeekBy });
+    tapUp(layer, { clientX: 900 }); // tap-1 right → pending
+    tapUp(layer, { clientX: 900 }); // tap-2 right → armed, onSeekBy(10, 10)
+    act(() => vi.advanceTimersByTime(200)); // within sustain window
+    tapUp(layer, { clientX: 100 }); // tap-3 LEFT (opposite) → onSeekBy(-10, 10)
+    expect(onSeekBy).toHaveBeenCalledTimes(2);
+    expect(onSeekBy).toHaveBeenNthCalledWith(2, -10, 10);
+  });
+
+  it("continuing in the same direction after an opposite-edge switch uses new accum", () => {
+    const onSeekBy = vi.fn();
+    const { layer } = renderWithWidth({ onSeekBy });
+    tapUp(layer, { clientX: 900 }); // tap-1 right → pending
+    tapUp(layer, { clientX: 900 }); // tap-2 right → armed, onSeekBy(10, 10)
+    act(() => vi.advanceTimersByTime(200));
+    tapUp(layer, { clientX: 100 }); // tap-3 LEFT switch, onSeekBy(-10, 10) — accum resets to 10
+    act(() => vi.advanceTimersByTime(200));
+    tapUp(layer, { clientX: 100 }); // tap-4 LEFT same, accum=20, onSeekBy(-10, 20)
+    expect(onSeekBy).toHaveBeenNthCalledWith(3, -10, 20);
+  });
+
+  // -------------------------------------------------------------------------
+  // Sustain window expiry (disarm)
+  // -------------------------------------------------------------------------
+
+  it("sustain window expiry disarms: next edge tap is a fresh tap-1 (no immediate seek)", () => {
+    const onSeekBy = vi.fn();
+    const { layer } = renderWithWidth({ onSeekBy });
+    tapUp(layer, { clientX: 900 }); // tap-1 → pending
+    tapUp(layer, { clientX: 900 }); // tap-2 → armed, onSeekBy(10, 10)
+    act(() => vi.advanceTimersByTime(700)); // >600ms → disarm
+    tapUp(layer, { clientX: 900 }); // fresh tap-1 → pending (no seek yet)
+    expect(onSeekBy).toHaveBeenCalledTimes(1); // only tap-2's seek
+  });
+
+  it("sustain expiry fires onRevealSuppressChange(false)", () => {
+    const onRevealSuppressChange = vi.fn();
+    const { layer } = renderWithWidth({ onRevealSuppressChange });
+    tapUp(layer, { clientX: 900 }); // tap-1 → pending
+    tapUp(layer, { clientX: 900 }); // tap-2 → armed
+    onRevealSuppressChange.mockClear();
+    act(() => vi.advanceTimersByTime(700)); // sustain expires → disarm
+    expect(onRevealSuppressChange).toHaveBeenCalledWith(false);
+  });
+
+  // -------------------------------------------------------------------------
+  // Activation window expiry (lone tap-1, no tap-2)
+  // -------------------------------------------------------------------------
+
+  it("lone edge tap (no tap-2 within 250ms) leaves chrome-toggled but never seeks", () => {
+    const onSeekBy = vi.fn();
+    const onSetControlsVisible = vi.fn();
+    const { layer } = renderWithWidth({ onSeekBy, onSetControlsVisible, controlsVisible: true });
+    tapUp(layer, { clientX: 900 }); // tap-1
+    expect(onSetControlsVisible).toHaveBeenCalledWith(false); // optimistic toggle
+    act(() => vi.advanceTimersByTime(300)); // activation window expires → idle
+    expect(onSeekBy).not.toHaveBeenCalled();
+    // Chrome toggle stays (no revert on lone-tap expiry).
+    expect(onSetControlsVisible).toHaveBeenCalledTimes(1);
+  });
+
+  // -------------------------------------------------------------------------
+  // Swipe guard (>10px movement)
+  // -------------------------------------------------------------------------
+
+  it("swipe (>10px horizontal move) is ignored and does not seek", () => {
+    const onSeekBy = vi.fn();
+    const { layer } = renderWithWidth({ onSeekBy });
+    tapUp(layer, { clientX: 900 }); // tap-1 → pending
+    tapUp(layer, { clientX: 900 }); // tap-2 → armed, onSeekBy(10, 10)
+    // Swipe: 20px move at the right edge → should be ignored entirely.
+    tapUp(layer, { clientX: 900, upX: 920 });
+    expect(onSeekBy).toHaveBeenCalledTimes(1); // only tap-2 seek
+  });
+
+  it("swipe does not break an active burst (next clean tap still seeks)", () => {
+    const onSeekBy = vi.fn();
+    const { layer } = renderWithWidth({ onSeekBy });
+    tapUp(layer, { clientX: 900 }); // tap-1 → pending
+    tapUp(layer, { clientX: 900 }); // tap-2 → armed
+    act(() => vi.advanceTimersByTime(200));
+    tapUp(layer, { clientX: 900, upX: 920 }); // swipe → ignored, burst survives
+    act(() => vi.advanceTimersByTime(200));
+    tapUp(layer, { clientX: 900 }); // clean tap-3 → onSeekBy(10, 20)
+    expect(onSeekBy).toHaveBeenCalledTimes(2);
+    expect(onSeekBy).toHaveBeenNthCalledWith(2, 10, 20);
+  });
+
+  // -------------------------------------------------------------------------
+  // Center tap during a burst (disarms the burst)
+  // -------------------------------------------------------------------------
+
+  it("center tap while armed disarms the burst and calls onRevealSuppressChange(false)", () => {
+    const onSeekBy = vi.fn();
+    const onRevealSuppressChange = vi.fn();
+    const { layer } = renderWithWidth({ onSeekBy, onRevealSuppressChange });
+    tapUp(layer, { clientX: 900 }); // tap-1 → pending
+    tapUp(layer, { clientX: 900 }); // tap-2 → armed
+    onRevealSuppressChange.mockClear();
+    // Center tap: clientX=500 in 1000px-wide rect → 50% → center.
+    tapUp(layer, { clientX: 500 }); // disarm
+    expect(onRevealSuppressChange).toHaveBeenCalledWith(false);
+    // Subsequent edge double-tap is a fresh gesture from idle.
+    tapUp(layer, { clientX: 900 }); // fresh tap-1 → pending (no seek)
+    expect(onSeekBy).toHaveBeenCalledTimes(1); // only tap-2's seek
+  });
+
+  // -------------------------------------------------------------------------
+  // Center zone: double-tap never seeks
+  // -------------------------------------------------------------------------
+
+  it("double-tap in the center zone does not seek", () => {
+    const onSeekBy = vi.fn();
+    const { layer } = renderWithWidth({ onSeekBy });
+    tapUp(layer, { clientX: 500 }); // center (50%)
+    tapUp(layer, { clientX: 500 });
     act(() => vi.advanceTimersByTime(300));
     expect(onSeekBy).not.toHaveBeenCalled();
+  });
+
+  // -------------------------------------------------------------------------
+  // onRevealSuppressChange wiring
+  // -------------------------------------------------------------------------
+
+  it("onRevealSuppressChange(true) fired synchronously on each edge pointerdown", () => {
+    const onRevealSuppressChange = vi.fn();
+    const { layer } = renderWithWidth({ onRevealSuppressChange });
+    fireEvent.pointerDown(layer, { pointerType: "touch", clientX: 900 }); // right edge
+    expect(onRevealSuppressChange).toHaveBeenCalledWith(true);
   });
 });

@@ -1463,3 +1463,284 @@ describe("CoursePlayer — narrow-viewport breakpoint is 640px (CP20)", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });
+
+// ===========================================================================
+// CP21 — Touch edge-seek burst wiring (course-player ↔ CenterControls)
+//
+// CenterControls owns the YouTube-style edge gesture; its own unit tests prove
+// the phase machine. This section verifies the PARENT wiring:
+//   (1) the accumulated burst magnitude flows through seekByWithFlash so the
+//       seek-flash number CLIMBS across a tap-train (10 → 20 → 30);
+//   (2) an armed burst drives onRevealSuppressChange so the container's
+//       reveal-on-pointer-activity does NOT pop the control bar up between taps;
+//   (3) a keyboard/ControlBar seek still flashes the plain single-step
+//       magnitude (the optional displayTotal arg is only supplied by the burst).
+// ===========================================================================
+
+describe("CoursePlayer — touch edge-seek burst wiring (CP21)", () => {
+  /** Mock the center-controls layer to a 1000px-wide rect so edge zones resolve
+   *  (jsdom rects are zero-width → frac defaults to centre otherwise). */
+  function mockEdgeZones() {
+    const layer = screen.getByTestId("center-controls");
+    vi.spyOn(layer, "getBoundingClientRect").mockReturnValue({
+      left: 0, width: 1000, top: 0, right: 1000, bottom: 0, height: 0, x: 0, y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+    return layer;
+  }
+
+  /** Fire a clean touch tap (pointerdown + pointerup, no movement). */
+  function edgeTap(layer: HTMLElement, clientX: number) {
+    fireEvent.pointerDown(layer, { pointerType: "touch", clientX, clientY: 0 });
+    fireEvent.pointerUp(layer, { pointerType: "touch", clientX, clientY: 0 });
+  }
+
+  it("repeated edge taps make the seek-flash magnitude CLIMB (accumulate)", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const layer = mockEdgeZones();
+
+    // Double-tap the right edge → arms the gesture and fires the first seek.
+    await act(async () => {
+      edgeTap(layer, 900); // tap-1 → pending
+      edgeTap(layer, 900); // tap-2 → armed, seek (+10), displayTotal 10
+    });
+    expect(screen.getByTestId("player-flash")).toHaveAttribute(
+      "data-flash",
+      "seek-forward",
+    );
+    expect(screen.getByTestId("player-flash").textContent).toContain("10");
+
+    // Third tap (fired immediately, well within the real-time sustain window) →
+    // seek again, total climbs to 20.
+    await act(async () => {
+      edgeTap(layer, 900);
+    });
+    expect(screen.getByTestId("player-flash").textContent).toContain("20");
+
+    // Fourth tap → 30. The single-step magnitude (10) is unchanged; only the
+    // displayed running total grows.
+    await act(async () => {
+      edgeTap(layer, 900);
+    });
+    expect(screen.getByTestId("player-flash").textContent).toContain("30");
+  });
+
+  it("an armed edge burst does NOT reveal the control bar (reveal suppressed)", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    // Hide the bar first (mouse-leave) so a reveal would be observable.
+    await act(async () => {
+      fireEvent.pointerLeave(container, { pointerType: "mouse" });
+    });
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+
+    const layer = mockEdgeZones();
+
+    // Double-tap arms the gesture. tap-1 optimistically toggles the (hidden) bar
+    // visible; tap-2 PROMOTE reverts it to the captured pre-gesture state
+    // (hidden) — net chrome-neutral.
+    await act(async () => {
+      edgeTap(layer, 900); // tap-1
+      edgeTap(layer, 900); // tap-2 PROMOTE → reverts to hidden
+    });
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+
+    // A third, armed-phase tap seeks again. Its pointerdown would normally
+    // reveal the bar (reveal-on-pointer-activity), but the burst suppresses it.
+    await act(async () => {
+      edgeTap(layer, 900);
+    });
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+    // …and the burst really did seek (flash total reached 20).
+    expect(screen.getByTestId("player-flash").textContent).toContain("20");
+  });
+
+  it("a keyboard seek flashes the plain single-step magnitude (regression guard)", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    // Keyboard callers pass ONE arg → displayTotal undefined → flash shows the
+    // single step (10), never an accumulated burst total.
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowRight" });
+    });
+    expect(screen.getByTestId("player-flash")).toHaveAttribute(
+      "data-flash",
+      "seek-forward",
+    );
+    expect(screen.getByTestId("player-flash").textContent).toContain("10");
+  });
+});
+
+// ===========================================================================
+// CP22 — Desktop seek-flash accumulation (button + keyboard parity with touch)
+//
+// The touch edge-seek burst (CP21) makes the flash climb 10 / 20 / 30 via its
+// own displayTotal. Desktop callers (Back/Forward buttons, keyboard ←/→) pass
+// NO displayTotal, so seekByWithFlash accumulates a running total itself while a
+// flash is still on screen and the direction is unchanged — same climb, reset on
+// a direction flip or once the splash fades. These tests use REAL timers (this
+// file's convention): back-to-back fireEvents elapse sub-millisecond, well
+// within the 500ms flash window, so the accumulator is still pending between
+// presses. The one fade-reset case waits past SEEK_FLASH_DURATION_MS for real.
+// ===========================================================================
+describe("CoursePlayer — desktop seek-flash accumulation (CP22)", () => {
+  /** Open the gate (bootstrap + status ok) and return the video's container. */
+  async function renderOpenGate(): Promise<HTMLElement> {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+    const video = document.querySelector("video");
+    return video!.parentElement as HTMLElement;
+  }
+
+  function flashText(): string {
+    return screen.getByTestId("player-flash").textContent ?? "";
+  }
+
+  it("repeated Forward-button clicks make the flash total CLIMB (10 → 20 → 30)", async () => {
+    await renderOpenGate();
+    const forward = screen.getByRole("button", { name: "Forward 10 seconds" });
+
+    await act(async () => {
+      fireEvent.click(forward);
+    });
+    expect(screen.getByTestId("player-flash")).toHaveAttribute(
+      "data-flash",
+      "seek-forward",
+    );
+    expect(flashText()).toContain("10");
+
+    await act(async () => {
+      fireEvent.click(forward);
+    });
+    expect(flashText()).toContain("20");
+
+    await act(async () => {
+      fireEvent.click(forward);
+    });
+    expect(flashText()).toContain("30");
+  });
+
+  it("keyboard ←/→ accumulates the same way as the buttons", async () => {
+    const container = await renderOpenGate();
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowRight" });
+    });
+    expect(flashText()).toContain("10");
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowRight" });
+    });
+    expect(flashText()).toContain("20");
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowRight" });
+    });
+    expect(flashText()).toContain("30");
+  });
+
+  it("buttons and keyboard share ONE running total (button then key keeps climbing)", async () => {
+    const container = await renderOpenGate();
+    const forward = screen.getByRole("button", { name: "Forward 10 seconds" });
+
+    await act(async () => {
+      fireEvent.click(forward); // 10 (button)
+    });
+    expect(flashText()).toContain("10");
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowRight" }); // 20 (keyboard, same run)
+    });
+    expect(flashText()).toContain("20");
+  });
+
+  it("an opposite-direction press resets the total to a single step in the new direction", async () => {
+    const container = await renderOpenGate();
+    const forward = screen.getByRole("button", { name: "Forward 10 seconds" });
+
+    await act(async () => {
+      fireEvent.click(forward); // 10 forward
+      fireEvent.click(forward); // 20 forward
+    });
+    expect(screen.getByTestId("player-flash")).toHaveAttribute(
+      "data-flash",
+      "seek-forward",
+    );
+    expect(flashText()).toContain("20");
+
+    // Flip direction within the same window → restart at one step (10), back.
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowLeft" });
+    });
+    expect(screen.getByTestId("player-flash")).toHaveAttribute(
+      "data-flash",
+      "seek-back",
+    );
+    expect(flashText()).toContain("10");
+  });
+
+  it("the total resets to a single step once the flash fades (>500ms)", async () => {
+    const container = await renderOpenGate();
+    const forward = screen.getByRole("button", { name: "Forward 10 seconds" });
+
+    await act(async () => {
+      fireEvent.click(forward); // 10
+      fireEvent.click(forward); // 20
+    });
+    expect(flashText()).toContain("20");
+
+    // Wait past the flash duration so the clear timer fires and resets the
+    // accumulator. The splash disappears.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    });
+    expect(screen.queryByTestId("player-flash")).toBeNull();
+
+    // A fresh press after the fade starts over at a single step, not 30.
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowRight" });
+    });
+    expect(flashText()).toContain("10");
+  });
+
+  it("does NOT accumulate or flash while the gate is closed (canPlay false)", async () => {
+    // Bootstrap succeeds but no "ok" status → canPlay stays false, seekBy is a
+    // no-op and the accumulator never advances.
+    await renderAndWaitForBootstrap();
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowRight" });
+      fireEvent.keyDown(container, { code: "ArrowRight" });
+    });
+    expect(screen.queryByTestId("player-flash")).toBeNull();
+  });
+});
