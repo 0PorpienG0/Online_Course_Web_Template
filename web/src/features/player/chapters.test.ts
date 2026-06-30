@@ -22,6 +22,8 @@ import {
   normalizeChapters,
   chapterIndexAt,
   SYNTHESIZED_FIRST_TITLE,
+  dbChaptersToProps,
+  type DbChapterRow,
 } from "./chapters";
 
 // ---------------------------------------------------------------------------
@@ -379,5 +381,54 @@ describe("chapterIndexAt — time past duration clamps to last chapter", () => {
 
   it("time well past duration clamps to last index", () => {
     expect(chapterIndexAt(chapters, 999)).toBe(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// dbChaptersToProps — 1:1 DB-row → Chapter mapping
+// ---------------------------------------------------------------------------
+
+describe("dbChaptersToProps — maps DB rows to Chapter shape", () => {
+  it("returns [] for an empty input array", () => {
+    expect(dbChaptersToProps([])).toEqual([]);
+  });
+
+  it("maps startSeconds -> start and preserves title for a single row", () => {
+    const rows: DbChapterRow[] = [{ startSeconds: 42, title: "Overview" }];
+    expect(dbChaptersToProps(rows)).toEqual([{ start: 42, title: "Overview" }]);
+  });
+
+  it("returns the same number of elements as the input array", () => {
+    const rows: DbChapterRow[] = [
+      { startSeconds: 0, title: "Intro" },
+      { startSeconds: 30, title: "Section A" },
+      { startSeconds: 90, title: "Section B" },
+    ];
+    expect(dbChaptersToProps(rows)).toHaveLength(3);
+  });
+
+  it("preserves input order exactly — does NOT sort (out-of-order rows stay out of order)", () => {
+    // Deliberately pass rows that are NOT sorted by startSeconds.
+    const rows: DbChapterRow[] = [
+      { startSeconds: 90, title: "Last" },
+      { startSeconds: 0, title: "First" },
+      { startSeconds: 45, title: "Middle" },
+    ];
+    const result = dbChaptersToProps(rows);
+
+    expect(result[0]).toEqual({ start: 90, title: "Last" });
+    expect(result[1]).toEqual({ start: 0, title: "First" });
+    expect(result[2]).toEqual({ start: 45, title: "Middle" });
+  });
+
+  it("does not mutate the input array", () => {
+    const rows: DbChapterRow[] = [
+      { startSeconds: 10, title: "A" },
+      { startSeconds: 20, title: "B" },
+    ];
+    const original = rows.map((r) => ({ ...r }));
+    dbChaptersToProps(rows);
+
+    expect(rows).toEqual(original);
   });
 });

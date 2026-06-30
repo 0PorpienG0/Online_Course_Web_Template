@@ -31,6 +31,26 @@ export interface NormalizedChapter {
 export const SYNTHESIZED_FIRST_TITLE = "Intro";
 
 // ---------------------------------------------------------------------------
+// dbChaptersToProps
+// ---------------------------------------------------------------------------
+
+/** A chapter row as projected from the DB (Prisma select). */
+export interface DbChapterRow {
+  startSeconds: number;
+  title: string;
+}
+
+/**
+ * Map DB chapter rows to the player's authored Chapter shape.
+ * Pure 1:1 mapping — startSeconds -> start. Order is preserved exactly as given
+ * (the DB query already orders by startSeconds asc; this function does NOT sort,
+ * dedupe, or filter — normalizeChapters handles all of that downstream).
+ */
+export function dbChaptersToProps(rows: DbChapterRow[]): Chapter[] {
+  return rows.map((r) => ({ start: r.startSeconds, title: r.title }));
+}
+
+// ---------------------------------------------------------------------------
 // normalizeChapters
 // ---------------------------------------------------------------------------
 

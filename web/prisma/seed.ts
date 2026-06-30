@@ -161,6 +161,29 @@ async function main() {
     },
   });
 
+  // Chapters for lesson 2 only (lesson 1 stays chapterless to demo the
+  // continuous-rail fallback). Fixed ids + upsert keep this idempotent.
+  const lesson2Chapters = [
+    { id: "seed-ch-l2-1", startSeconds: 0, title: "Introduction" },
+    { id: "seed-ch-l2-2", startSeconds: 150, title: "Core concept" },
+    { id: "seed-ch-l2-3", startSeconds: 420, title: "Worked example" },
+    { id: "seed-ch-l2-4", startSeconds: 780, title: "Hands-on walkthrough" },
+    { id: "seed-ch-l2-5", startSeconds: 1170, title: "Common pitfalls" },
+    { id: "seed-ch-l2-6", startSeconds: 1440, title: "Recap" },
+  ];
+  for (const ch of lesson2Chapters) {
+    await prisma.chapter.upsert({
+      where: { id: ch.id },
+      update: { startSeconds: ch.startSeconds, title: ch.title },
+      create: {
+        id: ch.id,
+        lessonId: "seed-node-lesson-2",
+        startSeconds: ch.startSeconds,
+        title: ch.title,
+      },
+    });
+  }
+
   // Filler courses get real lesson lists (so detail pages look stocked) but no
   // bunnyVideoId — nobody is enrolled in them, so "Start watching" lands on the
   // not-enrolled message rather than a player. Data only; no enrollments.
@@ -229,6 +252,7 @@ async function main() {
     courses: await prisma.course.count(),
     contentNodes: await prisma.contentNode.count(),
     enrollments: await prisma.enrollment.count(),
+    chapters: await prisma.chapter.count(),
   };
   console.log("Seed complete:", counts);
   if (BUNNY_DEMO_VIDEO_ID === "REPLACE_WITH_REAL_BUNNY_VIDEO_ID") {

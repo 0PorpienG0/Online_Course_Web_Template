@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { CoursePlayer } from "@/features/player/course-player";
+import { dbChaptersToProps } from "@/features/player/chapters";
 import { maskedSampleId } from "@/features/player/identity";
 import { SiteNav } from "@/features/marketing/site-nav";
 import { sessionGuard } from "@/features/auth/session-guard.server";
@@ -71,6 +72,10 @@ export default async function WatchPage({
       type: true,
       courseId: true,
       course: { select: { title: true, slug: true } },
+      chapters: {
+        orderBy: { startSeconds: "asc" },
+        select: { startSeconds: true, title: true },
+      },
     },
   });
   if (!lesson || lesson.type !== "lesson") notFound();
@@ -131,12 +136,7 @@ export default async function WatchPage({
         maskedId={maskedSampleId(guard.user.email)}
         seed={guard.session.id}
         initialPositionSeconds={resumeRow?.lastPositionSeconds ?? 0}
-        chapters={[
-          { start: 0, title: "Introduction" },
-          { start: 90, title: "Core concept" },
-          { start: 300, title: "Worked example" },
-          { start: 540, title: "Recap" },
-        ]}
+        chapters={dbChaptersToProps(lesson.chapters)}
       />
     </WatchShell>
   );
