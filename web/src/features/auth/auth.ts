@@ -13,38 +13,25 @@ import { nextCookies } from "better-auth/next-js";
 
 import { prisma } from "@/shared/db/client";
 
-import { sessionsToRevoke } from "./single-session";
-
 // B1 — Better Auth on Prisma/Postgres: email + password signup / login / logout.
 // Password reset is deferred to Phase 3/4 (no mailer in Phase 1), so email
 // verification is off. Secret + base URL come from BETTER_AUTH_SECRET /
 // BETTER_AUTH_URL (see .env.example).
 //
-// B2 — single active session. The `session.create.after` hook deletes the
-// user's other session rows the moment a new one is created, so a second device
-// is revoked within ~1 heartbeat. The schema has no `revoked` flag (see
-// single-session.ts), so revoke == delete; sessionGuard then 401s the dead row.
+// B2 — single active session (REMOVED). The old `session.create.after` hook
+// force-deleted a user's other session rows on every new login, kicking a
+// second device within ~1 heartbeat. That device lock is gone: concurrency is
+// now enforced at the playback layer via the per-user `PlaybackLease`
+// concurrency-cap-of-1 (see lease-core.ts) — a second device gets `taken_over`
+// on mint/heartbeat instead of having its login session revoked. Logins are no
+// longer force-revoked across devices; a taken-over device keeps a valid
+// session. `sessionGuard` is unchanged and still 401s a genuinely
+// missing/expired/revoked session on its own.
 export const auth = betterAuth({
   database: prismaAdapter(prisma, { provider: "postgresql" }),
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: false,
-  },
-  databaseHooks: {
-    session: {
-      create: {
-        after: async (session) => {
-          const rows = await prisma.session.findMany({
-            where: { userId: session.userId },
-            select: { id: true, token: true },
-          });
-          const revoke = sessionsToRevoke(rows, session.token);
-          if (revoke.length > 0) {
-            await prisma.session.deleteMany({ where: { id: { in: revoke } } });
-          }
-        },
-      },
-    },
   },
   // Keeps Better Auth's Set-Cookie headers flowing through Next server actions /
   // route handlers. Must be last in the plugin chain.
