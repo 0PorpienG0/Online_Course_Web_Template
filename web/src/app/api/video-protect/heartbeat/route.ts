@@ -1,20 +1,34 @@
 // C3 — Heartbeat route: credits watch time and re-mints a Bunny CDN token.
 //
 // POST /api/video-protect/heartbeat
-// Body: { lessonId: string, paused?: boolean }
+// Body: { lessonId: string, paused?: boolean, playbackToken?: string, claim?: boolean }
 //
 // `paused: true` marks the final beat fired when the video pauses. It credits
 // the partial seconds since the last beat as usual, but resets lastBeatAt to
 // null so the next (resume) beat credits 0 — the idle pause gap is never
 // counted. See applyHeartbeat for the mechanics.
 //
-// Four outcomes ordered 401-before-credit, credit-before-cap (CC-1):
+// `playbackToken` / `claim` drive the concurrency-cap-of-1 lease check (see
+// lease-core.ts): `playbackToken` absent → probe beat, lease untouched;
+// `claim: true` (onPlay only) → always wins, upserts the lease; `claim: false`
+// (onVisible/interval/onPause/retry) → scoped renew, fails closed to
+// taken_over if another device has since claimed the lease.
+//
+// Outcomes ordered 401-before-credit, credit-before-cap (CC-1):
 //   401 { ok:false }                          — no/revoked session (no credit)
+//   403 { ok:false, reason:"unattested" }     — shell attestation seam (NO-OP,
+//                                               fail-open today — see attest.ts;
+//                                               currently unreachable)
 //   400 { ok:false, reason:"bad_request" }    — missing/invalid lessonId
 //   404 { ok:false, reason:"not_found" }      — lesson missing or no video
 //   403 { ok:false, reason:"none"|"expired" } — enrollment gate (no "capped" here
 //                                               — pre-cap is already 403 from authorize,
 //                                               post-cap is 200 per contract)
+//   200 { ok:false, reason:"taken_over" }     — another device claimed the
+//                                               playback lease (concurrency-cap-
+//                                               of-1); no credit, no mint (200 so
+//                                               the client reads the body, not
+//                                               misread as a network error)
 //   200 { ok:false, reason:"capped" }         — was already capped or just hit cap
 //                                               (200 so client reads the body,
 //                                               not misread as a network error)
@@ -22,11 +36,14 @@
 //   200 { ok:true, token, expires }           — success, fresh token
 
 import { sessionGuard } from "@/features/auth/session-guard.server";
+import { attestPlaybackContext } from "@/features/video-protect/attest";
 import { authorizeLesson } from "@/features/video-protect/authorize-lesson";
 import { applyHeartbeat } from "@/features/video-protect/heartbeat-core";
+import { applyLease } from "@/features/video-protect/lease-core";
 import {
   lessonStore,
   enrollmentStore,
+  leaseStore,
   mintToken,
 } from "@/features/video-protect/stores";
 import { prisma } from "@/shared/db/client";
@@ -38,9 +55,21 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ ok: false }, { status: 401 });
   }
 
-  // 2. Parse body.
+  // 2. Attest — no-op today (fail-open; native shells don't exist yet), but
+  // wired so the future real check is enforced automatically. See attest.ts.
+  const attest = await attestPlaybackContext(request);
+  if (!attest.ok) {
+    return Response.json(
+      { ok: false, reason: "unattested" },
+      { status: 403 },
+    );
+  }
+
+  // 3. Parse body.
   let lessonId: string;
   let paused = false;
+  let playbackToken: string | undefined;
+  let claim = false;
   try {
     const body = await request.json();
     if (!body || typeof body.lessonId !== "string") {
@@ -51,6 +80,10 @@ export async function POST(request: Request): Promise<Response> {
     }
     lessonId = body.lessonId;
     paused = body.paused === true;
+    // Absent playbackToken → probe beat; lease-core skips the lease entirely.
+    playbackToken =
+      typeof body.playbackToken === "string" ? body.playbackToken : undefined;
+    claim = body.claim === true;
   } catch {
     return Response.json(
       { ok: false, reason: "bad_request" },
@@ -58,7 +91,7 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  // 3. Authorize — resolves lesson → enrollment and checks access gate.
+  // 4. Authorize — resolves lesson → enrollment and checks access gate.
   const auth = await authorizeLesson(
     lessonStore,
     enrollmentStore,
@@ -79,7 +112,26 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ ok: false, reason: auth.reason }, { status: 403 });
   }
 
-  // 4. Credit: fetch lastBeatAt (not included in EnrollmentRow from authorize).
+  // 5. Lease — concurrency-cap-of-1. Runs AFTER authorize (no lease work for an
+  // unauthorized user) and BEFORE crediting (a taken_over beat must accrue zero
+  // watch time and get no fresh token).
+  const lease = await applyLease(
+    leaseStore,
+    guard.user.id,
+    playbackToken,
+    claim,
+    new Date(),
+  );
+  if (!lease.ok) {
+    // 200 so the client reads the JSON body (non-200 would look like a network
+    // error) — mirrors the "capped" branch below. No credit, no mint.
+    return Response.json(
+      { ok: false, reason: "taken_over" },
+      { status: 200 },
+    );
+  }
+
+  // 6. Credit: fetch lastBeatAt (not included in EnrollmentRow from authorize).
   const row = await prisma.enrollment.findUnique({
     where: { id: auth.enrollment.id },
     select: { lastBeatAt: true },
@@ -100,7 +152,7 @@ export async function POST(request: Request): Promise<Response> {
   // The seconds this beat adds (already clamped by applyHeartbeat).
   const credited = result.watchSecondsUsed - auth.enrollment.watchSecondsUsed;
 
-  // 5. Persist with an ATOMIC increment, not an absolute write. Concurrent beats
+  // 7. Persist with an ATOMIC increment, not an absolute write. Concurrent beats
   // on the same enrollment (the multi-device sharing case the cap defends
   // against) would otherwise read the same total and clobber each other's
   // credit — under-counting watch time and weakening the cap. Decide "capped"
@@ -118,7 +170,7 @@ export async function POST(request: Request): Promise<Response> {
     updated.watchCapSeconds !== null &&
     updated.watchSecondsUsed >= updated.watchCapSeconds;
 
-  // 6. Decide: just hit cap this beat → capped at 200, else mint fresh token.
+  // 8. Decide: just hit cap this beat → capped at 200, else mint fresh token.
   if (capped) {
     // Credited but now capped — enforce by refusing the re-mint.
     return Response.json({ ok: false, reason: "capped" }, { status: 200 });

@@ -39,6 +39,7 @@ model User {
   accounts      Account[]
   enrollments   Enrollment[]
   taughtCourses Course[]     @relation("TeacherCourses")
+  playbackLease PlaybackLease?
 
   @@map("user")
 }
@@ -173,7 +174,7 @@ model Chapter {
 
 // Per user+course live access state (CONTEXT §7). watchCapSeconds /
 // watchSecondsUsed / lastBeatAt drive the heartbeat watch-time cap; the
-// single-device lock guarantees one active playhead so one lastBeatAt suffices.
+// per-user PlaybackLease concurrency cap guarantees one active playhead so one lastBeatAt suffices.
 model Enrollment {
   id                  String    @id @default(cuid())
   userId              String
@@ -194,4 +195,12 @@ model Enrollment {
   @@index([userId])
   @@index([courseId])
   @@map("enrollment")
+}
+
+model PlaybackLease {
+  userId        String   @id
+  playbackToken String
+  lastSeenAt    DateTime            // display-only; written each heartbeat beat
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@map("playback_lease")
 }

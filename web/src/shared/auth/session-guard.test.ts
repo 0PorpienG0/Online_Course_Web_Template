@@ -6,8 +6,8 @@ import {
 } from "./session-guard";
 
 // B3/B4 (★★★) — sessionGuard. Validates the session row backing a request and
-// returns 401 when it is missing (revoked = the row was deleted by a newer
-// login, see single-session), expired, or absent. The player route and the
+// returns 401 when it is missing (revoked = the session row was deleted, e.g.
+// on logout), expired, or absent. The player route and the
 // heartbeat endpoint both gate on this. Pure decision logic over an injected
 // store so it tests offline; the Next request wrapper supplies the real token +
 // a Prisma-backed store.

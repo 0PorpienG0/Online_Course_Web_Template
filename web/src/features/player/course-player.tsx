@@ -49,6 +49,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { useRouter } from "next/navigation";
 import { Loader2, X } from "lucide-react";
 
 import { WatermarkOverlay } from "./watermark-overlay";
@@ -134,6 +135,9 @@ const STATUS_TERMINAL_MESSAGES: Partial<Record<ProtectionStatus, string>> = {
   loggedout: "You've been logged out",
   capped: "You've used up your watch time",
   ended: "Your access has ended",
+  // A4: another device claimed the single-playhead lease. The session itself
+  // stays valid (no logout) — this is purely a playback-layer takeover.
+  takenover: "Playback was taken over on another device",
 };
 
 // Standard rendition ladder Bunny encodes, as (vertical height, horizontal
@@ -444,6 +448,9 @@ export function CoursePlayer({
   initialPositionSeconds,
   chapters,
 }: CoursePlayerProps) {
+  // A4: navigate away from the takenover terminal dialog's OK button.
+  const router = useRouter();
+
   // --- Fail-closed state ---
   const [watermarkReady, setWatermarkReady] = useState(false);
   const [status, setStatus] = useState<ProtectionStatus>("idle");
@@ -528,6 +535,16 @@ export function CoursePlayer({
   const [activeQuality, setActiveQuality] = useState<number>(-1);
   // D3: nextLevel added — manual picks use nextLevel (no buffer flush).
   const hlsRef = useRef<{ currentLevel: number; nextLevel: number } | null>(null);
+  // A4: a SEPARATE ref holding the destroyable HLS handle (hlsRef above is
+  // narrowed to only currentLevel/nextLevel for the quality control, so it
+  // can't call .destroy()). The takenover effect below uses this ref to tear
+  // hls.js down without keeping playing audio behind the terminal dialog.
+  const hlsInstanceRef = useRef<{ destroy: () => void } | null>(null);
+  // Guards against double-destroy: the takenover effect and the bootstrap
+  // effect's own cleanup can both reach for the same instance. Reset to false
+  // whenever a new Hls instance is created; flipped true by whichever effect
+  // destroys it first.
+  const hlsDestroyedRef = useRef(false);
 
   // --- Auto-hide controls ---
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1132,6 +1149,8 @@ export function CoursePlayer({
       });
       hlsInstance = hls;
       hlsRef.current = hls;
+      hlsInstanceRef.current = hls;
+      hlsDestroyedRef.current = false;
 
       // Surface the manifest's renditions to the control bar's quality menu.
       // currentQuality stays the user's selection (-1 = Auto); we only read
@@ -1253,8 +1272,14 @@ export function CoursePlayer({
 
     return () => {
       cancelled = true;
-      hlsInstance?.destroy();
+      // A4: guard against double-destroy — the takenover effect below may
+      // have already destroyed this same instance via hlsInstanceRef.
+      if (!hlsDestroyedRef.current) {
+        hlsDestroyedRef.current = true;
+        hlsInstance?.destroy();
+      }
       hlsRef.current = null;
+      hlsInstanceRef.current = null;
       detachController?.();
       controllerInstance?.stop();
       if (saveTimerRef.current !== null) {
@@ -1263,6 +1288,23 @@ export function CoursePlayer({
       }
     };
   }, [lessonId]);
+
+  // ---------------------------------------------------------------------------
+  // A4 — Playback-lease takeover: pause + tear down HLS the moment another
+  // device claims the lease. The dialog is a hard stop; the video must not
+  // keep playing (audio) behind it. Session stays valid — no logout, no
+  // cookie clearing, no endpoint call. OK (rendered in the terminal overlay
+  // below) simply navigates away.
+  // ---------------------------------------------------------------------------
+  useEffect(() => {
+    if (status !== "takenover") return;
+    videoRef.current?.pause();
+    if (hlsInstanceRef.current && !hlsDestroyedRef.current) {
+      hlsDestroyedRef.current = true;
+      hlsInstanceRef.current.destroy();
+      hlsInstanceRef.current = null;
+    }
+  }, [status]);
 
   // ---------------------------------------------------------------------------
   // Video event handlers
@@ -1692,6 +1734,23 @@ export function CoursePlayer({
             <p className="px-6 text-sm font-medium text-foreground">
               {terminalText}
             </p>
+            {/* A4: takenover is the only terminal status with an active next
+                step — the session is still valid, so OK just navigates the
+                user off the now-dead player rather than leaving them stuck. */}
+            {status === "takenover" && (
+              <button
+                type="button"
+                onClick={() => {
+                  // TODO: point at a dedicated "My Courses" page once one
+                  // exists — /courses is the catalog / de-facto courses
+                  // landing page today.
+                  router.push("/courses");
+                }}
+                className="mt-4 rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background hover:opacity-90"
+              >
+                OK
+              </button>
+            )}
           </div>
         )}
 

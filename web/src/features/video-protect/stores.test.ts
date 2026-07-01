@@ -3,9 +3,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("@/shared/db/client", () => ({ prisma: {} }));
 
-import { mintThumbToken } from "./stores";
+import { mintThumbToken, leaseStore } from "./stores";
 import { signPathToken } from "./signer";
 import { THUMB_TOKEN_TTL_SECONDS } from "./constants";
+import { prisma } from "@/shared/db/client";
 
 describe("mintThumbToken", () => {
   let savedKey: string | undefined;
@@ -77,5 +78,54 @@ describe("mintThumbToken", () => {
 
     expect(r1.thumbToken).toBe(r2.thumbToken);
     expect(r1.thumbExpires).toBe(r2.thumbExpires);
+  });
+});
+
+// Auth rework — leaseStore. Asserts the prisma-backed LeaseStore adapter
+// issues the EXACT single-statement shapes lease-core.ts's header contract
+// requires: claim = one upsert, renew = one updateMany. Never findUnique-then-
+// write (that would race two concurrent claims/renews).
+describe("leaseStore", () => {
+  beforeEach(() => {
+    // Attach fresh mock methods to the shared mocked `prisma` object each test.
+    (prisma as unknown as { playbackLease: unknown }).playbackLease = {
+      upsert: vi.fn(async () => ({})),
+      updateMany: vi.fn(async () => ({ count: 1 })),
+    };
+  });
+
+  it("claim: issues a single upsert with the exact where/create/update shape", async () => {
+    const now = new Date("2026-07-01T10:00:00.000Z");
+
+    await leaseStore.claim("user-1", "token-a", now);
+
+    const { upsert } = (
+      prisma as unknown as {
+        playbackLease: { upsert: ReturnType<typeof vi.fn> };
+      }
+    ).playbackLease;
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(upsert).toHaveBeenCalledWith({
+      where: { userId: "user-1" },
+      create: { userId: "user-1", playbackToken: "token-a", lastSeenAt: now },
+      update: { playbackToken: "token-a", lastSeenAt: now },
+    });
+  });
+
+  it("renew: issues a single updateMany scoped to { userId, playbackToken } and returns the count", async () => {
+    const now = new Date("2026-07-01T10:00:00.000Z");
+    const { playbackLease } = prisma as unknown as {
+      playbackLease: { updateMany: ReturnType<typeof vi.fn> };
+    };
+    playbackLease.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    const count = await leaseStore.renew("user-1", "token-stale", now);
+
+    expect(playbackLease.updateMany).toHaveBeenCalledTimes(1);
+    expect(playbackLease.updateMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", playbackToken: "token-stale" },
+      data: { lastSeenAt: now },
+    });
+    expect(count).toBe(0);
   });
 });

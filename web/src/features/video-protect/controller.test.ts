@@ -533,9 +533,18 @@ describe("play-gated interval (attach + DOM events)", () => {
     vi.unstubAllGlobals();
   });
 
-  function attachController(fetchImpl: Mock & FetchFn, media: FakeMedia) {
+  function attachController(
+    fetchImpl: Mock & FetchFn,
+    media: FakeMedia,
+    genToken?: () => string,
+  ) {
     const tokenRef = createTokenRef();
-    const ctrl = createProtectionController({ lessonId: "L1", tokenRef, fetchImpl });
+    const ctrl = createProtectionController({
+      lessonId: "L1",
+      tokenRef,
+      fetchImpl,
+      ...(genToken ? { genToken } : {}),
+    });
     const detach = ctrl.attach(media as unknown as HTMLMediaElement);
     return { ctrl, detach };
   }
@@ -568,10 +577,13 @@ describe("play-gated interval (attach + DOM events)", () => {
     detach();
   });
 
-  it("the pause beat carries paused:true", async () => {
+  it("the pause beat carries paused:true (and reuses the token claimed by the preceding play)", async () => {
     const fetchImpl = makeFetch(okBody());
     const media = makeFakeMedia();
-    const { detach } = attachController(fetchImpl, media);
+    // Deterministic token so the pause beat's body is asserted exactly — the
+    // play event (onPlay) claims "tok-play-1", and the pause beat (lease:
+    // "renew") must reuse it rather than sending no token at all.
+    const { detach } = attachController(fetchImpl, media, () => "tok-play-1");
 
     media.paused = false;
     media.dispatchEvent(new Event("play"));
@@ -584,7 +596,12 @@ describe("play-gated interval (attach + DOM events)", () => {
     expect(fetchImpl).toHaveBeenLastCalledWith(
       "/api/video-protect/heartbeat",
       expect.objectContaining({
-        body: JSON.stringify({ lessonId: "L1", paused: true }),
+        body: JSON.stringify({
+          lessonId: "L1",
+          paused: true,
+          playbackToken: "tok-play-1",
+          claim: false,
+        }),
       }),
     );
 
@@ -651,5 +668,286 @@ describe("play-gated interval (attach + DOM events)", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
 
     detach();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CQ-R1 — "takenover" status: 200 {ok:false, reason:"taken_over"} is terminal,
+// NOT a network error. Regression guard for the old perpetual-reconnecting bug
+// (the body matched neither isOkResponse nor isCappedResponse and fell through
+// to handleNetworkError()).
+// ---------------------------------------------------------------------------
+
+function takenOverBody(): object {
+  return { ok: false, reason: "taken_over" };
+}
+
+describe("CQ-R1 — taken_over response → status 'takenover'", () => {
+  it("200 {ok:false, reason:'taken_over'} → status 'takenover', interval + retry torn down, no further beats, NEVER 'reconnecting'", async () => {
+    const fetchImpl = makeFetch(takenOverBody());
+    const tokenRef = createTokenRef();
+    const statuses: string[] = [];
+    const ctrl = createProtectionController({
+      lessonId: "L1",
+      tokenRef,
+      fetchImpl,
+      onStatusChange: (s) => statuses.push(s),
+    });
+
+    ctrl.onPlay();
+    await flushMicrotasks();
+
+    expect(ctrl.getStatus()).toBe("takenover");
+    expect(statuses).toContain("takenover");
+    expect(statuses).not.toContain("reconnecting");
+
+    const callsAtTakenOver = fetchImpl.mock.calls.length;
+
+    // Advance many intervals AND past several retry-backoff windows — no
+    // further beats should ever fire, and status must never flip to
+    // "reconnecting" (the old bug: unknown shape → handleNetworkError()).
+    await vi.advanceTimersByTimeAsync(BEAT_MS * 5);
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await flushMicrotasks();
+
+    expect(fetchImpl.mock.calls.length).toBe(callsAtTakenOver);
+    expect(ctrl.getStatus()).toBe("takenover");
+    expect(statuses).not.toContain("reconnecting");
+  });
+
+  it("onVisible() that returns taken_over → status 'takenover', not 'ok'", async () => {
+    const fetchImpl = makeFetch(takenOverBody());
+    const tokenRef = createTokenRef();
+    const ctrl = createProtectionController({ lessonId: "L1", tokenRef, fetchImpl });
+
+    ctrl.onVisible();
+    await flushMicrotasks();
+
+    expect(ctrl.getStatus()).toBe("takenover");
+  });
+
+  it("revival: after 'takenover', onPlay() beats again and can return to 'ok'", async () => {
+    // First beat: taken over. Second beat (after onPlay revives): ok.
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 200,
+        json: () => Promise.resolve(takenOverBody()),
+      } as unknown as Response)
+      .mockResolvedValue({
+        status: 200,
+        json: () => Promise.resolve(okBody("reclaimed", 12345)),
+      } as unknown as Response) as unknown as Mock & FetchFn;
+
+    const tokenRef = createTokenRef();
+    const ctrl = createProtectionController({ lessonId: "L1", tokenRef, fetchImpl });
+
+    ctrl.onPlay();
+    await flushMicrotasks();
+    expect(ctrl.getStatus()).toBe("takenover");
+
+    // Revive: a later onPlay() must beat again (not be swallowed by `stopped`).
+    ctrl.onPlay();
+    await flushMicrotasks();
+
+    expect(ctrl.getStatus()).toBe("ok");
+    expect(tokenRef.current).toEqual({ token: "reclaimed", expires: 12345 });
+
+    ctrl.stop();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A3 — Beat matrix: per-caller lease + token wiring.
+//
+// accessCheck  → lease:"none"  (no playbackToken/claim)
+// onPlay       → lease:"claim" (fresh token via genToken, claim:true)
+// onVisible    → lease:"renew" (existing token, claim:false)
+// interval     → lease:"renew" (existing token, claim:false)
+// onPause      → lease:"renew" (existing token, claim:false)
+// ---------------------------------------------------------------------------
+
+describe("A3 — beat matrix (lease + token wiring)", () => {
+  function parseBody(call: unknown[]): Record<string, unknown> {
+    const init = call[1] as RequestInit;
+    return JSON.parse(init.body as string);
+  }
+
+  it("accessCheck() sends NO playbackToken/claim (lease:'none')", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const tokenRef = createTokenRef();
+    const ctrl = createProtectionController({ lessonId: "L1", tokenRef, fetchImpl });
+
+    await ctrl.accessCheck();
+
+    const body = parseBody(fetchImpl.mock.calls[0]);
+    expect(body).not.toHaveProperty("playbackToken");
+    expect(body).not.toHaveProperty("claim");
+  });
+
+  it("onPlay() generates a FRESH token (via injected genToken) and sends playbackToken + claim:true", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const tokenRef = createTokenRef();
+    const genToken = vi.fn(() => "fresh-token-1");
+    const ctrl = createProtectionController({
+      lessonId: "L1",
+      tokenRef,
+      fetchImpl,
+      genToken,
+    });
+
+    ctrl.onPlay();
+    await flushMicrotasks();
+
+    expect(genToken).toHaveBeenCalledTimes(1);
+    const body = parseBody(fetchImpl.mock.calls[0]);
+    expect(body.playbackToken).toBe("fresh-token-1");
+    expect(body.claim).toBe(true);
+
+    ctrl.stop();
+  });
+
+  it("onVisible() reuses the current token with claim:false (lease:'renew')", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const tokenRef = createTokenRef();
+    const genToken = vi.fn(() => "fresh-token-2");
+    const ctrl = createProtectionController({
+      lessonId: "L1",
+      tokenRef,
+      fetchImpl,
+      genToken,
+    });
+
+    // Claim first via onPlay so a token exists.
+    ctrl.onPlay();
+    await flushMicrotasks();
+    ctrl.stop();
+    fetchImpl.mockClear();
+
+    ctrl.onVisible();
+    await flushMicrotasks();
+
+    expect(genToken).toHaveBeenCalledTimes(1); // NOT called again by onVisible
+    const body = parseBody(fetchImpl.mock.calls[0]);
+    expect(body.playbackToken).toBe("fresh-token-2");
+    expect(body.claim).toBe(false);
+
+    ctrl.stop();
+  });
+
+  it("the interval beat reuses the current token with claim:false", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const tokenRef = createTokenRef();
+    const genToken = vi.fn(() => "fresh-token-3");
+    const ctrl = createProtectionController({
+      lessonId: "L1",
+      tokenRef,
+      fetchImpl,
+      genToken,
+    });
+
+    ctrl.onPlay(); // immediate claim beat + arms interval
+    await flushMicrotasks();
+    fetchImpl.mockClear();
+
+    await vi.advanceTimersByTimeAsync(BEAT_MS);
+    await flushMicrotasks();
+
+    expect(genToken).toHaveBeenCalledTimes(1); // interval never re-mints
+    const body = parseBody(fetchImpl.mock.calls[0]);
+    expect(body.playbackToken).toBe("fresh-token-3");
+    expect(body.claim).toBe(false);
+
+    ctrl.stop();
+  });
+
+  it("onPause() reuses the current token with claim:false (lease:'renew')", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const tokenRef = createTokenRef();
+    const genToken = vi.fn(() => "fresh-token-4");
+    const ctrl = createProtectionController({
+      lessonId: "L1",
+      tokenRef,
+      fetchImpl,
+      genToken,
+    });
+
+    ctrl.onPlay();
+    await flushMicrotasks();
+    fetchImpl.mockClear();
+
+    ctrl.onPause();
+    await flushMicrotasks();
+
+    const body = parseBody(fetchImpl.mock.calls[0]);
+    expect(body.playbackToken).toBe("fresh-token-4");
+    expect(body.claim).toBe(false);
+    expect(body.paused).toBe(true);
+  });
+
+  it("a renew beat before any onPlay omits playbackToken/claim entirely (no null sent)", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const tokenRef = createTokenRef();
+    const ctrl = createProtectionController({ lessonId: "L1", tokenRef, fetchImpl });
+
+    // onVisible fires a "renew" beat, but onPlay was never called — no token exists.
+    ctrl.onVisible();
+    await flushMicrotasks();
+
+    const body = parseBody(fetchImpl.mock.calls[0]);
+    expect(body).not.toHaveProperty("playbackToken");
+    expect(body).not.toHaveProperty("claim");
+
+    ctrl.stop();
+  });
+
+  it("a claim that races an in-flight beat is NOT dropped — it fires once that beat completes (self-kick regression)", async () => {
+    // Repro of the two-device bug: the mount accessCheck() beat is still in
+    // flight when the `play` event fires. onPlay() advances currentToken but the
+    // `beating` guard drops its claim beat; every later renew then sends a token
+    // the server never claimed a lease for → the freshly-played device kicks
+    // itself (taken_over). The deferred claim must reach the server instead.
+    const okResponse = {
+      status: 200,
+      json: () => Promise.resolve(okBody()),
+    } as unknown as Response;
+    let releaseAccess: () => void = () => {};
+    const accessInFlight = new Promise<Response>((resolve) => {
+      releaseAccess = () => resolve(okResponse);
+    });
+    const fetchImpl = vi
+      .fn()
+      .mockReturnValueOnce(accessInFlight) // mount accessCheck: stays pending
+      .mockResolvedValue(okResponse); // later beats resolve immediately
+    const tokenRef = createTokenRef();
+    const genToken = vi.fn(() => "claim-token");
+    const ctrl = createProtectionController({
+      lessonId: "L1",
+      tokenRef,
+      fetchImpl: fetchImpl as unknown as FetchFn,
+      genToken,
+    });
+
+    // Mount access-check beat starts and stays in flight (beating = true).
+    void ctrl.accessCheck();
+    await flushMicrotasks();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    // play fires WHILE accessCheck is in flight → claim is deferred, not sent.
+    ctrl.onPlay();
+    await flushMicrotasks();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    // accessCheck resolves → the deferred claim must now fire.
+    releaseAccess();
+    await flushMicrotasks();
+
+    expect(fetchImpl.mock.calls.length).toBeGreaterThanOrEqual(2);
+    const claimBody = parseBody(fetchImpl.mock.calls[1]);
+    expect(claimBody.playbackToken).toBe("claim-token");
+    expect(claimBody.claim).toBe(true);
+
+    ctrl.stop();
   });
 });

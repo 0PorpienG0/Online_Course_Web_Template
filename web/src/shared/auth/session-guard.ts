@@ -1,7 +1,7 @@
 // B3 — sessionGuard. The shared gate consumed by the player route and the
 // heartbeat endpoint. It validates the session row backing a request and
-// returns 401 when the token is missing, the row is gone (revoked = deleted by
-// a newer login, see single-session.ts), or the row has expired.
+// returns 401 when the token is missing, the row is gone (revoked = the session
+// row was deleted, e.g. on logout), or the row has expired.
 //
 // The decision is pure logic over an injected store so it tests offline. The
 // Next request wrapper (sessionGuard, below) supplies the real token from the
