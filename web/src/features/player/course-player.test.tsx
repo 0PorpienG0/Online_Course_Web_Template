@@ -32,6 +32,17 @@ import {
 import React from "react";
 
 // ---------------------------------------------------------------------------
+// Mock: next/navigation (A4 — OK button on the takenover terminal overlay
+// navigates via useRouter().push()).
+// ---------------------------------------------------------------------------
+
+const mockRouterPush = vi.fn();
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mockRouterPush }),
+}));
+
+// ---------------------------------------------------------------------------
 // Shared mutable callback holder.
 // Must be stable across mocks so tests can invoke it after render.
 // ---------------------------------------------------------------------------
@@ -287,6 +298,7 @@ function mintFailResponse(
 
 beforeEach(() => {
   setupMatchMedia();
+  mockRouterPush.mockClear();
   mockControllerBeatNow.mockClear();
   mockControllerAccessCheck.mockClear();
   mockControllerStop.mockClear();
@@ -2004,5 +2016,95 @@ describe("CoursePlayer — chapter system (CP24)", () => {
 
     // Normal skip (5 + 10 = 15), NOT chapter nav to 30.
     expect(video.currentTime).toBe(15);
+  });
+});
+
+// ===========================================================================
+// A4 — "takenover" terminal dialog (auth-rework, concurrency-cap-of-1)
+//
+// When the protection controller reports status "takenover" (another device
+// claimed the single-playhead lease), the player must:
+//   1. show the terminal message + an OK button (unlike the other passive
+//      terminal statuses — loggedout/capped/ended have no button),
+//   2. clicking OK navigates via router.push("/courses"),
+//   3. pause the <video> and tear down the live HLS instance so audio doesn't
+//      keep playing behind the dialog,
+//   4. NOT log the user out — no cookie/session teardown, just navigation.
+// ===========================================================================
+
+describe("CoursePlayer — takenover terminal dialog (A4)", () => {
+  it("shows the taken-over message AND an OK button (unlike other terminal statuses)", async () => {
+    await renderAndWaitForBootstrap();
+
+    await act(async () => {
+      _latestStatusCallback?.("takenover");
+    });
+
+    expect(
+      screen.getByText(/taken over on another device/i),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "OK" })).toBeInTheDocument();
+  });
+
+  it("other terminal statuses (capped) do NOT render an OK button", async () => {
+    await renderAndWaitForBootstrap();
+
+    await act(async () => {
+      _latestStatusCallback?.("capped");
+    });
+
+    expect(screen.getByText(/watch time/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "OK" })).toBeNull();
+  });
+
+  it("clicking OK navigates to /courses via router.push", async () => {
+    await renderAndWaitForBootstrap();
+
+    await act(async () => {
+      _latestStatusCallback?.("takenover");
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    });
+
+    expect(mockRouterPush).toHaveBeenCalledWith("/courses");
+  });
+
+  it("pauses the video and tears down the HLS instance on takeover", async () => {
+    await renderAndWaitForBootstrap();
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    // jsdom's HTMLMediaElement.play/pause are unimplemented no-ops; spy so we
+    // can assert pause() was actually invoked.
+    const pauseSpy = vi.spyOn(video, "pause");
+
+    expect(mockHlsDestroy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      _latestStatusCallback?.("takenover");
+    });
+
+    expect(pauseSpy).toHaveBeenCalled();
+    expect(mockHlsDestroy).toHaveBeenCalled();
+  });
+
+  it("does NOT call any logout/session-teardown endpoint — only navigation", async () => {
+    await renderAndWaitForBootstrap();
+    const fetchCallsBefore = (global.fetch as ReturnType<typeof vi.fn>).mock
+      .calls.length;
+
+    await act(async () => {
+      _latestStatusCallback?.("takenover");
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    });
+
+    // No additional fetch calls (no logout endpoint hit) — session stays valid.
+    expect(
+      (global.fetch as ReturnType<typeof vi.fn>).mock.calls.length,
+    ).toBe(fetchCallsBefore);
+    expect(mockRouterPush).toHaveBeenCalledWith("/courses");
   });
 });

@@ -29,20 +29,44 @@
 //     button is gated on this beat, so a silent failure would strand the player.
 //
 // Heartbeat outcomes (Decision 3):
-//   HTTP 401            → status "loggedout", stop beating
-//   HTTP 403 none/expired→ status "ended",    stop beating (access gone, not transient)
-//   {ok:false,"capped"} → status "capped",    stop beating
-//   {ok:true,token,...} → overwrite ref, status "ok"
-//   network/fetch error → status "reconnecting" + exponential-backoff retry
+//   HTTP 401                    → status "loggedout", stop beating
+//   HTTP 403 none/expired       → status "ended",    stop beating (access gone, not transient)
+//   {ok:false,"capped"}         → status "capped",    stop beating
+//   {ok:false,"taken_over"}     → status "takenover", stop beating (another
+//                                 device claimed the lease — NOT a network
+//                                 error; see CQ-R1 below)
+//   {ok:true,token,...}         → overwrite ref, status "ok"
+//   network/fetch error         → status "reconnecting" + exponential-backoff retry
 //
 // A 403 is terminal: the enrollment is gone or expired and retrying will never
 // recover it. Treating it as a network error (the pre-fix behaviour) left the
 // client in a perpetual "reconnecting" loop hammering the server forever.
 //
+// CQ-R1 (auth-rework): a 200 {ok:false, reason:"taken_over"} body previously
+// matched neither isOkResponse nor isCappedResponse and fell through to the
+// unknown-shape branch → handleNetworkError() → an endless "reconnecting"
+// retry loop. "takenover" is terminal (like capped/ended) but REVIVABLE: a
+// later onPlay() clears `stopped` and claims the lease again, same as the
+// capped/ended revival path.
+//
+// Lease matrix (A3, concurrency-cap-of-1): every beat carries a `lease` knob
+// alongside the existing resetClock/bestEffort ones —
+//   "none"  → no playbackToken/claim sent (probe / access-check; server skips
+//             the lease check entirely).
+//   "claim" → playbackToken + claim:true (onPlay only — this is the one place
+//             a FRESH token is minted, via the injectable `genToken` dep).
+//   "renew" → playbackToken + claim:false (every other beat: onVisible,
+//             interval, retry, onPause — all reuse the current token).
+// The token itself lives in a closure var, seeded to null and overwritten only
+// by onPlay(). If a "claim"/"renew" beat fires before any token exists, the
+// playbackToken/claim fields are omitted entirely (never sent as null).
+//
 // Testability:
 //   All timing (setTimeout/setInterval), fetch, and now() are injectable via
 //   ControllerDeps. Vitest fake timers own the clock; a mock fetch owns the
-//   network. No real I/O in tests.
+//   network. No real I/O in tests. Token generation is injectable too
+//   (`genToken`) — the default calls `crypto.randomUUID()`, but going through
+//   the beats never calls it directly since jsdom's crypto support is flaky.
 
 import { BEAT_SECONDS } from "./constants";
 import { type TokenRef, type TokenValue } from "./token-ref";
@@ -57,7 +81,8 @@ export type ProtectionStatus =
   | "reconnecting"
   | "capped"
   | "ended"
-  | "loggedout";
+  | "loggedout"
+  | "takenover";
 
 /**
  * Minimal fetch signature used by the controller. Narrower than the full
@@ -75,6 +100,13 @@ export interface ControllerDeps {
   fetchImpl?: FetchFn;
   /** Default: `() => Date.now()`. */
   now?: () => number;
+  /**
+   * Generates a fresh playback-lease token for `onPlay()`'s claim beat.
+   * Default: `() => crypto.randomUUID()`. Injectable so tests get a
+   * deterministic value and so `crypto.randomUUID()` is never called directly
+   * inside a beat (jsdom's crypto support is flaky).
+   */
+  genToken?: () => string;
   onStatusChange?: (s: ProtectionStatus) => void;
 }
 
@@ -133,6 +165,7 @@ export function createProtectionController(
     tokenRef,
     fetchImpl = fetch,
     now = () => Date.now(),
+    genToken = () => crypto.randomUUID(),
     onStatusChange,
   } = deps;
 
@@ -145,6 +178,9 @@ export function createProtectionController(
   // True once stop() (or a terminal outcome) has fired. Guards against an
   // in-flight beat that errors *after* stop() re-arming a zombie retry loop.
   let stopped = false;
+  // The current playback-lease token (A3). Null until the first onPlay(); set
+  // ONLY by onPlay (a fresh value each time), reused by every other beat.
+  let currentToken: string | null = null;
 
   function setStatus(next: ProtectionStatus): void {
     if (status === next) return;
@@ -178,22 +214,27 @@ export function createProtectionController(
     }, BEAT_MS);
   }
 
-  // A beat has two orthogonal knobs:
+  // A beat has three orthogonal knobs:
   //   resetClock — send paused:true so the server sets lastBeatAt = null (don't
   //                advance the watch clock). Used by pause AND access beats.
   //   bestEffort — swallow network/parse errors silently (no reconnecting, no
   //                retry). Used by the pause beat only.
+  //   lease      — "none"  → no playbackToken/claim (access-check probe).
+  //                "claim" → playbackToken + claim:true (onPlay only).
+  //                "renew" → playbackToken + claim:false (every other beat).
   interface BeatOptions {
     resetClock: boolean;
     bestEffort: boolean;
+    lease: "none" | "claim" | "renew";
   }
 
-  // Public beat is always a normal beat (advance clock, retry on error).
+  // Public beat is always a normal beat (advance clock, retry on error,
+  // reuse the current lease token if one exists).
   function beatNow(): Promise<void> {
-    return beat({ resetClock: false, bestEffort: false });
+    return beat({ resetClock: false, bestEffort: false, lease: "renew" });
   }
 
-  async function beat({ resetClock, bestEffort }: BeatOptions): Promise<void> {
+  async function beat({ resetClock, bestEffort, lease }: BeatOptions): Promise<void> {
     // Don't beat after stop()/a terminal outcome, and don't overlap concurrent
     // beats (e.g., onPlay fires while the interval is mid-flight). When a pause
     // beat is skipped by this guard, the resume beat falls back to the clamp.
@@ -201,14 +242,22 @@ export function createProtectionController(
     beating = true;
 
     try {
+      // Build the request body: lessonId always; paused:true when resetting
+      // the clock; playbackToken+claim only when the lease knob calls for it
+      // AND a token actually exists (never send playbackToken: null/undefined).
+      const requestBody: Record<string, unknown> = { lessonId };
+      if (resetClock) requestBody.paused = true;
+      if (lease !== "none" && currentToken !== null) {
+        requestBody.playbackToken = currentToken;
+        requestBody.claim = lease === "claim";
+      }
+
       let response: Response;
       try {
         response = await fetchImpl(HEARTBEAT_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            resetClock ? { lessonId, paused: true } : { lessonId },
-          ),
+          body: JSON.stringify(requestBody),
         });
       } catch {
         // Best-effort beats (pause) stay silent: don't show "reconnecting" or
@@ -268,6 +317,17 @@ export function createProtectionController(
         return;
       }
 
+      if (isTakenOverResponse(body)) {
+        // CQ-R1: another device claimed the lease. Terminal — NOT a network
+        // error — so no reconnecting spin, no retry. Revivable: a later
+        // onPlay() clears `stopped` and claims the lease again.
+        stopped = true;
+        clearInterval_();
+        clearRetry();
+        setStatus("takenover");
+        return;
+      }
+
       // Unknown response shape — treat as a network error.
       if (!bestEffort) handleNetworkError();
     } finally {
@@ -320,14 +380,20 @@ export function createProtectionController(
     accessCheck(): Promise<void> {
       // Reset the clock (don't start the watch timer at mount) but keep normal
       // error handling so a failed access check retries and surfaces reconnecting.
-      return beat({ resetClock: true, bestEffort: false });
+      // lease:"none" — this is a probe beat, not a claim; the server skips the
+      // lease check entirely.
+      return beat({ resetClock: true, bestEffort: false, lease: "none" });
     },
 
     onPlay(): void {
-      // Revive before the immediate beat so beatNow() isn't skipped by the
-      // stopped guard (e.g. replay after a prior terminal outcome).
+      // Revive before the immediate beat so the beat isn't skipped by the
+      // stopped guard (e.g. replay after a prior terminal outcome — capped,
+      // ended, or takenover).
       stopped = false;
-      beatNow().catch(() => {});
+      // A3 (LOCKED): generate a FRESH token here, assign it BEFORE beating,
+      // then claim the lease with it. Every other beat reuses this value.
+      currentToken = genToken();
+      beat({ resetClock: false, bestEffort: false, lease: "claim" }).catch(() => {});
       startInterval();
     },
 
@@ -335,13 +401,15 @@ export function createProtectionController(
       // Fire one best-effort pause beat (credits the partial, resets the server
       // clock to null so the resume gap isn't counted), then tear down the
       // interval. Non-terminal: leave `stopped` false so play/visible revive.
-      beat({ resetClock: true, bestEffort: true }).catch(() => {});
+      // lease:"renew" — reuse the existing token, don't re-claim.
+      beat({ resetClock: true, bestEffort: true, lease: "renew" }).catch(() => {});
       clearInterval_();
     },
 
     onVisible(): void {
       stopped = false;
-      beatNow().catch(() => {});
+      // lease:"renew" — reuse the existing token; only onPlay mints a fresh one.
+      beat({ resetClock: false, bestEffort: false, lease: "renew" }).catch(() => {});
       startInterval();
     },
 
@@ -387,6 +455,11 @@ interface CappedHeartbeatResponse {
   reason: "capped";
 }
 
+interface TakenOverHeartbeatResponse {
+  ok: false;
+  reason: "taken_over";
+}
+
 function isOkResponse(body: unknown): body is OkHeartbeatResponse {
   return (
     typeof body === "object" &&
@@ -403,5 +476,14 @@ function isCappedResponse(body: unknown): body is CappedHeartbeatResponse {
     body !== null &&
     (body as Record<string, unknown>).ok === false &&
     (body as Record<string, unknown>).reason === "capped"
+  );
+}
+
+function isTakenOverResponse(body: unknown): body is TakenOverHeartbeatResponse {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    (body as Record<string, unknown>).ok === false &&
+    (body as Record<string, unknown>).reason === "taken_over"
   );
 }
