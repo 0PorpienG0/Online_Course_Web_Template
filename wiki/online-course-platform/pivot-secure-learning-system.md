@@ -71,6 +71,7 @@ course-detail** (repurposed as logged-in discovery on plain theme tokens), and a
 
 ## See Also
 
+- [Native Shell Architecture (Capacitor + Electron)](native-shell-architecture.md) — *how* the shells (#3/#4/#5/#6) are built: 8 grilled decisions (S1–S8).
 - [Business Strategy & the Wedge](business-strategy-and-wedge.md) — the wedge this sharpens.
 - [Template Architecture & Delivery Model](template-architecture.md) — stack + shells + roles + delivery.
 - [Video Protection & Watermark](video-protection-and-watermark.md) — capture-blocking tiers + watermark's reduced role.

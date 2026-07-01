@@ -1,5 +1,9 @@
 # Wiki Log
 
+## [2026-07-01] grill | Native Shell Architecture (Capacitor + Electron)
+- Created: Native Shell Architecture (Capacitor + Electron)
+- Updated: Pivot — Secure Learning System & Native Delivery
+
 ## [2026-07-01] ingest | Pivot — Secure Learning System & Native Delivery
 - Created: Pivot — Secure Learning System & Native Delivery
 - Updated: Business Strategy & the Wedge
