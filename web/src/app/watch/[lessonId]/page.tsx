@@ -4,8 +4,10 @@ import { notFound, redirect } from "next/navigation";
 import { CoursePlayer } from "@/features/player/course-player";
 import { dbChaptersToProps } from "@/features/player/chapters";
 import { maskedSampleId } from "@/features/player/identity";
+import { flattenLessons, nextInFlattenedOrder } from "@/features/player/outline-core";
 import { SiteNav } from "@/features/marketing/site-nav";
 import { sessionGuard } from "@/features/auth/session-guard.server";
+import { getCourseOutline } from "@/features/course-site/get-course-outline";
 import {
   getActiveEnrollment,
   type EnrollmentStore,
@@ -111,12 +113,19 @@ export default async function WatchPage({
     );
   }
 
-  // Fetch the resume point (not part of EnrollmentRow; the shared gate type
-  // does not carry it — read it alongside with a narrow select).
-  const resumeRow = await prisma.enrollment.findUnique({
-    where: { id: access.enrollment.id },
-    select: { lastPositionSeconds: true },
-  });
+  // Resume point + "up next" now come from LessonProgress (D5), not the
+  // legacy Enrollment.lastPositionSeconds column (still in the schema but no
+  // longer read). Reuse the shared getCourseOutline loader (D8) rather than
+  // a lean next-only query — the same outline shape feeds the PR2 watch-page
+  // sidebar, so loading it here keeps both call sites DRY.
+  const outline = await getCourseOutline(lesson.courseId, guard.user.id);
+  const initialPositionSeconds = outline
+    ? (flattenLessons(outline).find((l) => l.id === lessonId)?.progress
+        .positionSeconds ?? 0)
+    : 0;
+  const nextLessonId = outline
+    ? nextInFlattenedOrder(outline, lessonId)
+    : null;
 
   // Enrolled and active -> the real player with the viewer's identity.
   return (
@@ -135,7 +144,8 @@ export default async function WatchPage({
         email={guard.user.email}
         maskedId={maskedSampleId(guard.user.email)}
         seed={guard.session.id}
-        initialPositionSeconds={resumeRow?.lastPositionSeconds ?? 0}
+        initialPositionSeconds={initialPositionSeconds}
+        nextLessonId={nextLessonId}
         chapters={dbChaptersToProps(lesson.chapters)}
       />
     </WatchShell>
