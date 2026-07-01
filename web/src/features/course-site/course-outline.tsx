@@ -1,0 +1,156 @@
+"use client";
+
+// T6 Part A — shared CourseOutline component (chapter -> lesson accordion).
+//
+// Used by the gated course-home page (mode="detail", PR1) and reserved for the
+// watch-page sidebar (mode="watch", PR2 — same rendering for now). No locks:
+// every lesson row is a plain Link to /watch/{lessonId}; access is decided
+// server-side by the gate on that route, not by this component.
+
+import { useState } from "react";
+import Link from "next/link";
+import { Check, ChevronDown } from "lucide-react";
+
+import type { CourseOutline as CourseOutlineData, OutlineLesson } from "@/features/player/outline-core";
+import { formatLessonDuration, formatTotalDuration, sumKnownDurations } from "@/features/player/outline-core";
+import { cn } from "@/shared/utils/cn";
+
+export interface CourseOutlineProps {
+  outline: CourseOutlineData;
+  /** "detail" (course-home) for PR1. "watch" reserved for PR2 sidebar — build the
+   * prop but the two modes may render identically for now; do not build the sidebar. */
+  mode?: "detail" | "watch";
+  /** Highlight the current lesson (PR2/watch). Optional. */
+  currentLessonId?: string | null;
+}
+
+function findChapterIdForLesson(
+  outline: CourseOutlineData,
+  lessonId: string | null | undefined,
+): string | null {
+  if (!lessonId) return null;
+  const chapter = outline.chapters.find((c) =>
+    c.lessons.some((lesson) => lesson.id === lessonId),
+  );
+  return chapter?.id ?? null;
+}
+
+function actionLabel(lesson: OutlineLesson): "Rewatch" | "Resume" | "Start" {
+  if (lesson.progress.completed) return "Rewatch";
+  if (lesson.progress.positionSeconds > 0 && !lesson.progress.completed) return "Resume";
+  return "Start";
+}
+
+function LessonRow({ lesson, index }: { lesson: OutlineLesson; index: number }) {
+  const duration = formatLessonDuration(lesson.durationSeconds);
+  const label = actionLabel(lesson);
+  const completed = lesson.progress.completed;
+  const inProgress = !completed && lesson.progress.positionSeconds > 0;
+
+  return (
+    <Link
+      href={`/watch/${lesson.id}`}
+      className="flex items-center justify-between gap-4 p-4 transition-colors hover:bg-muted"
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        <span
+          aria-hidden
+          className={cn(
+            "inline-flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-medium",
+            completed
+              ? "bg-primary text-primary-foreground"
+              : inProgress
+                ? "bg-primary/20 text-primary"
+                : "bg-muted text-muted-foreground",
+          )}
+        >
+          {completed ? <Check className="size-3.5" /> : index + 1}
+        </span>
+        <span className="min-w-0 truncate text-sm">{lesson.title}</span>
+        {lesson.isPreview && (
+          <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+            Preview
+          </span>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-3">
+        {duration && <span className="text-xs text-muted-foreground">{duration}</span>}
+        <span className="flex items-center gap-1 text-xs font-medium text-primary">
+          {completed && <Check className="size-3.5" />}
+          {label}
+        </span>
+      </div>
+    </Link>
+  );
+}
+
+export function CourseOutline({
+  outline,
+  mode = "detail",
+  currentLessonId = null,
+}: CourseOutlineProps): React.JSX.Element {
+  const initialOpenChapterId =
+    (mode === "watch" && findChapterIdForLesson(outline, currentLessonId)) ||
+    outline.chapters[0]?.id ||
+    null;
+
+  const [openChapterId, setOpenChapterId] = useState<string | null>(initialOpenChapterId);
+
+  return (
+    <div className="divide-y divide-border rounded-xl border border-border">
+      {outline.chapters.map((chapter) => {
+        const isOpen = chapter.id === openChapterId;
+        const completedCount = chapter.lessons.filter((l) => l.progress.completed).length;
+        const totalCount = chapter.lessons.length;
+        const allDone = totalCount > 0 && completedCount === totalCount;
+        const chapterDuration = formatTotalDuration(sumKnownDurations(chapter.lessons));
+
+        return (
+          <section
+            key={chapter.id}
+            data-testid={`chapter-${chapter.id}`}
+            data-open={isOpen}
+          >
+            <button
+              type="button"
+              data-testid={`chapter-toggle-${chapter.id}`}
+              onClick={() => setOpenChapterId(isOpen ? null : chapter.id)}
+              aria-expanded={isOpen}
+              className="flex w-full items-center justify-between gap-4 p-4 text-left"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                {allDone && (
+                  <span
+                    data-testid={`chapter-done-${chapter.id}`}
+                    aria-hidden
+                    className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
+                  >
+                    <Check className="size-3" />
+                  </span>
+                )}
+                <span className="truncate text-sm font-semibold">{chapter.title}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+                <span>
+                  {completedCount}/{totalCount} lessons
+                </span>
+                {chapterDuration && <span>{chapterDuration}</span>}
+                <ChevronDown
+                  aria-hidden
+                  className={cn("size-4 transition-transform", isOpen && "rotate-180")}
+                />
+              </div>
+            </button>
+            {isOpen && (
+              <div className="divide-y divide-border border-t border-border">
+                {chapter.lessons.map((lesson, index) => (
+                  <LessonRow key={lesson.id} lesson={lesson} index={index} />
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
