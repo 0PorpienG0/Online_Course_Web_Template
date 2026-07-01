@@ -77,6 +77,8 @@ export interface ResolveSavePositionInput {
   seconds: number;
   /** Server-known video duration in seconds, or null when unknown. */
   duration: number | null;
+  /** Stamped true on the player 'ended' event (D3). Defaults to false. */
+  completed?: boolean;
 }
 
 /** The action should write the clamped position to the resolved enrollment. */
@@ -86,6 +88,8 @@ export interface WriteVerdict {
   enrollmentId: string;
   /** Position sanitised by clampPosition — safe to persist. */
   seconds: number;
+  /** True when this save represents lesson completion (D3). */
+  completed: boolean;
 }
 
 /** The action should skip the write; never throw to the client. */
@@ -112,7 +116,7 @@ export type ResolveSavePositionResult = WriteVerdict | SkipVerdict;
 export function resolveSavePosition(
   input: ResolveSavePositionInput,
 ): ResolveSavePositionResult {
-  const { guard, authorize, seconds, duration } = input;
+  const { guard, authorize, seconds, duration, completed } = input;
 
   // 1. Session gate.
   if (!guard.ok) {
@@ -131,5 +135,6 @@ export function resolveSavePosition(
     write: true,
     enrollmentId: authorize.enrollment.id,
     seconds: clamped,
+    completed: completed ?? false,
   };
 }
