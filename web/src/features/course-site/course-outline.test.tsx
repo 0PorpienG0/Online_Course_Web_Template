@@ -1,0 +1,163 @@
+// @vitest-environment jsdom
+//
+// T6 Part A — CourseOutline component tests.
+//
+// Fixture: 2 chapters.
+//   Chapter 1 ("Intro"): completed lesson, in-progress lesson, not-started
+//     lesson with a null duration.
+//   Chapter 2 ("Advanced"): fully completed (single lesson) — used to assert
+//     the chapter-level done-check + "n/m lessons" count.
+//
+// Collapsed-chapter contract: a collapsed chapter's lesson links are not
+// rendered at all (asserted via queryByRole returning null), consistent with
+// the `data-open` attribute on the chapter section.
+
+import { describe, it, expect } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { CourseOutline } from "./course-outline";
+import type { CourseOutline as CourseOutlineData } from "@/features/player/outline-core";
+
+const outline: CourseOutlineData = {
+  courseId: "course-1",
+  slug: "test-course",
+  title: "Test Course",
+  description: null,
+  chapters: [
+    {
+      id: "chapter-1",
+      title: "Intro",
+      order: 0,
+      lessons: [
+        {
+          id: "lesson-1",
+          title: "Completed Lesson",
+          order: 0,
+          durationSeconds: 720,
+          isPreview: false,
+          progress: { positionSeconds: 720, completed: true, updatedAt: new Date("2026-01-01") },
+        },
+        {
+          id: "lesson-2",
+          title: "In Progress Lesson",
+          order: 1,
+          durationSeconds: 300,
+          isPreview: true,
+          progress: { positionSeconds: 50, completed: false, updatedAt: new Date("2026-01-02") },
+        },
+        {
+          id: "lesson-3",
+          title: "Not Started Lesson",
+          order: 2,
+          durationSeconds: null,
+          isPreview: false,
+          progress: { positionSeconds: 0, completed: false, updatedAt: null },
+        },
+      ],
+    },
+    {
+      id: "chapter-2",
+      title: "Advanced",
+      order: 1,
+      lessons: [
+        {
+          id: "lesson-4",
+          title: "Advanced Lesson",
+          order: 0,
+          durationSeconds: 600,
+          isPreview: false,
+          progress: { positionSeconds: 600, completed: true, updatedAt: new Date("2026-01-03") },
+        },
+      ],
+    },
+  ],
+};
+
+describe("CourseOutline", () => {
+  it("opens the first chapter and collapses the rest by default", () => {
+    render(<CourseOutline outline={outline} />);
+
+    expect(screen.getByTestId("chapter-chapter-1")).toHaveAttribute("data-open", "true");
+    expect(screen.getByTestId("chapter-chapter-2")).toHaveAttribute("data-open", "false");
+
+    expect(screen.getByRole("link", { name: /Completed Lesson/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Advanced Lesson/ })).not.toBeInTheDocument();
+  });
+
+  it("expands chapter 2 when its toggle is clicked", async () => {
+    const user = userEvent.setup();
+    render(<CourseOutline outline={outline} />);
+
+    await user.click(screen.getByTestId("chapter-toggle-chapter-2"));
+
+    expect(screen.getByTestId("chapter-chapter-2")).toHaveAttribute("data-open", "true");
+    expect(screen.getByRole("link", { name: /Advanced Lesson/ })).toBeInTheDocument();
+  });
+
+  it("renders each visible lesson row as a link to /watch/{lessonId}", () => {
+    render(<CourseOutline outline={outline} />);
+
+    expect(screen.getByRole("link", { name: /Completed Lesson/ })).toHaveAttribute(
+      "href",
+      "/watch/lesson-1",
+    );
+    expect(screen.getByRole("link", { name: /In Progress Lesson/ })).toHaveAttribute(
+      "href",
+      "/watch/lesson-2",
+    );
+    expect(screen.getByRole("link", { name: /Not Started Lesson/ })).toHaveAttribute(
+      "href",
+      "/watch/lesson-3",
+    );
+  });
+
+  it("flips the action label per lesson progress state", () => {
+    render(<CourseOutline outline={outline} />);
+
+    const completedRow = screen.getByRole("link", { name: /Completed Lesson/ });
+    expect(within(completedRow).getByText("Rewatch")).toBeInTheDocument();
+
+    const inProgressRow = screen.getByRole("link", { name: /In Progress Lesson/ });
+    expect(within(inProgressRow).getByText("Resume")).toBeInTheDocument();
+
+    const notStartedRow = screen.getByRole("link", { name: /Not Started Lesson/ });
+    expect(within(notStartedRow).getByText("Start")).toBeInTheDocument();
+  });
+
+  it("never renders '0 min' and formats known durations", () => {
+    render(<CourseOutline outline={outline} />);
+
+    const notStartedRow = screen.getByRole("link", { name: /Not Started Lesson/ });
+    expect(within(notStartedRow).queryByText(/min/)).not.toBeInTheDocument();
+
+    const completedRow = screen.getByRole("link", { name: /Completed Lesson/ });
+    expect(within(completedRow).getByText("12 min")).toBeInTheDocument();
+  });
+
+  it("shows a preview badge on preview lessons only", () => {
+    render(<CourseOutline outline={outline} />);
+
+    const previewRow = screen.getByRole("link", { name: /In Progress Lesson/ });
+    expect(within(previewRow).getByText("Preview")).toBeInTheDocument();
+
+    const nonPreviewRow = screen.getByRole("link", { name: /Completed Lesson/ });
+    expect(within(nonPreviewRow).queryByText("Preview")).not.toBeInTheDocument();
+  });
+
+  it("shows the done-check and correct n/m count on a fully-completed chapter", async () => {
+    const user = userEvent.setup();
+    render(<CourseOutline outline={outline} />);
+
+    const chapter2 = screen.getByTestId("chapter-chapter-2");
+    expect(within(chapter2).getByText("1/1 lessons")).toBeInTheDocument();
+    expect(within(chapter2).getByTestId("chapter-done-chapter-2")).toBeInTheDocument();
+
+    const chapter1 = screen.getByTestId("chapter-chapter-1");
+    expect(within(chapter1).getByText("1/3 lessons")).toBeInTheDocument();
+    expect(within(chapter1).queryByTestId("chapter-done-chapter-1")).not.toBeInTheDocument();
+
+    // Sanity: interacting doesn't change the counts.
+    await user.click(screen.getByTestId("chapter-toggle-chapter-2"));
+    expect(within(chapter2).getByText("1/1 lessons")).toBeInTheDocument();
+  });
+});

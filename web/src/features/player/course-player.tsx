@@ -96,6 +96,13 @@ export interface CoursePlayerProps {
    * usable chapters disables all chapter UI (segment rail, widget, nav).
    */
   chapters?: Chapter[];
+  /**
+   * The lesson to advance to when THIS lesson's video ends (flattened order,
+   * resolved server-side by the watch page via getCourseOutline). Null/undefined
+   * = this is the last lesson → the end card shows a course-complete state with
+   * no "continue" button.
+   */
+  nextLessonId?: string | null;
 }
 
 // Mint API response shapes.
@@ -447,6 +454,7 @@ export function CoursePlayer({
   seed,
   initialPositionSeconds,
   chapters,
+  nextLessonId,
 }: CoursePlayerProps) {
   // A4: navigate away from the takenover terminal dialog's OK button.
   const router = useRouter();
@@ -559,6 +567,11 @@ export function CoursePlayer({
   const containerRef = useRef<HTMLDivElement>(null);
   // Track save-position debounce timer.
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Set true once the video fires its DOM `ended` event. Distinct from the
+  // ProtectionStatus "ended" (access ended). Blocks post-completion saves so the
+  // reset-to-0 write is not clobbered by a trailing throttled/pagehide save.
+  const endedRef = useRef(false);
+  const [videoEnded, setVideoEnded] = useState(false);
   // Live mirror of the control bar's computed visibility. Read by CenterControls
   // at pointerdown (before the activity handler reveals the bar) for the touch
   // reveal-first rule. Assigned during render below, just after barVisible.
@@ -1022,12 +1035,15 @@ export function CoursePlayer({
 
   const flushSavePosition = useCallback(() => {
     const video = videoRef.current;
-    if (!video || video.currentTime === 0) return;
+    if (!video || video.currentTime === 0 || endedRef.current) return;
     // Fire-and-forget; savePosition never throws.
     void savePosition(lessonId, video.currentTime, video.duration || null);
   }, [lessonId]);
 
   const scheduleSavePosition = useCallback(() => {
+    // Blocked once the video has ended (iron rule): stop trailing saves so the
+    // reset-to-0 write from the `ended` handler is never clobbered.
+    if (endedRef.current) return;
     // Throttle, not debounce: timeupdate fires ~4×/sec, so clearing and
     // re-arming on every tick would mean the timer never elapses during
     // continuous playback. Instead, if a save is already pending, let it run —
@@ -1407,6 +1423,41 @@ export function CoursePlayer({
   }, [refreshChapterIndex]);
 
   // ---------------------------------------------------------------------------
+  // Video `ended` — distinct from the ProtectionStatus "ended" (access ended).
+  // Stamps completion (D3) and shows the end-of-video card. The endedRef guard
+  // stops any trailing throttled/pagehide save from clobbering the reset-to-0
+  // write savePosition(..., completed=true) performs server-side.
+  // ---------------------------------------------------------------------------
+
+  const handleEnded = useCallback(() => {
+    const video = videoRef.current;
+    endedRef.current = true;               // stop trailing saves (iron rule)
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    // Stamp completion: savePosition with completed=true resets position to 0
+    // and sets completedAt server-side (D3). Fire-and-forget; never throws.
+    void savePosition(lessonId, video?.duration || 0, video?.duration || null, true);
+    setVideoEnded(true);
+  }, [lessonId]);
+
+  // "Watch again" from the end card: clear the ended state and replay from 0.
+  const handleReplay = useCallback(() => {
+    endedRef.current = false;
+    setVideoEnded(false);
+    const video = videoRef.current;
+    if (video) {
+      video.currentTime = 0;
+      void video.play?.();
+    }
+  }, []);
+
+  const handleContinue = useCallback(() => {
+    if (nextLessonId) router.push(`/watch/${nextLessonId}`);
+  }, [router, nextLessonId]);
+
+  // ---------------------------------------------------------------------------
   // Flush on pagehide and visibilitychange (hidden).
   // Do NOT use beforeunload — spec-prohibited on mobile.
   // ---------------------------------------------------------------------------
@@ -1582,7 +1633,7 @@ export function CoursePlayer({
 
   // CenterControls is active only when the gate is open and no terminal overlay
   // is showing (the spinner / terminal overlay at z-30 own those moments).
-  const centerActive = canPlay && !showTerminalOverlay;
+  const centerActive = canPlay && !showTerminalOverlay && !videoEnded;
 
   // Mirror barVisible into a ref (after-commit) so CenterControls can snapshot
   // the pre-interaction value at pointerdown for the touch reveal-first rule.
@@ -1629,6 +1680,7 @@ export function CoursePlayer({
           onLoadedMetadata={handleLoadedMetadata}
           onTimeUpdate={handleTimeUpdate}
           onSeeked={handleSeeked}
+          onEnded={handleEnded}
         />
 
         {/* Watermark overlay — z-10. ALWAYS rendered (E2E contract).
@@ -1751,6 +1803,47 @@ export function CoursePlayer({
                 OK
               </button>
             )}
+          </div>
+        )}
+
+        {/* End-of-video card — z-40: DOM `ended` event fired. Distinct from the
+            access-ended terminal splash above (which is a ProtectionStatus,
+            unrelated to this event) — different copy, different layer, never
+            reuses "Your access has ended". The access-terminal always wins if
+            both could apply (gated on !showTerminalOverlay). */}
+        {videoEnded && !showTerminalOverlay && (
+          <div
+            data-testid="lesson-complete-card"
+            className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-background/90 text-center"
+            role="dialog"
+            aria-live="polite"
+          >
+            <p className="px-6 text-base font-semibold text-foreground">
+              {nextLessonId ? "Lesson complete" : "Course complete"}
+            </p>
+            <p className="px-6 text-sm text-foreground/70">
+              {nextLessonId
+                ? "Continue to the next lesson?"
+                : "You've finished the last lesson."}
+            </p>
+            <div className="mt-2 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={handleReplay}
+                className="rounded-md border border-foreground/30 px-4 py-2 text-sm font-medium text-foreground hover:bg-foreground/10"
+              >
+                Watch again
+              </button>
+              {nextLessonId && (
+                <button
+                  type="button"
+                  onClick={handleContinue}
+                  className="rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background hover:opacity-90"
+                >
+                  Continue to next lesson
+                </button>
+              )}
+            </div>
           </div>
         )}
 

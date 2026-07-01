@@ -13,6 +13,12 @@
 //   - Returns { ok: boolean } so the caller can optionally log failures without
 //     coupling to implementation details.
 //
+// Write target (D6): this action upserts the per-lesson `LessonProgress` row
+// (keyed by the compound `enrollmentId_lessonId` unique constraint), not the
+// legacy `Enrollment.lastPositionSeconds` column. That column is kept in the
+// schema but is now unread/unwritten (D5) — course-home progress and resume
+// come from `LessonProgress` going forward.
+//
 // Security invariants (proven by save-position-core.test.ts):
 //   - sessionGuard() runs first — 401 is gated before any DB access.
 //   - authorizeLesson() resolves enrollmentId server-side from the session user
@@ -35,16 +41,19 @@ export interface SavePositionResult {
 }
 
 /**
- * Persist the viewer's current playback position for resumption on next load.
+ * Persist the viewer's current playback position for resumption on next load,
+ * and optionally stamp lesson completion.
  *
  * @param lessonId  The lesson being watched (used to resolve enrollment server-side).
  * @param seconds   Client-supplied position in seconds. Clamped to [0, duration].
  * @param duration  Server-known video duration, or null when unavailable.
+ * @param completed Stamped true by the player's 'ended' event (D3). Defaults to false.
  */
 export async function savePosition(
   lessonId: string,
   seconds: number,
   duration: number | null,
+  completed: boolean = false,
 ): Promise<SavePositionResult> {
   try {
     // 1. Authenticate.
@@ -60,17 +69,42 @@ export async function savePosition(
     );
 
     // 3. Pure decision: combine guard + authorize + clamp into a write/skip verdict.
-    const verdict = resolveSavePosition({ guard, authorize, seconds, duration });
+    const verdict = resolveSavePosition({
+      guard,
+      authorize,
+      seconds,
+      duration,
+      completed,
+    });
 
     if (!verdict.write) {
       // Gate refused or session invalid — silently skip.
       return { ok: false };
     }
 
-    // 4. Persist to the server-resolved enrollment row (never a client id).
-    await prisma.enrollment.update({
-      where: { id: verdict.enrollmentId },
-      data: { lastPositionSeconds: verdict.seconds },
+    // 4. Upsert the server-resolved enrollment's LessonProgress row (never a
+    //    client-supplied enrollmentId).
+    //
+    //    D3: on completion we reset positionSeconds to 0 for a clean replay
+    //    and stamp completedAt. A normal mid-play save only advances
+    //    positionSeconds and must NOT clear an existing completedAt — a
+    //    completed lesson stays completed even when rewatched.
+    await prisma.lessonProgress.upsert({
+      where: {
+        enrollmentId_lessonId: {
+          enrollmentId: verdict.enrollmentId,
+          lessonId,
+        },
+      },
+      create: {
+        enrollmentId: verdict.enrollmentId,
+        lessonId,
+        positionSeconds: verdict.completed ? 0 : verdict.seconds,
+        completedAt: verdict.completed ? new Date() : null,
+      },
+      update: verdict.completed
+        ? { positionSeconds: 0, completedAt: new Date() }
+        : { positionSeconds: verdict.seconds },
     });
 
     return { ok: true };

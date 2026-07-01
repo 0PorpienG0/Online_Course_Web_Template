@@ -136,21 +136,23 @@ model Course {
 // Recursive tree. Phase 1 uses it flat (Course -> lesson), but the self-relation
 // is real so deeper shapes work later without a migration.
 model ContentNode {
-  id           String          @id @default(cuid())
-  courseId     String
-  parentId     String?
-  order        Int             @default(0)
-  type         ContentNodeType
-  title        String
-  bunnyVideoId String? // set on lesson nodes
-  isPreview    Boolean         @default(false)
-  createdAt    DateTime        @default(now())
-  updatedAt    DateTime        @updatedAt
+  id              String          @id @default(cuid())
+  courseId        String
+  parentId        String?
+  order           Int             @default(0)
+  type            ContentNodeType
+  title           String
+  bunnyVideoId    String? // set on lesson nodes
+  durationSeconds Int? // seconds; null -> duration unknown, never rendered as "0 min"
+  isPreview       Boolean         @default(false)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
-  course   Course        @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  parent   ContentNode?  @relation("NodeChildren", fields: [parentId], references: [id], onDelete: Cascade)
-  children ContentNode[] @relation("NodeChildren")
-  chapters Chapter[]
+  course         Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  parent         ContentNode?     @relation("NodeChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  children       ContentNode[]    @relation("NodeChildren")
+  chapters       Chapter[]
+  lessonProgress LessonProgress[]
 
   @@index([courseId])
   @@index([parentId])
@@ -188,13 +190,35 @@ model Enrollment {
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course         Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lessonProgress LessonProgress[]
 
   @@unique([userId, courseId])
   @@index([userId])
   @@index([courseId])
   @@map("enrollment")
+}
+
+// Per enrollment+lesson playback progress (course-details redesign). Keyed by
+// enrollmentId (reuses the id resolveSavePosition returns; cascades on unenroll).
+// positionSeconds = resume point; completedAt stamped on the player `ended` event.
+model LessonProgress {
+  id              String    @id @default(cuid())
+  enrollmentId    String
+  lessonId        String
+  positionSeconds Int       @default(0)
+  completedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  enrollment Enrollment  @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  lesson     ContentNode @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([enrollmentId, lessonId])
+  @@index([enrollmentId])
+  @@index([lessonId])
+  @@map("lesson_progress")
 }
 
 model PlaybackLease {

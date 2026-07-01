@@ -198,7 +198,12 @@ describe("resolveSavePosition", () => {
       seconds: 50,
       duration: 120,
     });
-    expect(result).toEqual({ write: true, enrollmentId: "enr-1", seconds: 50 });
+    expect(result).toEqual({
+      write: true,
+      enrollmentId: "enr-1",
+      seconds: 50,
+      completed: false,
+    });
   });
 
   it("AC5 — enrollmentId comes from authorize.enrollment.id (server-resolved, not client)", () => {
@@ -286,5 +291,74 @@ describe("resolveSavePosition", () => {
     } else {
       throw new Error("Expected write:true");
     }
+  });
+
+  // ── completed flag (D3/D6) ───────────────────────────────────────────────────
+
+  it("AC7 — completed omitted → verdict.completed === false (write:true, correct enrollmentId, clamped seconds)", () => {
+    const result = resolveSavePosition({
+      guard: guardOk,
+      authorize: authorizeOk,
+      seconds: 999,
+      duration: 120,
+    });
+    expect(result).toEqual({
+      write: true,
+      enrollmentId: "enr-1",
+      seconds: 120,
+      completed: false,
+    });
+  });
+
+  it("AC7 — completed: true → verdict.completed === true", () => {
+    const result = resolveSavePosition({
+      guard: guardOk,
+      authorize: authorizeOk,
+      seconds: 50,
+      duration: 120,
+      completed: true,
+    });
+    expect(result).toEqual({
+      write: true,
+      enrollmentId: "enr-1",
+      seconds: 50,
+      completed: true,
+    });
+  });
+
+  it("AC7 — completed: false → verdict.completed === false", () => {
+    const result = resolveSavePosition({
+      guard: guardOk,
+      authorize: authorizeOk,
+      seconds: 50,
+      duration: 120,
+      completed: false,
+    });
+    expect(result).toEqual({
+      write: true,
+      enrollmentId: "enr-1",
+      seconds: 50,
+      completed: false,
+    });
+  });
+
+  // ── skip-path assertions still hold without `completed` ─────────────────────
+
+  it("AC7 — skip paths do not carry a completed field", () => {
+    const guardFailResult = resolveSavePosition({
+      guard: guardFail,
+      authorize: authorizeOk,
+      seconds: 30,
+      duration: 120,
+    });
+    expect(guardFailResult).toEqual({ write: false, reason: "unauthorized" });
+
+    const authorizeFailResult = resolveSavePosition({
+      guard: guardOk,
+      authorize: { ok: false, reason: "capped" },
+      seconds: 30,
+      duration: 120,
+    });
+    expect(authorizeFailResult).toEqual({ write: false, reason: "capped" });
   });
 });
