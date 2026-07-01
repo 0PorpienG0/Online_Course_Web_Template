@@ -5,6 +5,9 @@
 //
 // Response matrix:
 //   401 { ok:false }                        — no/revoked session
+//   403 { ok:false, reason:"unattested" }   — shell attestation seam (NO-OP,
+//                                             fail-open today — see attest.ts;
+//                                             currently unreachable)
 //   400 { ok:false, reason:"bad_request" }  — missing/invalid lessonId
 //   404 { ok:false, reason:"not_found" }    — lesson missing, wrong type, no bunnyVideoId
 //   403 { ok:false, reason:"none"|"expired"|"capped" } — enrollment gate
@@ -12,6 +15,7 @@
 //   200 { token, expires, hlsUrl[, thumbToken, thumbExpires] } — success
 
 import { sessionGuard } from "@/features/auth/session-guard.server";
+import { attestPlaybackContext } from "@/features/video-protect/attest";
 import { authorizeLesson } from "@/features/video-protect/authorize-lesson";
 import {
   lessonStore,
@@ -27,7 +31,17 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ ok: false }, { status: 401 });
   }
 
-  // 2. Parse body.
+  // 2. Attest — no-op today (fail-open; native shells don't exist yet), but
+  // wired so the future real check is enforced automatically. See attest.ts.
+  const attest = await attestPlaybackContext(request);
+  if (!attest.ok) {
+    return Response.json(
+      { ok: false, reason: "unattested" },
+      { status: 403 },
+    );
+  }
+
+  // 3. Parse body.
   let lessonId: string;
   try {
     const body = await request.json();
@@ -45,7 +59,7 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  // 3. Authorize.
+  // 4. Authorize.
   const auth = await authorizeLesson(
     lessonStore,
     enrollmentStore,
@@ -61,7 +75,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ ok: false, reason: auth.reason }, { status: 403 });
   }
 
-  // 4. Mint stream token — reads env inside the handler, never at module scope.
+  // 5. Mint stream token — reads env inside the handler, never at module scope.
   const mint = mintToken(auth.bunnyVideoId);
   if (!mint.ok) {
     return Response.json(
@@ -70,7 +84,7 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  // 5. Mint the long-lived, seek-scoped thumbnail token (D1/D2). Fail-soft: if
+  // 6. Mint the long-lived, seek-scoped thumbnail token (D1/D2). Fail-soft: if
   // it can't be minted, omit it from the response rather than failing the whole
   // mint — the client falls back to the rotating stream token (old behavior).
   const thumb = mintThumbToken(auth.bunnyVideoId);

@@ -8,8 +8,11 @@
 // null so the next (resume) beat credits 0 — the idle pause gap is never
 // counted. See applyHeartbeat for the mechanics.
 //
-// Four outcomes ordered 401-before-credit, credit-before-cap (CC-1):
+// Outcomes ordered 401-before-credit, credit-before-cap (CC-1):
 //   401 { ok:false }                          — no/revoked session (no credit)
+//   403 { ok:false, reason:"unattested" }     — shell attestation seam (NO-OP,
+//                                               fail-open today — see attest.ts;
+//                                               currently unreachable)
 //   400 { ok:false, reason:"bad_request" }    — missing/invalid lessonId
 //   404 { ok:false, reason:"not_found" }      — lesson missing or no video
 //   403 { ok:false, reason:"none"|"expired" } — enrollment gate (no "capped" here
@@ -22,6 +25,7 @@
 //   200 { ok:true, token, expires }           — success, fresh token
 
 import { sessionGuard } from "@/features/auth/session-guard.server";
+import { attestPlaybackContext } from "@/features/video-protect/attest";
 import { authorizeLesson } from "@/features/video-protect/authorize-lesson";
 import { applyHeartbeat } from "@/features/video-protect/heartbeat-core";
 import {
@@ -38,7 +42,17 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ ok: false }, { status: 401 });
   }
 
-  // 2. Parse body.
+  // 2. Attest — no-op today (fail-open; native shells don't exist yet), but
+  // wired so the future real check is enforced automatically. See attest.ts.
+  const attest = await attestPlaybackContext(request);
+  if (!attest.ok) {
+    return Response.json(
+      { ok: false, reason: "unattested" },
+      { status: 403 },
+    );
+  }
+
+  // 3. Parse body.
   let lessonId: string;
   let paused = false;
   try {
@@ -58,7 +72,7 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  // 3. Authorize — resolves lesson → enrollment and checks access gate.
+  // 4. Authorize — resolves lesson → enrollment and checks access gate.
   const auth = await authorizeLesson(
     lessonStore,
     enrollmentStore,
@@ -79,7 +93,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ ok: false, reason: auth.reason }, { status: 403 });
   }
 
-  // 4. Credit: fetch lastBeatAt (not included in EnrollmentRow from authorize).
+  // 5. Credit: fetch lastBeatAt (not included in EnrollmentRow from authorize).
   const row = await prisma.enrollment.findUnique({
     where: { id: auth.enrollment.id },
     select: { lastBeatAt: true },
@@ -100,7 +114,7 @@ export async function POST(request: Request): Promise<Response> {
   // The seconds this beat adds (already clamped by applyHeartbeat).
   const credited = result.watchSecondsUsed - auth.enrollment.watchSecondsUsed;
 
-  // 5. Persist with an ATOMIC increment, not an absolute write. Concurrent beats
+  // 6. Persist with an ATOMIC increment, not an absolute write. Concurrent beats
   // on the same enrollment (the multi-device sharing case the cap defends
   // against) would otherwise read the same total and clobber each other's
   // credit — under-counting watch time and weakening the cap. Decide "capped"
@@ -118,7 +132,7 @@ export async function POST(request: Request): Promise<Response> {
     updated.watchCapSeconds !== null &&
     updated.watchSecondsUsed >= updated.watchCapSeconds;
 
-  // 6. Decide: just hit cap this beat → capped at 200, else mint fresh token.
+  // 7. Decide: just hit cap this beat → capped at 200, else mint fresh token.
   if (capped) {
     // Credited but now capped — enforce by refusing the re-mint.
     return Response.json({ ok: false, reason: "capped" }, { status: 200 });
