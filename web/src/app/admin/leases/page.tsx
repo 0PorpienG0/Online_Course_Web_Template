@@ -1,0 +1,32 @@
+import { redirect } from "next/navigation";
+
+import { sessionGuard } from "@/features/auth/session-guard.server";
+import { roleStore, leaseListStore } from "@/features/admin/stores";
+import { LeaseList } from "@/features/admin/ui/lease-list";
+
+// T10 — force-release admin surface. The /admin layout (T8) already bounces
+// non-staff, but force-release is ADMIN-ONLY (a teacher must not be able to
+// clear another learner's concurrency lease), so this page re-reads the role
+// and bounces teachers to the enroll surface. The real boundary remains the
+// admin-only gate inside forceReleaseAction; this is defence-in-depth + UX.
+export default async function AdminLeasesPage() {
+  const guard = await sessionGuard();
+  const role = guard.ok ? await roleStore.getUserRole(guard.user.id) : null;
+  if (role !== "admin") redirect("/admin/enroll");
+
+  const leases = await leaseListStore.list();
+
+  return (
+    <section className="mx-auto w-full max-w-3xl px-4 py-12 sm:px-6">
+      <div className="mb-8 space-y-1">
+        <h1 className="text-3xl font-semibold tracking-tight">
+          Active playback leases
+        </h1>
+        <p className="text-muted-foreground">
+          Release a stuck lease to let the learner start a new playback session.
+        </p>
+      </div>
+      <LeaseList leases={leases} />
+    </section>
+  );
+}
