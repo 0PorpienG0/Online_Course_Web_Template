@@ -1,0 +1,278 @@
+// Branch B (T2) — Prisma-backed admin stores. Asserts each store method issues
+// the EXACT single prisma statement (where/select/data shape) the interfaces
+// in ./types require, and maps the raw row to the returned shape. Mirrors the
+// mocking idiom in src/features/video-protect/stores.test.ts.
+
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/shared/db/client", () => ({ prisma: {} }));
+
+import { roleStore, courseStore, enrollmentWriteStore, userStore } from "./stores";
+import { prisma } from "@/shared/db/client";
+
+describe("roleStore.getUserRole", () => {
+  beforeEach(() => {
+    (prisma as unknown as { user: unknown }).user = {
+      findUnique: vi.fn(),
+    };
+  });
+
+  it("issues a single findUnique scoped by id, selecting role", async () => {
+    const { user } = prisma as unknown as {
+      user: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    user.findUnique.mockResolvedValueOnce({ role: "teacher" });
+
+    const role = await roleStore.getUserRole("user-1");
+
+    expect(user.findUnique).toHaveBeenCalledTimes(1);
+    expect(user.findUnique).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      select: { role: true },
+    });
+    expect(role).toBe("teacher");
+  });
+
+  it("missing user maps to null", async () => {
+    const { user } = prisma as unknown as {
+      user: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    user.findUnique.mockResolvedValueOnce(null);
+
+    const role = await roleStore.getUserRole("ghost");
+
+    expect(role).toBeNull();
+  });
+});
+
+describe("courseStore.isCourseTaughtBy", () => {
+  beforeEach(() => {
+    (prisma as unknown as { course: unknown }).course = {
+      findUnique: vi.fn(),
+    };
+  });
+
+  it("issues a single findUnique scoped by id, selecting teacherId, and compares", async () => {
+    const { course } = prisma as unknown as {
+      course: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    course.findUnique.mockResolvedValueOnce({ teacherId: "teacher-1" });
+
+    const taught = await courseStore.isCourseTaughtBy("course-1", "teacher-1");
+
+    expect(course.findUnique).toHaveBeenCalledTimes(1);
+    expect(course.findUnique).toHaveBeenCalledWith({
+      where: { id: "course-1" },
+      select: { teacherId: true },
+    });
+    expect(taught).toBe(true);
+  });
+
+  it("different teacher -> false", async () => {
+    const { course } = prisma as unknown as {
+      course: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    course.findUnique.mockResolvedValueOnce({ teacherId: "someone-else" });
+
+    const taught = await courseStore.isCourseTaughtBy("course-1", "teacher-1");
+
+    expect(taught).toBe(false);
+  });
+
+  it("missing course -> false", async () => {
+    const { course } = prisma as unknown as {
+      course: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    course.findUnique.mockResolvedValueOnce(null);
+
+    const taught = await courseStore.isCourseTaughtBy("ghost", "teacher-1");
+
+    expect(taught).toBe(false);
+  });
+});
+
+describe("courseStore.findPolicy", () => {
+  beforeEach(() => {
+    (prisma as unknown as { course: unknown }).course = {
+      findUnique: vi.fn(),
+    };
+  });
+
+  it("issues a single findUnique scoped by id, selecting the policy fields", async () => {
+    const { course } = prisma as unknown as {
+      course: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    const row = { accessType: "duration", durationDays: 30, watchTimeCapHours: 10 };
+    course.findUnique.mockResolvedValueOnce(row);
+
+    const policy = await courseStore.findPolicy("course-1");
+
+    expect(course.findUnique).toHaveBeenCalledTimes(1);
+    expect(course.findUnique).toHaveBeenCalledWith({
+      where: { id: "course-1" },
+      select: { accessType: true, durationDays: true, watchTimeCapHours: true },
+    });
+    expect(policy).toEqual(row);
+  });
+
+  it("missing course -> null", async () => {
+    const { course } = prisma as unknown as {
+      course: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    course.findUnique.mockResolvedValueOnce(null);
+
+    const policy = await courseStore.findPolicy("ghost");
+
+    expect(policy).toBeNull();
+  });
+});
+
+describe("courseStore.listForSelect", () => {
+  beforeEach(() => {
+    (prisma as unknown as { course: unknown }).course = {
+      findMany: vi.fn(),
+    };
+  });
+
+  it("issues a single findMany selecting id/title, ordered by title asc", async () => {
+    const { course } = prisma as unknown as {
+      course: { findMany: ReturnType<typeof vi.fn> };
+    };
+    const rows = [{ id: "c1", title: "Alpha" }, { id: "c2", title: "Beta" }];
+    course.findMany.mockResolvedValueOnce(rows);
+
+    const options = await courseStore.listForSelect();
+
+    expect(course.findMany).toHaveBeenCalledTimes(1);
+    expect(course.findMany).toHaveBeenCalledWith({
+      select: { id: true, title: true },
+      orderBy: { title: "asc" },
+    });
+    expect(options).toEqual(rows);
+  });
+});
+
+describe("enrollmentWriteStore.create", () => {
+  beforeEach(() => {
+    (prisma as unknown as { enrollment: unknown }).enrollment = {
+      create: vi.fn(async () => ({})),
+    };
+  });
+
+  it("issues a single create with the exact data shape", async () => {
+    const { enrollment } = prisma as unknown as {
+      enrollment: { create: ReturnType<typeof vi.fn> };
+    };
+    const expiresAt = new Date("2026-08-01T00:00:00.000Z");
+
+    await enrollmentWriteStore.create("user-1", "course-1", {
+      watchCapSeconds: 36000,
+      expiresAt,
+    });
+
+    expect(enrollment.create).toHaveBeenCalledTimes(1);
+    expect(enrollment.create).toHaveBeenCalledWith({
+      data: {
+        userId: "user-1",
+        courseId: "course-1",
+        watchCapSeconds: 36000,
+        expiresAt,
+      },
+    });
+  });
+
+  it("propagates a P2002 unique-violation rejection (no catch)", async () => {
+    const { enrollment } = prisma as unknown as {
+      enrollment: { create: ReturnType<typeof vi.fn> };
+    };
+    const p2002 = Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+    enrollment.create.mockRejectedValueOnce(p2002);
+
+    await expect(
+      enrollmentWriteStore.create("user-1", "course-1", {
+        watchCapSeconds: null,
+        expiresAt: null,
+      }),
+    ).rejects.toBe(p2002);
+  });
+});
+
+describe("enrollmentWriteStore.deleteByUserCourse", () => {
+  beforeEach(() => {
+    (prisma as unknown as { enrollment: unknown }).enrollment = {
+      deleteMany: vi.fn(),
+    };
+  });
+
+  it("issues a single deleteMany scoped by userId/courseId and returns the count", async () => {
+    const { enrollment } = prisma as unknown as {
+      enrollment: { deleteMany: ReturnType<typeof vi.fn> };
+    };
+    enrollment.deleteMany.mockResolvedValueOnce({ count: 1 });
+
+    const count = await enrollmentWriteStore.deleteByUserCourse("user-1", "course-1");
+
+    expect(enrollment.deleteMany).toHaveBeenCalledTimes(1);
+    expect(enrollment.deleteMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", courseId: "course-1" },
+    });
+    expect(count).toBe(1);
+  });
+
+  it("idempotent no-op returns 0", async () => {
+    const { enrollment } = prisma as unknown as {
+      enrollment: { deleteMany: ReturnType<typeof vi.fn> };
+    };
+    enrollment.deleteMany.mockResolvedValueOnce({ count: 0 });
+
+    const count = await enrollmentWriteStore.deleteByUserCourse("user-1", "course-1");
+
+    expect(count).toBe(0);
+  });
+});
+
+describe("userStore.search", () => {
+  beforeEach(() => {
+    (prisma as unknown as { user: unknown }).user = {
+      findMany: vi.fn(),
+    };
+  });
+
+  it("issues a single findMany with case-insensitive OR name/email contains, default limit 20", async () => {
+    const { user } = prisma as unknown as {
+      user: { findMany: ReturnType<typeof vi.fn> };
+    };
+    const rows = [{ id: "u1", name: "Ada", email: "ada@example.com" }];
+    user.findMany.mockResolvedValueOnce(rows);
+
+    const results = await userStore.search("ada");
+
+    expect(user.findMany).toHaveBeenCalledTimes(1);
+    expect(user.findMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { name: { contains: "ada", mode: "insensitive" } },
+          { email: { contains: "ada", mode: "insensitive" } },
+        ],
+      },
+      select: { id: true, name: true, email: true },
+      take: 20,
+      orderBy: { name: "asc" },
+    });
+    expect(results).toEqual(rows);
+  });
+
+  it("honors an explicit limit override", async () => {
+    const { user } = prisma as unknown as {
+      user: { findMany: ReturnType<typeof vi.fn> };
+    };
+    user.findMany.mockResolvedValueOnce([]);
+
+    await userStore.search("ada", 5);
+
+    expect(user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ take: 5 }),
+    );
+  });
+});
