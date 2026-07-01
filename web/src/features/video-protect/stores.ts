@@ -14,6 +14,7 @@ import "server-only";
 import { prisma } from "@/shared/db/client";
 import type { LessonStore, LessonRow } from "./authorize-lesson";
 import type { EnrollmentStore } from "@/shared/auth/enrollment-guard";
+import type { LeaseStore } from "./lease-core";
 import { signDirectoryToken, signPathToken } from "./signer";
 import { TOKEN_TTL_SECONDS, THUMB_TOKEN_TTL_SECONDS } from "./constants";
 
@@ -52,6 +53,32 @@ export const enrollmentStore: EnrollmentStore = {
         expiresAt: true,
       },
     });
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Prisma-backed LeaseStore — concurrency-cap-of-1 (see lease-core.ts)
+// ---------------------------------------------------------------------------
+//
+// Each method is a SINGLE atomic prisma statement — never findUnique-then-write
+// (that would race two concurrent claims/renews). See lease-core.ts header for
+// the claim-always-wins and fail-closed-on-missing-lease rules this backs.
+
+export const leaseStore: LeaseStore = {
+  async claim(userId: string, playbackToken: string, now: Date): Promise<void> {
+    await prisma.playbackLease.upsert({
+      where: { userId },
+      create: { userId, playbackToken, lastSeenAt: now },
+      update: { playbackToken, lastSeenAt: now },
+    });
+  },
+
+  async renew(userId: string, playbackToken: string, now: Date): Promise<number> {
+    const result = await prisma.playbackLease.updateMany({
+      where: { userId, playbackToken },
+      data: { lastSeenAt: now },
+    });
+    return result.count;
   },
 };
 
