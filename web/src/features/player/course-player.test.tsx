@@ -259,8 +259,9 @@ function setupMatchMediaMatching(matches: (query: string) => boolean) {
 // ---------------------------------------------------------------------------
 // Import the component AFTER mocks are declared (hoisted by vitest).
 // ---------------------------------------------------------------------------
-import { CoursePlayer } from "./course-player";
+import { CoursePlayer, type CoursePlayerProps } from "./course-player";
 import { useThumbnailTrack } from "./use-thumbnail-track";
+import { savePosition } from "@/features/player/save-position";
 
 // ---------------------------------------------------------------------------
 // Test data
@@ -335,7 +336,7 @@ afterEach(() => {
 // Uses waitFor so we don't need to know the exact number of microtask ticks.
 // ---------------------------------------------------------------------------
 async function renderAndWaitForBootstrap(
-  props = VALID_PROPS,
+  props: CoursePlayerProps = VALID_PROPS,
   expectSuccess = true,
 ) {
   let result: ReturnType<typeof render>;
@@ -2106,5 +2107,176 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
       (global.fetch as ReturnType<typeof vi.fn>).mock.calls.length,
     ).toBe(fetchCallsBefore);
     expect(mockRouterPush).toHaveBeenCalledWith("/courses");
+  });
+});
+
+// ===========================================================================
+// CP-END — End-of-video card (T5)
+//
+// The DOM `ended` event (fired when the <video> naturally reaches its end) is
+// wired to (a) stamp lesson completion via savePosition(..., completed=true)
+// and (b) show a distinct end-of-video card that navigates to the next lesson
+// — or a course-complete state when there is no next lesson. An endedRef
+// guard stops trailing continuous saves from clobbering the reset-to-0 write,
+// while mid-playback saves still fire before `ended`.
+//
+// IRON RULE: this card must be visually/textually distinct from the
+// access-ended splash (STATUS_TERMINAL_MESSAGES.ended = "Your access has
+// ended", a ProtectionStatus unrelated to this DOM event).
+// ===========================================================================
+
+describe("CoursePlayer — end-of-video card (CP-END)", () => {
+  it("card appears with a Continue button on `ended` when nextLessonId is set", async () => {
+    await renderAndWaitForBootstrap({
+      ...VALID_PROPS,
+      nextLessonId: "lesson-next-999",
+    });
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(video, "duration", { value: 120, configurable: true });
+
+    await act(async () => {
+      fireEvent.ended(video);
+    });
+
+    const card = screen.getByTestId("lesson-complete-card");
+    expect(card).toBeInTheDocument();
+    expect(card.textContent).toMatch(/lesson complete/i);
+    expect(
+      screen.getByRole("button", { name: /continue to next lesson/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("clicking Continue navigates to the next lesson", async () => {
+    await renderAndWaitForBootstrap({
+      ...VALID_PROPS,
+      nextLessonId: "lesson-next-999",
+    });
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(video, "duration", { value: 120, configurable: true });
+
+    await act(async () => {
+      fireEvent.ended(video);
+    });
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /continue to next lesson/i }),
+      );
+    });
+
+    expect(mockRouterPush).toHaveBeenCalledWith("/watch/lesson-next-999");
+  });
+
+  it("no next lesson → course-complete state with no continue button", async () => {
+    await renderAndWaitForBootstrap({ ...VALID_PROPS, nextLessonId: null });
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(video, "duration", { value: 120, configurable: true });
+
+    await act(async () => {
+      fireEvent.ended(video);
+    });
+
+    const card = screen.getByTestId("lesson-complete-card");
+    expect(card.textContent).toMatch(/course complete/i);
+    expect(
+      screen.queryByRole("button", { name: /continue to next lesson/i }),
+    ).toBeNull();
+  });
+
+  it("`ended` stamps completion via savePosition(..., completed=true)", async () => {
+    await renderAndWaitForBootstrap({
+      ...VALID_PROPS,
+      nextLessonId: "lesson-next-999",
+    });
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(video, "duration", { value: 120, configurable: true });
+
+    await act(async () => {
+      fireEvent.ended(video);
+    });
+
+    expect(savePosition).toHaveBeenCalledWith(
+      "lesson-abc-123",
+      expect.anything(),
+      expect.anything(),
+      true,
+    );
+  });
+
+  it("endedRef guard: post-ended saves are blocked (trailing pagehide save)", async () => {
+    await renderAndWaitForBootstrap({
+      ...VALID_PROPS,
+      nextLessonId: "lesson-next-999",
+    });
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(video, "duration", { value: 120, configurable: true });
+    Object.defineProperty(video, "currentTime", {
+      value: 50,
+      configurable: true,
+      writable: true,
+    });
+
+    // Clear any accumulated calls from earlier tests in this describe block
+    // (savePosition is not auto-cleared between tests) so the count below is
+    // scoped to this test's actions.
+    vi.mocked(savePosition).mockClear();
+
+    await act(async () => {
+      fireEvent.ended(video);
+    });
+
+    expect(savePosition).toHaveBeenCalledTimes(1);
+    vi.mocked(savePosition).mockClear();
+
+    await act(async () => {
+      fireEvent(window, new Event("pagehide"));
+    });
+
+    expect(savePosition).not.toHaveBeenCalled();
+  });
+
+  it("positive control: mid-play save still fires before `ended` (pagehide)", async () => {
+    await renderAndWaitForBootstrap({
+      ...VALID_PROPS,
+      nextLessonId: "lesson-next-999",
+    });
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(video, "duration", { value: 120, configurable: true });
+    Object.defineProperty(video, "currentTime", {
+      value: 50,
+      configurable: true,
+      writable: true,
+    });
+
+    vi.mocked(savePosition).mockClear();
+
+    await act(async () => {
+      fireEvent(window, new Event("pagehide"));
+    });
+
+    expect(savePosition).toHaveBeenCalled();
+  });
+
+  it("is textually distinct from the access-ended splash", async () => {
+    await renderAndWaitForBootstrap({
+      ...VALID_PROPS,
+      nextLessonId: "lesson-next-999",
+    });
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(video, "duration", { value: 120, configurable: true });
+
+    await act(async () => {
+      fireEvent.ended(video);
+    });
+
+    expect(screen.queryByText(/your access has ended/i)).toBeNull();
+    expect(screen.getByTestId("lesson-complete-card")).toBeInTheDocument();
   });
 });
