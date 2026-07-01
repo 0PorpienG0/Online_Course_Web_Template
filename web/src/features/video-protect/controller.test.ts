@@ -901,4 +901,53 @@ describe("A3 — beat matrix (lease + token wiring)", () => {
 
     ctrl.stop();
   });
+
+  it("a claim that races an in-flight beat is NOT dropped — it fires once that beat completes (self-kick regression)", async () => {
+    // Repro of the two-device bug: the mount accessCheck() beat is still in
+    // flight when the `play` event fires. onPlay() advances currentToken but the
+    // `beating` guard drops its claim beat; every later renew then sends a token
+    // the server never claimed a lease for → the freshly-played device kicks
+    // itself (taken_over). The deferred claim must reach the server instead.
+    const okResponse = {
+      status: 200,
+      json: () => Promise.resolve(okBody()),
+    } as unknown as Response;
+    let releaseAccess: () => void = () => {};
+    const accessInFlight = new Promise<Response>((resolve) => {
+      releaseAccess = () => resolve(okResponse);
+    });
+    const fetchImpl = vi
+      .fn()
+      .mockReturnValueOnce(accessInFlight) // mount accessCheck: stays pending
+      .mockResolvedValue(okResponse); // later beats resolve immediately
+    const tokenRef = createTokenRef();
+    const genToken = vi.fn(() => "claim-token");
+    const ctrl = createProtectionController({
+      lessonId: "L1",
+      tokenRef,
+      fetchImpl: fetchImpl as unknown as FetchFn,
+      genToken,
+    });
+
+    // Mount access-check beat starts and stays in flight (beating = true).
+    void ctrl.accessCheck();
+    await flushMicrotasks();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    // play fires WHILE accessCheck is in flight → claim is deferred, not sent.
+    ctrl.onPlay();
+    await flushMicrotasks();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    // accessCheck resolves → the deferred claim must now fire.
+    releaseAccess();
+    await flushMicrotasks();
+
+    expect(fetchImpl.mock.calls.length).toBeGreaterThanOrEqual(2);
+    const claimBody = parseBody(fetchImpl.mock.calls[1]);
+    expect(claimBody.playbackToken).toBe("claim-token");
+    expect(claimBody.claim).toBe(true);
+
+    ctrl.stop();
+  });
 });

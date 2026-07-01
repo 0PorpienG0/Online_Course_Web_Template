@@ -181,6 +181,13 @@ export function createProtectionController(
   // The current playback-lease token (A3). Null until the first onPlay(); set
   // ONLY by onPlay (a fresh value each time), reused by every other beat.
   let currentToken: string | null = null;
+  // A claim beat that fired while another beat was already in flight (the
+  // `beating` guard would otherwise drop it). onPlay has already advanced
+  // currentToken, so the claim MUST still reach the server before any renew
+  // reuses that token — otherwise the renew sends a token the server never
+  // claimed a lease for and the device kicks ITSELF (taken_over). Deferred here
+  // and fired the moment the in-flight beat completes (see beat()'s finally).
+  let pendingClaim = false;
 
   function setStatus(next: ProtectionStatus): void {
     if (status === next) return;
@@ -235,10 +242,18 @@ export function createProtectionController(
   }
 
   async function beat({ resetClock, bestEffort, lease }: BeatOptions): Promise<void> {
-    // Don't beat after stop()/a terminal outcome, and don't overlap concurrent
-    // beats (e.g., onPlay fires while the interval is mid-flight). When a pause
-    // beat is skipped by this guard, the resume beat falls back to the clamp.
-    if (stopped || beating) return;
+    // Don't beat after stop()/a terminal outcome.
+    if (stopped) return;
+    // Don't overlap concurrent beats (e.g., onPlay fires while the mount
+    // accessCheck or an interval beat is mid-flight). A skipped pause/renew beat
+    // just falls back to the resume clamp — but a skipped CLAIM must NOT be
+    // lost: onPlay has already advanced currentToken, so a dropped claim leaves
+    // every later renew sending an unclaimed token and the device kicks ITSELF.
+    // Defer it and let the finally below fire it once this beat finishes.
+    if (beating) {
+      if (lease === "claim") pendingClaim = true;
+      return;
+    }
     beating = true;
 
     try {
@@ -332,6 +347,18 @@ export function createProtectionController(
       if (!bestEffort) handleNetworkError();
     } finally {
       beating = false;
+      // Fire a claim that was deferred because it raced this beat (A3): the
+      // fresh onPlay token must claim the lease before any renew reuses it.
+      // Always CLEAR the flag here (even on a terminal outcome) so a claim that
+      // raced a beat which then terminated can't linger and fire a stale,
+      // redundant claim on the next onPlay() revival. Only actually beat when
+      // not stopped (no point claiming once access is gone / the session died).
+      if (pendingClaim) {
+        pendingClaim = false;
+        if (!stopped) {
+          void beat({ resetClock: false, bestEffort: false, lease: "claim" });
+        }
+      }
     }
   }
 
