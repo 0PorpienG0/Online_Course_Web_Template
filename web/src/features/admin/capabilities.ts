@@ -8,6 +8,7 @@
 //   admin    → ok, for every action, regardless of ownsCourse.
 //   teacher  → enroll/revoke: ok iff ownsCourse, else "not_owner";
 //              forceRelease: always "admin_only" (ownership never rescues it).
+//              register: always "admin_only" (ownership never rescues it).
 //   student  → always "not_staff", for every action.
 //   null     → deleted user / missing role → same as student: "not_staff".
 
@@ -40,7 +41,7 @@ export function authorizeAdminAction(input: {
   }
 
   if (role === "teacher") {
-    if (action === "forceRelease") {
+    if (action === "forceRelease" || action === "register") {
       return { ok: false, reason: "admin_only" };
     }
     // action is "enroll" | "revoke"

@@ -26,33 +26,37 @@ enum Role {
 }
 
 model User {
-  id            String   @id
+  id            String    @id
   name          String
-  email         String   @unique
-  emailVerified Boolean  @default(false)
+  email         String    @unique
+  emailVerified Boolean   @default(false)
   image         String?
-  role          Role     @default(student)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  role          Role      @default(student)
+  banned        Boolean   @default(false)
+  banReason     String?
+  banExpires    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   sessions      Session[]
   accounts      Account[]
   enrollments   Enrollment[]
-  taughtCourses Course[]     @relation("TeacherCourses")
+  taughtCourses Course[]       @relation("TeacherCourses")
   playbackLease PlaybackLease?
 
   @@map("user")
 }
 
 model Session {
-  id        String   @id
-  userId    String
-  token     String   @unique
-  expiresAt DateTime
-  ipAddress String?
-  userAgent String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id             String   @id
+  userId         String
+  token          String   @unique
+  expiresAt      DateTime
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  impersonatedBy String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -160,12 +164,12 @@ model ContentNode {
 }
 
 model Chapter {
-  id           String      @id @default(cuid())
+  id           String   @id @default(cuid())
   lessonId     String
   startSeconds Int
   title        String
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   lesson ContentNode @relation(fields: [lessonId], references: [id], onDelete: Cascade)
 
@@ -224,7 +228,8 @@ model LessonProgress {
 model PlaybackLease {
   userId        String   @id
   playbackToken String
-  lastSeenAt    DateTime            // display-only; written each heartbeat beat
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastSeenAt    DateTime // display-only; written each heartbeat beat
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@map("playback_lease")
 }

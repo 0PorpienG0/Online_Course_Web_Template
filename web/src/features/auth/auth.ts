@@ -10,6 +10,7 @@ import "server-only";
 import { betterAuth } from "better-auth/minimal";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
+import { admin } from "better-auth/plugins";
 
 import { prisma } from "@/shared/db/client";
 
@@ -33,9 +34,19 @@ export const auth = betterAuth({
     enabled: true,
     requireEmailVerification: false,
   },
-  // Keeps Better Auth's Set-Cookie headers flowing through Next server actions /
-  // route handlers. Must be last in the plugin chain.
-  plugins: [nextCookies()],
+  // admin plugin — enables server-side `auth.api.createUser` for admin-direct
+  // account provisioning (register students without a self-serve signup flow).
+  // `defaultRole`/`adminRoles` mirror our existing `Role` enum; the plugin adds
+  // `banned`/`banReason`/`banExpires` to `user` (see schema.prisma) and now
+  // reads `banned` on every sign-in — a login-path migration, not additive-only
+  // in behavior, even though the DB columns themselves are additive.
+  // Must come before `nextCookies()`, which keeps Better Auth's Set-Cookie
+  // headers flowing through Next server actions / route handlers and must stay
+  // last in the plugin chain.
+  plugins: [
+    admin({ defaultRole: "student", adminRoles: ["admin"] }),
+    nextCookies(),
+  ],
 });
 
 export type Auth = typeof auth;

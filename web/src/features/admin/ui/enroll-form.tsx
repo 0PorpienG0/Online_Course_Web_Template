@@ -18,12 +18,12 @@ import type {
   UserOption,
   EnrollmentOverride,
 } from "@/features/admin/types";
+import { authzReasonCopy } from "./authz-reason-copy";
 
 const REASON_COPY: Record<string, string> = {
-  unauthorized: "You’re not signed in.",
+  ...authzReasonCopy,
   not_staff: "You don’t have permission to enroll students.",
   not_owner: "You can only enroll students into courses you teach.",
-  admin_only: "Admin only.",
   course_not_found: "That course no longer exists.",
   invalid_override: "Watch-time cap and duration must be zero or greater.",
 };
