@@ -19,8 +19,6 @@ import { sessionGuard } from "@/features/auth/session-guard.server";
 import { roleStore, courseStore, enrollmentWriteStore } from "./stores";
 import { revokeEnrollment, type RevokeResult } from "./revoke-core";
 
-export type { RevokeResult };
-
 /**
  * Revoke a student's enrollment in a course. Idempotent: revoking a missing
  * enrollment is a successful no-op (`{ ok: true, removed: 0 }`).
