@@ -16,9 +16,10 @@
 //
 // Outcomes ordered 401-before-credit, credit-before-cap (CC-1):
 //   401 { ok:false }                          — no/revoked session (no credit)
-//   403 { ok:false, reason:"unattested" }     — shell attestation seam (NO-OP,
-//                                               fail-open today — see attest.ts;
-//                                               currently unreachable)
+//   403 { ok:false, reason:"unattested"|"outdated" } — shell attestation seam;
+//                                               enforced only when ATTEST_ENFORCE
+//                                               is on (default off/fail-open —
+//                                               see attest.ts)
 //   400 { ok:false, reason:"bad_request" }    — missing/invalid lessonId
 //   404 { ok:false, reason:"not_found" }      — lesson missing or no video
 //   403 { ok:false, reason:"none"|"expired" } — enrollment gate (no "capped" here
@@ -55,12 +56,13 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ ok: false }, { status: 401 });
   }
 
-  // 2. Attest — no-op today (fail-open; native shells don't exist yet), but
-  // wired so the future real check is enforced automatically. See attest.ts.
+  // 2. Attest — real HMAC verification (see attest.ts), but only enforced
+  // when ATTEST_ENFORCE is on (default off/fail-open — no native shells in
+  // prod yet).
   const attest = await attestPlaybackContext(request);
   if (!attest.ok) {
     return Response.json(
-      { ok: false, reason: "unattested" },
+      { ok: false, reason: attest.reason },
       { status: 403 },
     );
   }
