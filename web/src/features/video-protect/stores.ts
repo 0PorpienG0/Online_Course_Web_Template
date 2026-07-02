@@ -64,7 +64,12 @@ export const enrollmentStore: EnrollmentStore = {
 // (that would race two concurrent claims/renews). See lease-core.ts header for
 // the claim-always-wins and fail-closed-on-missing-lease rules this backs.
 
-export const leaseStore: LeaseStore = {
+// Widened beyond `LeaseStore` (claim/renew only) to also expose `release` —
+// the force-release admin action's dependency (see LeaseReleaseStore in
+// src/features/admin/types.ts, which this object structurally satisfies).
+// `LeaseStore` itself is untouched; this is additive so `leaseStore` still
+// type-checks everywhere it's injected as a plain `LeaseStore`.
+export const leaseStore: LeaseStore & { release(userId: string): Promise<void> } = {
   async claim(userId: string, playbackToken: string, now: Date): Promise<void> {
     await prisma.playbackLease.upsert({
       where: { userId },
@@ -79,6 +84,11 @@ export const leaseStore: LeaseStore = {
       data: { lastSeenAt: now },
     });
     return result.count;
+  },
+
+  /** Force-release: delete the single PlaybackLease row for a user (idempotent). */
+  async release(userId: string): Promise<void> {
+    await prisma.playbackLease.deleteMany({ where: { userId } });
   },
 };
 

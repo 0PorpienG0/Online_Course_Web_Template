@@ -129,3 +129,27 @@ describe("leaseStore", () => {
     expect(count).toBe(0);
   });
 });
+
+// Branch B (T2) — leaseStore.release, the force-release admin action's store
+// dependency. Asserts a single deleteMany scoped by userId (idempotent: 0 or
+// more rows deleted, caller doesn't care which).
+describe("leaseStore.release", () => {
+  beforeEach(() => {
+    (prisma as unknown as { playbackLease: unknown }).playbackLease = {
+      deleteMany: vi.fn(async () => ({ count: 1 })),
+    };
+  });
+
+  it("release: issues a single deleteMany scoped by userId", async () => {
+    const { playbackLease } = prisma as unknown as {
+      playbackLease: { deleteMany: ReturnType<typeof vi.fn> };
+    };
+
+    await leaseStore.release("user-1");
+
+    expect(playbackLease.deleteMany).toHaveBeenCalledTimes(1);
+    expect(playbackLease.deleteMany).toHaveBeenCalledWith({
+      where: { userId: "user-1" },
+    });
+  });
+});

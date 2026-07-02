@@ -59,3 +59,20 @@ export function seedSoloCourse(): void {
 export function seedChapterlessCourse(): void {
   run("seed-chapterless-course", CHAPTERLESS_COURSE_ID, CHAPTERLESS_COURSE_SLUG, CHAPTERLESS_LESSON_ID);
 }
+
+// Promote a user to a staff role (teacher/admin). The role is read fresh from
+// Prisma on the next admin action/layout request, so no re-login is needed.
+export function setRole(email: string, role: "student" | "teacher" | "admin"): void {
+  run("setrole", email, role);
+}
+
+// Create a bare student user (no password/account) purely as a search+enroll
+// target — the admin enrolls them; they never need to log in.
+export function makeUser(email: string, name: string): void {
+  run("mkuser", email, name);
+}
+
+// Create an active PlaybackLease row for a user (a force-release target).
+export function makeLease(email: string): void {
+  run("mklease", email);
+}

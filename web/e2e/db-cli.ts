@@ -7,8 +7,11 @@ import { PrismaClient } from "../src/generated/prisma/client";
 // E2E DB CLI, run via `tsx` from the Playwright helper (e2e/db.ts). It lives in
 // its own process because the generated Prisma client is CommonJS and Playwright's
 // ESM test loader can't import it — tsx (which the seed also uses) can. Commands:
-//   reset  <email>             delete the user + cascade (fresh-signup baseline)
-//   enroll <email> <courseId>  grant an active, uncapped enrollment
+//   reset   <email>             delete the user + cascade (fresh-signup baseline)
+//   enroll  <email> <courseId>  grant an active, uncapped enrollment
+//   setrole <email> <role>      set a user's role (promote to teacher/admin)
+//   mkuser  <email> <name>      create a bare student user (an enroll target)
+//   mklease <email>             create a PlaybackLease row (force-release target)
 //   seed-solo-course <courseId> <slug> <chapterId> <lessonId>
 //                              upsert a course with exactly ONE chapter + ONE
 //                              lesson (PR2/T4 "rail absent — single lesson" fixture)
@@ -122,6 +125,34 @@ async function main() {
         order: 0,
         bunnyVideoId: "e2e-fixture-video",
       },
+    });
+    return;
+  }
+  if (cmd === "setrole") {
+    const [email, role] = args;
+    await prisma.user.update({
+      where: { email },
+      data: { role: role as "student" | "teacher" | "admin" },
+    });
+    return;
+  }
+  if (cmd === "mkuser") {
+    const [email, name] = args;
+    await prisma.user.upsert({
+      where: { email },
+      update: { name },
+      create: { id: `e2e-${email}`, email, name, emailVerified: true },
+    });
+    return;
+  }
+  if (cmd === "mklease") {
+    const [email] = args;
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user) throw new Error(`mklease: no user for ${email} (create it first)`);
+    await prisma.playbackLease.upsert({
+      where: { userId: user.id },
+      update: { lastSeenAt: new Date() },
+      create: { userId: user.id, playbackToken: "e2e-token", lastSeenAt: new Date() },
     });
     return;
   }
