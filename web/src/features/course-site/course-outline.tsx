@@ -2,8 +2,9 @@
 
 // T6 Part A — shared CourseOutline component (chapter -> lesson accordion).
 //
-// Used by the gated course-home page (mode="detail", PR1) and reserved for the
-// watch-page sidebar (mode="watch", PR2 — same rendering for now). No locks:
+// Used by the gated course-home page (mode="detail", PR1) and the watch-page
+// sidebar rail (mode="watch", PR2). In watch mode the current lesson's row is
+// highlighted as "Now playing" and its chapter is opened by default. No locks:
 // every lesson row is a plain Link to /watch/{lessonId}; access is decided
 // server-side by the gate on that route, not by this component.
 
@@ -17,8 +18,8 @@ import { cn } from "@/shared/utils/cn";
 
 export interface CourseOutlineProps {
   outline: CourseOutlineData;
-  /** "detail" (course-home) for PR1. "watch" reserved for PR2 sidebar — build the
-   * prop but the two modes may render identically for now; do not build the sidebar. */
+  /** "detail" (course-home) or "watch" (sidebar rail). In "watch" mode the
+   * chapter holding `currentLessonId` is opened by default. */
   mode?: "detail" | "watch";
   /** Highlight the current lesson (PR2/watch). Optional. */
   currentLessonId?: string | null;
@@ -41,7 +42,15 @@ function actionLabel(lesson: OutlineLesson): "Rewatch" | "Resume" | "Start" {
   return "Start";
 }
 
-function LessonRow({ lesson, index }: { lesson: OutlineLesson; index: number }) {
+function LessonRow({
+  lesson,
+  index,
+  isCurrent,
+}: {
+  lesson: OutlineLesson;
+  index: number;
+  isCurrent: boolean;
+}) {
   const duration = formatLessonDuration(lesson.durationSeconds);
   const label = actionLabel(lesson);
   const completed = lesson.progress.completed;
@@ -50,7 +59,11 @@ function LessonRow({ lesson, index }: { lesson: OutlineLesson; index: number }) 
   return (
     <Link
       href={`/watch/${lesson.id}`}
-      className="flex items-center justify-between gap-4 p-4 transition-colors hover:bg-muted"
+      aria-current={isCurrent ? "page" : undefined}
+      className={cn(
+        "flex items-center justify-between gap-4 border-l-2 border-transparent p-4 transition-colors hover:bg-muted",
+        isCurrent && "border-primary bg-primary/10",
+      )}
     >
       <div className="flex min-w-0 items-center gap-3">
         <span
@@ -66,7 +79,9 @@ function LessonRow({ lesson, index }: { lesson: OutlineLesson; index: number }) 
         >
           {completed ? <Check className="size-3.5" /> : index + 1}
         </span>
-        <span className="min-w-0 truncate text-sm">{lesson.title}</span>
+        <span className={cn("min-w-0 truncate text-sm", isCurrent && "font-medium text-primary")}>
+          {lesson.title}
+        </span>
         {lesson.isPreview && (
           <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
             Preview
@@ -75,10 +90,14 @@ function LessonRow({ lesson, index }: { lesson: OutlineLesson; index: number }) 
       </div>
       <div className="flex shrink-0 items-center gap-3">
         {duration && <span className="text-xs text-muted-foreground">{duration}</span>}
-        <span className="flex items-center gap-1 text-xs font-medium text-primary">
-          {completed && <Check className="size-3.5" />}
-          {label}
-        </span>
+        {isCurrent ? (
+          <span className="flex items-center gap-1 text-xs font-medium text-primary">Now playing</span>
+        ) : (
+          <span className="flex items-center gap-1 text-xs font-medium text-primary">
+            {completed && <Check className="size-3.5" />}
+            {label}
+          </span>
+        )}
       </div>
     </Link>
   );
@@ -144,7 +163,12 @@ export function CourseOutline({
             {isOpen && (
               <div className="divide-y divide-border border-t border-border">
                 {chapter.lessons.map((lesson, index) => (
-                  <LessonRow key={lesson.id} lesson={lesson} index={index} />
+                  <LessonRow
+                    key={lesson.id}
+                    lesson={lesson}
+                    index={index}
+                    isCurrent={mode === "watch" && lesson.id === currentLessonId}
+                  />
                 ))}
               </div>
             )}

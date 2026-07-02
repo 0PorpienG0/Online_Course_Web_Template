@@ -12,6 +12,18 @@ export const PLAYABLE_COURSE_SLUG = "web-development-bootcamp";
 export const PLAYABLE_LESSON_ID = "seed-node-lesson-1";
 export const FILLER_LESSON_ID = "seed-course-design-lesson-1";
 
+// PR2/T4 sidebar-rail fixtures — courses distinct from the golden 2-lesson
+// seed course, upserted on demand by the tests that need them (see
+// seedSoloCourse / seedChapterlessCourse below).
+export const SOLO_COURSE_ID = "e2e-solo-course";
+export const SOLO_COURSE_SLUG = "e2e-solo-lesson-course";
+export const SOLO_CHAPTER_ID = "e2e-solo-chapter";
+export const SOLO_LESSON_ID = "e2e-solo-lesson";
+
+export const CHAPTERLESS_COURSE_ID = "e2e-chapterless-course";
+export const CHAPTERLESS_COURSE_SLUG = "e2e-chapterless-course";
+export const CHAPTERLESS_LESSON_ID = "e2e-chapterless-lesson";
+
 function run(...args: string[]): void {
   // shell: true needed on Windows where npx resolves to npx.cmd (not a binary).
   const result = spawnSync("npx", ["tsx", "e2e/db-cli.ts", ...args], {
@@ -31,6 +43,21 @@ export function resetUser(email: string): void {
 // Grant the (already signed-up) e2e user an active, uncapped enrollment.
 export function enroll(email: string, courseId: string): void {
   run("enroll", email, courseId);
+}
+
+// Upsert a course with exactly ONE chapter + ONE lesson (fixed ids above) —
+// the "rail absent, single lesson" fixture (T4 case 3). Idempotent: safe to
+// call from every test run against the shared dev DB.
+export function seedSoloCourse(): void {
+  run("seed-solo-course", SOLO_COURSE_ID, SOLO_COURSE_SLUG, SOLO_CHAPTER_ID, SOLO_LESSON_ID);
+}
+
+// Upsert a course with a single lesson that has NO parent chapter at all
+// (zero containers) — the closest reachable analog to getCourseOutline
+// returning null for an existing, watchable lesson (T4 case 4 / gap G4; see
+// the comment in db-cli.ts for why a true null outline isn't reachable here).
+export function seedChapterlessCourse(): void {
+  run("seed-chapterless-course", CHAPTERLESS_COURSE_ID, CHAPTERLESS_COURSE_SLUG, CHAPTERLESS_LESSON_ID);
 }
 
 // Promote a user to a staff role (teacher/admin). The role is read fresh from
