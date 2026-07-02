@@ -3,9 +3,15 @@ import { test, expect } from "@playwright/test";
 import {
   enroll,
   resetUser,
+  seedChapterlessCourse,
+  seedSoloCourse,
+  CHAPTERLESS_COURSE_ID,
+  CHAPTERLESS_LESSON_ID,
   PLAYABLE_COURSE_ID,
   PLAYABLE_COURSE_SLUG,
   PLAYABLE_LESSON_ID,
+  SOLO_COURSE_ID,
+  SOLO_LESSON_ID,
 } from "./db";
 
 // LE-8 / T8 — course-site click-path E2E (placeholder-level, no Bunny). Proves
@@ -108,6 +114,14 @@ test("enrolled: course home renders the chapter/lesson accordion; a lesson row o
     page.getByRole("heading", { name: /Chapters/ }),
   ).toBeVisible();
 
+  // Regression (PR2/T5): the detail page's progress header — "N / M lessons"
+  // text + progress bar — still renders after OutlineProgressHeader was
+  // extracted out of this page's inline markup (E1). Nothing completed yet
+  // in this run, so it reads "0 / 2 lessons" (toBeAttached, not toBeVisible:
+  // at 0% completion the bar's fill div is 0px wide).
+  await expect(page.getByTestId("outline-progress-bar")).toBeAttached();
+  await expect(page.getByText("0 / 2 lessons")).toBeVisible();
+
   const lessonRow = page.getByRole("link", { name: /Lesson 1 — Intro/ });
   await expect(lessonRow).toBeVisible();
   await expect(lessonRow.getByText(/^(Start|Resume|Rewatch)$/)).toBeVisible();
@@ -119,6 +133,39 @@ test("enrolled: course home renders the chapter/lesson accordion; a lesson row o
   const watermark = page.getByTestId("watermark");
   await expect(watermark).toBeVisible();
   await expect(watermark).toContainText(EMAIL);
+});
+
+test("watch page: multi-lesson course shows the sidebar rail with progress and marks the current lesson (PR2/T4)", async ({
+  page,
+}) => {
+  // Re-affirm the enrollment granted earlier in the (serial) suite rather than
+  // relying on test order — enroll() is an idempotent upsert.
+  await enroll(EMAIL, PLAYABLE_COURSE_ID);
+
+  await page.goto("/login");
+  await page.getByPlaceholder("Email").fill(EMAIL);
+  await page.getByPlaceholder(/Password/).fill(PASSWORD);
+  await page.locator('form button[type="submit"]').click();
+  await expect(page).toHaveURL(/\/$/);
+
+  await page.goto(`/watch/${PLAYABLE_LESSON_ID}`);
+
+  // Rail present (>= 2 lessons in the course): progress header + outline.
+  // Nothing has been completed yet in this run, so it reads "0 / 2 lessons".
+  // (toBeAttached, not toBeVisible: at 0% completion the bar's fill div is
+  // 0px wide, which Playwright's visibility check treats as hidden even
+  // though its track/container is on screen.)
+  await expect(page.getByTestId("outline-progress-bar")).toBeAttached();
+  await expect(page.getByText("0 / 2 lessons")).toBeVisible();
+
+  // The rail lists both lessons — the other lesson is a visible second row.
+  const otherLessonRow = page.getByRole("link", { name: /Lesson 2 — Main/ });
+  await expect(otherLessonRow).toBeVisible();
+
+  // The current lesson's row is marked "Now playing" with aria-current="page".
+  const currentLessonRow = page.getByRole("link", { name: /Lesson 1 — Intro/ });
+  await expect(currentLessonRow).toHaveAttribute("aria-current", "page");
+  await expect(currentLessonRow.getByText("Now playing")).toBeVisible();
 });
 
 test("finish lesson 1: the end-of-video card advances to lesson 2", async ({
@@ -153,4 +200,51 @@ test("finish lesson 1: the end-of-video card advances to lesson 2", async ({
 
   await continueButton.click();
   await expect(page).toHaveURL(/\/watch\/seed-node-lesson-2/);
+});
+
+test("watch page: single-lesson course shows no sidebar rail (PR2/T4)", async ({
+  page,
+}) => {
+  seedSoloCourse();
+  await enroll(EMAIL, SOLO_COURSE_ID);
+
+  await page.goto("/login");
+  await page.getByPlaceholder("Email").fill(EMAIL);
+  await page.getByPlaceholder(/Password/).fill(PASSWORD);
+  await page.locator('form button[type="submit"]').click();
+  await expect(page).toHaveURL(/\/$/);
+
+  await page.goto(`/watch/${SOLO_LESSON_ID}`);
+
+  // Exactly one lesson in the course -> no rail: no progress bar, no
+  // "Now playing" row, no second lesson link. The player still renders.
+  await expect(page.getByTestId("outline-progress-bar")).toHaveCount(0);
+  await expect(page.getByText("Now playing")).toHaveCount(0);
+  await expect(page.getByTestId("watermark")).toBeVisible();
+});
+
+test("watch page: a course with no chapters at all shows no sidebar rail (PR2/T4 gap G4)", async ({
+  page,
+}) => {
+  // getCourseOutline (get-course-outline.ts) only ever returns a JS `null`
+  // when the Course row itself is missing — unreachable here because
+  // ContentNode.courseId is a real FK, so a lesson can't exist without its
+  // course. The closest DB state reachable through this route's happy path
+  // is a lesson with NO parent chapter/container at all: mapRowsToOutline
+  // then produces `chapters: []`, so flattenLessons/showRail behave exactly
+  // as the "null outline" gap describes (zero lessons to browse -> no rail).
+  seedChapterlessCourse();
+  await enroll(EMAIL, CHAPTERLESS_COURSE_ID);
+
+  await page.goto("/login");
+  await page.getByPlaceholder("Email").fill(EMAIL);
+  await page.getByPlaceholder(/Password/).fill(PASSWORD);
+  await page.locator('form button[type="submit"]').click();
+  await expect(page).toHaveURL(/\/$/);
+
+  await page.goto(`/watch/${CHAPTERLESS_LESSON_ID}`);
+
+  await expect(page.getByTestId("outline-progress-bar")).toHaveCount(0);
+  await expect(page.getByText("Now playing")).toHaveCount(0);
+  await expect(page.getByTestId("watermark")).toBeVisible();
 });

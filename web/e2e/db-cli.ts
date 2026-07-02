@@ -9,6 +9,17 @@ import { PrismaClient } from "../src/generated/prisma/client";
 // ESM test loader can't import it — tsx (which the seed also uses) can. Commands:
 //   reset  <email>             delete the user + cascade (fresh-signup baseline)
 //   enroll <email> <courseId>  grant an active, uncapped enrollment
+//   seed-solo-course <courseId> <slug> <chapterId> <lessonId>
+//                              upsert a course with exactly ONE chapter + ONE
+//                              lesson (PR2/T4 "rail absent — single lesson" fixture)
+//   seed-chapterless-course <courseId> <slug> <lessonId>
+//                              upsert a course with a lesson that has NO parent
+//                              container at all (zero chapters). getCourseOutline
+//                              never actually returns null once a lesson row
+//                              exists (Course/ContentNode FK guarantees the course
+//                              row exists too) — this is the closest reachable
+//                              analog to "no chapters/lessons at all" (PR2/T4
+//                              gap G4 "rail absent — outline null" fixture).
 const [, , cmd, ...args] = process.argv;
 
 const prisma = new PrismaClient({
@@ -28,6 +39,89 @@ async function main() {
       where: { userId_courseId: { userId: user.id, courseId } },
       update: { watchCapSeconds: null, expiresAt: null, watchSecondsUsed: 0 },
       create: { userId: user.id, courseId, watchCapSeconds: null },
+    });
+    return;
+  }
+  if (cmd === "seed-solo-course" || cmd === "seed-chapterless-course") {
+    // Reuse the existing golden course's teacher rather than assuming a fixed
+    // admin id — decouples this fixture from exactly how the base seed was run.
+    const golden = await prisma.course.findUnique({
+      where: { id: "seed-course" },
+      select: { teacherId: true },
+    });
+    if (!golden) {
+      throw new Error(
+        `${cmd}: base seed course "seed-course" not found — run the Prisma seed first`,
+      );
+    }
+
+    if (cmd === "seed-solo-course") {
+      const [courseId, slug, chapterId, lessonId] = args;
+      await prisma.course.upsert({
+        where: { id: courseId },
+        update: { title: "E2E Solo Lesson Course", slug },
+        create: {
+          id: courseId,
+          title: "E2E Solo Lesson Course",
+          slug,
+          description: "Single-lesson course fixture for e2e sidebar tests.",
+          teacherId: golden.teacherId,
+          accessType: "lifetime",
+        },
+      });
+      await prisma.contentNode.upsert({
+        where: { id: chapterId },
+        update: { title: "Section 1" },
+        create: {
+          id: chapterId,
+          courseId,
+          type: "container",
+          title: "Section 1",
+          order: 0,
+        },
+      });
+      await prisma.contentNode.upsert({
+        where: { id: lessonId },
+        update: { title: "Only Lesson", parentId: chapterId },
+        create: {
+          id: lessonId,
+          courseId,
+          parentId: chapterId,
+          type: "lesson",
+          title: "Only Lesson",
+          order: 0,
+          bunnyVideoId: "e2e-fixture-video",
+        },
+      });
+      return;
+    }
+
+    // seed-chapterless-course
+    const [courseId, slug, lessonId] = args;
+    await prisma.course.upsert({
+      where: { id: courseId },
+      update: { title: "E2E Chapterless Course", slug },
+      create: {
+        id: courseId,
+        title: "E2E Chapterless Course",
+        slug,
+        description: "No-chapter course fixture for e2e sidebar tests.",
+        teacherId: golden.teacherId,
+        accessType: "lifetime",
+      },
+    });
+    await prisma.contentNode.upsert({
+      where: { id: lessonId },
+      update: { title: "Orphan Lesson", parentId: null },
+      create: {
+        id: lessonId,
+        courseId,
+        parentId: null,
+        type: "lesson",
+        title: "Orphan Lesson",
+        order: 0,
+        bunnyVideoId: "e2e-fixture-video",
+      },
     });
     return;
   }

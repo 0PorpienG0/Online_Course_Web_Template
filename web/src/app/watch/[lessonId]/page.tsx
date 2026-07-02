@@ -4,10 +4,18 @@ import { notFound, redirect } from "next/navigation";
 import { CoursePlayer } from "@/features/player/course-player";
 import { dbChaptersToProps } from "@/features/player/chapters";
 import { maskedSampleId } from "@/features/player/identity";
-import { flattenLessons, nextInFlattenedOrder } from "@/features/player/outline-core";
+import {
+  deriveOutlineSummary,
+  flattenLessons,
+  formatTotalDuration,
+  nextInFlattenedOrder,
+  sumKnownDurations,
+} from "@/features/player/outline-core";
 import { SiteNav } from "@/features/marketing/site-nav";
 import { sessionGuard } from "@/features/auth/session-guard.server";
+import { CourseOutline } from "@/features/course-site/course-outline";
 import { getCourseOutline } from "@/features/course-site/get-course-outline";
+import { OutlineProgressHeader } from "@/features/course-site/outline-progress-header";
 import {
   getActiveEnrollment,
   type EnrollmentStore,
@@ -49,11 +57,14 @@ const NO_ACCESS_MESSAGE: Record<"none" | "expired" | "capped", string> = {
   capped: "You've used up your watch time for this course.",
 };
 
+// Width-neutral: no max-w here. Each branch owns its own container width so
+// the enrolled/success branch can go wide (two-column rail) while the
+// no-access / 404 branches stay narrow, unchanged from before this refactor.
 function WatchShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-full flex-1 flex-col">
       <SiteNav />
-      <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-12 sm:px-6">
+      <main className="mx-auto w-full flex-1 px-4 py-12 sm:px-6">
         {children}
       </main>
     </div>
@@ -119,35 +130,88 @@ export default async function WatchPage({
   // a lean next-only query — the same outline shape feeds the PR2 watch-page
   // sidebar, so loading it here keeps both call sites DRY.
   const outline = await getCourseOutline(lesson.courseId, guard.user.id);
-  const initialPositionSeconds = outline
-    ? (flattenLessons(outline).find((l) => l.id === lessonId)?.progress
-        .positionSeconds ?? 0)
-    : 0;
+
+  // Flatten the outline once (E2/T3) for the resume-position lookup and the
+  // sidebar-rail gate below. (nextInFlattenedOrder re-derives its own order
+  // internally; that cost is negligible at course sizes.)
+  const flat = outline ? flattenLessons(outline) : [];
+  const initialPositionSeconds =
+    flat.find((l) => l.id === lessonId)?.progress.positionSeconds ?? 0;
   const nextLessonId = outline
     ? nextInFlattenedOrder(outline, lessonId)
     : null;
 
-  // Enrolled and active -> the real player with the viewer's identity.
+  // Rail only makes sense with an outline of >=2 lessons — a single-lesson
+  // course has nothing useful to browse, so it stays single-column (T3).
+  const showRail = flat.length >= 2;
+  const railOutline = showRail ? outline : null;
+  const summary = railOutline ? deriveOutlineSummary(railOutline) : null;
+  const courseTotal = railOutline
+    ? formatTotalDuration(sumKnownDurations(flat))
+    : null;
+
+  const player = (
+    <CoursePlayer
+      lessonId={lessonId}
+      name={guard.user.name || guard.user.email}
+      email={guard.user.email}
+      maskedId={maskedSampleId(guard.user.email)}
+      seed={guard.session.id}
+      initialPositionSeconds={initialPositionSeconds}
+      nextLessonId={nextLessonId}
+      chapters={dbChaptersToProps(lesson.chapters)}
+    />
+  );
+
+  const backLink = (
+    <div className="mb-4">
+      <Link
+        href={`/courses/${lesson.course.slug}`}
+        className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+      >
+        ← {lesson.course.title}
+      </Link>
+    </div>
+  );
+
+  // Enrolled and active -> the real player with the viewer's identity, plus
+  // (when the course outline has enough lessons to be worth browsing) a
+  // persistent sidebar rail with progress + the chapter/lesson outline.
+  if (railOutline && summary) {
+    return (
+      <WatchShell>
+        <div className="mx-auto max-w-6xl lg:flex lg:gap-8">
+          <div className="lg:flex-1">
+            {backLink}
+            {player}
+          </div>
+          <div className="mt-8 lg:mt-0 lg:w-80 lg:shrink-0">
+            <div className="space-y-6 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
+              <div className="space-y-2">
+                <OutlineProgressHeader
+                  completedCount={summary.completedCount}
+                  total={summary.total}
+                  courseTotal={courseTotal}
+                />
+              </div>
+              <CourseOutline
+                outline={railOutline}
+                mode="watch"
+                currentLessonId={lessonId}
+              />
+            </div>
+          </div>
+        </div>
+      </WatchShell>
+    );
+  }
+
   return (
     <WatchShell>
-      <div className="mb-4">
-        <Link
-          href={`/courses/${lesson.course.slug}`}
-          className="text-sm text-muted-foreground transition-colors hover:text-foreground"
-        >
-          ← {lesson.course.title}
-        </Link>
+      <div className="mx-auto max-w-3xl">
+        {backLink}
+        {player}
       </div>
-      <CoursePlayer
-        lessonId={lessonId}
-        name={guard.user.name || guard.user.email}
-        email={guard.user.email}
-        maskedId={maskedSampleId(guard.user.email)}
-        seed={guard.session.id}
-        initialPositionSeconds={initialPositionSeconds}
-        nextLessonId={nextLessonId}
-        chapters={dbChaptersToProps(lesson.chapters)}
-      />
     </WatchShell>
   );
 }

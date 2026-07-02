@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { CourseOutline } from "@/features/course-site/course-outline";
 import { courseImageStyle } from "@/features/course-site/course-visuals";
 import { getCourseOutline } from "@/features/course-site/get-course-outline";
+import { OutlineProgressHeader } from "@/features/course-site/outline-progress-header";
 import {
   deriveContinueAction,
   deriveOutlineSummary,
@@ -94,8 +95,6 @@ export default async function CourseDetailPage({
   const lessons = flattenLessons(outline);
   const continueAction = deriveContinueAction(outline);
   const courseTotal = formatTotalDuration(sumKnownDurations(lessons));
-  const progressPct =
-    summary.total > 0 ? Math.round((summary.completedCount / summary.total) * 100) : 0;
 
   return (
     <CourseShell>
@@ -133,18 +132,11 @@ export default async function CourseDetailPage({
       )}
 
       <div className="mt-6 space-y-2">
-        <div className="flex items-center justify-between text-sm text-muted-foreground">
-          <span>
-            {summary.completedCount} / {summary.total} lessons
-          </span>
-          {courseTotal && <span>{courseTotal}</span>}
-        </div>
-        <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full rounded-full bg-primary transition-[width]"
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
+        <OutlineProgressHeader
+          completedCount={summary.completedCount}
+          total={summary.total}
+          courseTotal={courseTotal}
+        />
         {access.enrollment.expiresAt !== null && (
           <p className="text-xs text-muted-foreground">
             Access until {access.enrollment.expiresAt.toLocaleDateString()}

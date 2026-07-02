@@ -160,4 +160,61 @@ describe("CourseOutline", () => {
     await user.click(screen.getByTestId("chapter-toggle-chapter-2"));
     expect(within(chapter2).getByText("1/1 lessons")).toBeInTheDocument();
   });
+
+  describe("currentLessonId (watch mode now-playing row)", () => {
+    it("marks the current lesson as now-playing and leaves other rows untouched", () => {
+      render(<CourseOutline outline={outline} mode="watch" currentLessonId="lesson-2" />);
+
+      const currentRow = screen.getByRole("link", { name: /In Progress Lesson/ });
+      expect(currentRow).toHaveAttribute("aria-current", "page");
+      expect(within(currentRow).getByText("Now playing")).toBeInTheDocument();
+      expect(within(currentRow).queryByText("Resume")).not.toBeInTheDocument();
+      expect(within(currentRow).queryByText("Start")).not.toBeInTheDocument();
+      expect(within(currentRow).queryByText("Rewatch")).not.toBeInTheDocument();
+
+      const completedRow = screen.getByRole("link", { name: /Completed Lesson/ });
+      expect(completedRow).not.toHaveAttribute("aria-current");
+      expect(within(completedRow).getByText("Rewatch")).toBeInTheDocument();
+
+      const notStartedRow = screen.getByRole("link", { name: /Not Started Lesson/ });
+      expect(notStartedRow).not.toHaveAttribute("aria-current");
+      expect(within(notStartedRow).getByText("Start")).toBeInTheDocument();
+    });
+
+    it("auto-opens the chapter containing the current lesson", () => {
+      render(<CourseOutline outline={outline} mode="watch" currentLessonId="lesson-4" />);
+
+      expect(screen.getByTestId("chapter-chapter-2")).toHaveAttribute("data-open", "true");
+      expect(screen.getByTestId("chapter-chapter-1")).toHaveAttribute("data-open", "false");
+
+      const currentRow = screen.getByRole("link", { name: /Advanced Lesson/ });
+      expect(currentRow).toHaveAttribute("aria-current", "page");
+      expect(within(currentRow).getByText("Now playing")).toBeInTheDocument();
+    });
+
+    it("marks no row now-playing when currentLessonId is null", () => {
+      render(<CourseOutline outline={outline} mode="watch" currentLessonId={null} />);
+
+      expect(screen.getByTestId("chapter-chapter-1")).toHaveAttribute("data-open", "true");
+      expect(screen.queryByText("Now playing")).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { current: "page" })).not.toBeInTheDocument();
+    });
+
+    it("marks no row now-playing when currentLessonId does not exist in the outline", () => {
+      render(<CourseOutline outline={outline} mode="watch" currentLessonId="lesson-does-not-exist" />);
+
+      expect(screen.getByTestId("chapter-chapter-1")).toHaveAttribute("data-open", "true");
+      expect(screen.queryByText("Now playing")).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { current: "page" })).not.toBeInTheDocument();
+    });
+
+    it("regression: detail mode renders action labels as before, no aria-current", () => {
+      render(<CourseOutline outline={outline} />);
+
+      const completedRow = screen.getByRole("link", { name: /Completed Lesson/ });
+      expect(within(completedRow).getByText("Rewatch")).toBeInTheDocument();
+      expect(completedRow).not.toHaveAttribute("aria-current");
+      expect(screen.queryByText("Now playing")).not.toBeInTheDocument();
+    });
+  });
 });
