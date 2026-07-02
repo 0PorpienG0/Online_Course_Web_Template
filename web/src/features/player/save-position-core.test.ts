@@ -35,6 +35,10 @@ const guardOk: ResolveSavePositionInput["guard"] = {
     email: "u@example.com",
     name: "User One",
     emailVerified: true,
+    // admin plugin (T1) widens the inferred Better Auth user type with
+    // `banned` — not read by this pure core, but required to satisfy
+    // SessionGuardResult's type post-plugin.
+    banned: false,
     createdAt: new Date("2026-01-01T00:00:00.000Z"),
     updatedAt: new Date("2026-01-01T00:00:00.000Z"),
   },

@@ -41,6 +41,18 @@ export default async function AdminLayout({
               Enroll
             </Link>
             <Link
+              href="/admin/register"
+              className="transition-colors hover:text-foreground"
+            >
+              Register
+            </Link>
+            <Link
+              href="/admin/revoke"
+              className="transition-colors hover:text-foreground"
+            >
+              Revoke
+            </Link>
+            <Link
               href="/admin/leases"
               className="transition-colors hover:text-foreground"
             >

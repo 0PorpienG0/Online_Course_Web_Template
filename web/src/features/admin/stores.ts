@@ -8,6 +8,7 @@
 import "server-only";
 
 import { prisma } from "@/shared/db/client";
+import { auth } from "@/features/auth/auth";
 import type {
   RoleStore,
   CourseStore,
@@ -17,6 +18,10 @@ import type {
   LeaseRow,
   Role,
   CoursePolicy,
+  UserProvisionStore,
+  CreateStudentResult,
+  EnrollmentListStore,
+  EnrolledCourseRow,
 } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -140,3 +145,91 @@ export const leaseListStore = {
     );
   },
 } satisfies LeaseListStore;
+
+// ---------------------------------------------------------------------------
+// Prisma/Better-Auth-backed UserProvisionStore — T4 admin-direct registration.
+//
+// CRITICAL (security): auth.api.createUser is called with NO `headers` key.
+// Reading the plugin's handler (node_modules/better-auth/dist/plugins/admin/
+// routes.mjs createUser): `if (!session && (ctx.request || ctx.headers))
+// throw ctx.error("UNAUTHORIZED")` — a call with neither `headers` nor
+// `request` skips both the session lookup and the `user:create` permission
+// check entirely, i.e. it is a trusted server-to-server call. It also mints
+// no session and sets no Set-Cookie, so the calling admin's own session
+// cookie is never swapped for the new student's. Do NOT forward request
+// headers here.
+// ---------------------------------------------------------------------------
+
+const DUPLICATE_EMAIL_CODE = "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL";
+
+function isDuplicateEmailError(err: unknown): boolean {
+  if (err && typeof err === "object" && "body" in err) {
+    const body = (err as { body?: unknown }).body;
+    if (body && typeof body === "object" && "code" in body) {
+      if ((body as { code?: unknown }).code === DUPLICATE_EMAIL_CODE) return true;
+    }
+  }
+  // Defensive fallback: message match, in case the shape ever changes.
+  const message = err instanceof Error ? err.message : String(err);
+  return /already exists/i.test(message) && /email/i.test(message);
+}
+
+// ---------------------------------------------------------------------------
+// Prisma-backed EnrollmentListStore — user-first revoke roster (A2 scoping:
+// admin sees all, teacher sees only owned-course enrollments via SQL filter).
+// ---------------------------------------------------------------------------
+
+export const enrollmentListStore = {
+  async listAllForUser(userId: string): Promise<EnrolledCourseRow[]> {
+    const rows = await prisma.enrollment.findMany({
+      where: { userId },
+      select: { courseId: true, expiresAt: true, course: { select: { title: true } } },
+      orderBy: { course: { title: "asc" } },
+    });
+    return rows.map((r: { courseId: string; expiresAt: Date | null; course: { title: string } }) => ({
+      courseId: r.courseId,
+      courseTitle: r.course.title,
+      expiresAt: r.expiresAt,
+    }));
+  },
+
+  async listOwnedForUser(userId: string, teacherId: string): Promise<EnrolledCourseRow[]> {
+    const rows = await prisma.enrollment.findMany({
+      where: { userId, course: { teacherId } }, // SQL owner filter — no leak, no over-fetch
+      select: { courseId: true, expiresAt: true, course: { select: { title: true } } },
+      orderBy: { course: { title: "asc" } },
+    });
+    return rows.map((r: { courseId: string; expiresAt: Date | null; course: { title: string } }) => ({
+      courseId: r.courseId,
+      courseTitle: r.course.title,
+      expiresAt: r.expiresAt,
+    }));
+  },
+} satisfies EnrollmentListStore;
+
+export const userProvisionStore = {
+  async createStudent({ email, name, password }): Promise<CreateStudentResult> {
+    try {
+      const res = await auth.api.createUser({
+        body: {
+          email,
+          name,
+          password,
+          // Better Auth's createUser `role` param type is derived from
+          // AdminOptions["roles"] (a custom ac/permissions map), which we
+          // don't configure — so its static type is stuck at "user" |
+          // "admin" even though the runtime body schema accepts any string
+          // and our admin() plugin is configured with defaultRole: "student".
+          // This cast is a known type-inference gap, not a runtime risk.
+          role: "student" as "admin" | "user",
+        },
+      });
+      return { ok: true, userId: res.user.id };
+    } catch (err) {
+      if (isDuplicateEmailError(err)) {
+        return { ok: false, reason: "email_in_use" };
+      }
+      throw err; // never leak an unexpected error as email_in_use
+    }
+  },
+} satisfies UserProvisionStore;

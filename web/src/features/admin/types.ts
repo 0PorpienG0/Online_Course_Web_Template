@@ -12,7 +12,7 @@
 export type Role = "student" | "teacher" | "admin";
 
 /** Admin actions gated by authorizeAdminAction (capabilities.ts). */
-export type AdminAction = "enroll" | "revoke" | "forceRelease";
+export type AdminAction = "enroll" | "revoke" | "forceRelease" | "register";
 
 /** Course access policy — the subset of a Course row that drives terms. */
 export interface CoursePolicy {
@@ -103,4 +103,37 @@ export interface LeaseRow {
 /** List all active playback leases for the admin force-release UI (T10). */
 export interface LeaseListStore {
   list(): Promise<LeaseRow[]>;
+}
+
+// ---------------------------------------------------------------------------
+// T4 — admin-direct new-account provisioning (register).
+// ---------------------------------------------------------------------------
+
+/** Result of admin-direct account creation. */
+export type CreateStudentResult =
+  | { ok: true; userId: string }
+  | { ok: false; reason: "email_in_use" };
+
+/** Admin-direct new-account creation (Better Auth admin plugin createUser). */
+export interface UserProvisionStore {
+  createStudent(input: { email: string; name: string; password: string }): Promise<CreateStudentResult>;
+}
+
+// ---------------------------------------------------------------------------
+// User-first revoke UI — read side (A2 LOCKED scoping).
+// ---------------------------------------------------------------------------
+
+/** One course a user is enrolled in, for the user-first revoke roster. */
+export interface EnrolledCourseRow {
+  courseId: string;
+  courseTitle: string;
+  expiresAt: Date | null;
+}
+
+/** Read side of user-first revoke: a target user's enrollments, owner-scoped. */
+export interface EnrollmentListStore {
+  /** All of a user's enrollments (admin scope). */
+  listAllForUser(userId: string): Promise<EnrolledCourseRow[]>;
+  /** A user's enrollments only in courses taught by `teacherId` (teacher scope; SQL owner filter). */
+  listOwnedForUser(userId: string, teacherId: string): Promise<EnrolledCourseRow[]>;
 }

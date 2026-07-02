@@ -6,4 +6,4 @@ import { createAuthClient } from "better-auth/react";
 // current origin, which is correct for the single deployed app.
 export const authClient = createAuthClient();
 
-export const { signIn, signUp, signOut, useSession } = authClient;
+export const { signIn, signUp, signOut, useSession, changePassword } = authClient;
