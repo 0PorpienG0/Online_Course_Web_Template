@@ -15,12 +15,9 @@ import { sessionGuard } from "@/features/auth/session-guard.server";
 import { CourseOutline } from "@/features/course-site/course-outline";
 import { getCourseOutline } from "@/features/course-site/get-course-outline";
 import { OutlineProgressHeader } from "@/features/course-site/outline-progress-header";
-import {
-  getActiveEnrollment,
-  type EnrollmentStore,
-} from "@/shared/auth/enrollment-guard";
-import { buttonVariants } from "@/shared/ui/button";
-import { cn } from "@/shared/utils/cn";
+import { getActiveEnrollment } from "@/shared/auth/enrollment-guard";
+import { enrollmentStore } from "@/features/video-protect/stores";
+import { NoAccessCard } from "@/features/video-protect/no-access-card";
 import { prisma } from "@/shared/db/client";
 
 // Lane E — gated watch route (E4). Three-way on access:
@@ -32,29 +29,6 @@ import { prisma } from "@/shared/db/client";
 // watermark overlay + Lane C Bunny mint/heartbeat protection), no longer the
 // PlayerMock stand-in. The gate is the same one Lane C's mintToken consumes:
 // sessionGuard (B3) + the shared getActiveEnrollment (LE-1).
-
-// Prisma-backed enrollment store for the pure getActiveEnrollment gate. The
-// select projects exactly EnrollmentRow's shape.
-const enrollmentStore: EnrollmentStore = {
-  findByUserAndCourse: (userId, courseId) =>
-    prisma.enrollment.findUnique({
-      where: { userId_courseId: { userId, courseId } },
-      select: {
-        id: true,
-        userId: true,
-        courseId: true,
-        watchSecondsUsed: true,
-        watchCapSeconds: true,
-        expiresAt: true,
-      },
-    }),
-};
-
-const NO_ACCESS_MESSAGE: Record<"none" | "expired" | "capped", string> = {
-  none: "You don't have access to this course yet.",
-  expired: "Your access to this course has expired.",
-  capped: "You've used up your watch time for this course.",
-};
 
 // Width-neutral: no max-w here. Each branch owns its own container width so
 // the enrolled/success branch can go wide (two-column rail) while the
@@ -104,18 +78,11 @@ export default async function WatchPage({
   if (!access.ok) {
     return (
       <WatchShell>
-        <div className="mx-auto max-w-md rounded-xl border border-border bg-background p-8 text-center shadow-sm">
-          <h1 className="text-xl font-semibold tracking-tight">No access yet</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {NO_ACCESS_MESSAGE[access.reason]}
-          </p>
-          <Link
-            href={`/courses/${lesson.course.slug}`}
-            className={cn(buttonVariants({ variant: "outline" }), "mt-6")}
-          >
-            Back to course
-          </Link>
-        </div>
+        <NoAccessCard
+          reason={access.reason}
+          backHref={`/courses/${lesson.course.slug}`}
+          backLabel="Back to course"
+        />
       </WatchShell>
     );
   }

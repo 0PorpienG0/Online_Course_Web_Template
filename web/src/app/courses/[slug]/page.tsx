@@ -16,6 +16,7 @@ import { buttonVariants } from "@/shared/ui/button";
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import { getActiveEnrollment } from "@/shared/auth/enrollment-guard";
 import { enrollmentStore } from "@/features/video-protect/stores";
+import { NoAccessCard } from "@/features/video-protect/no-access-card";
 import { cn } from "@/shared/utils/cn";
 import { prisma } from "@/shared/db/client";
 
@@ -25,11 +26,6 @@ import { prisma } from "@/shared/db/client";
 //   logged-out       -> /login?returnTo=/courses/[slug]
 //   not enrolled/etc -> the same "No access yet" card + message map
 //   enrolled (active) -> the real course-home: header + progress + outline
-const NO_ACCESS_MESSAGE: Record<"none" | "expired" | "capped", string> = {
-  none: "You don't have access to this course yet.",
-  expired: "Your access to this course has expired.",
-  capped: "You've used up your watch time for this course.",
-};
 
 function CourseShell({ children }: { children: React.ReactNode }) {
   return (
@@ -66,18 +62,11 @@ export default async function CourseDetailPage({
   if (!access.ok) {
     return (
       <CourseShell>
-        <div className="mx-auto max-w-md rounded-xl border border-border bg-background p-8 text-center shadow-sm">
-          <h1 className="text-xl font-semibold tracking-tight">No access yet</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {NO_ACCESS_MESSAGE[access.reason]}
-          </p>
-          <Link
-            href="/courses"
-            className={cn(buttonVariants({ variant: "outline" }), "mt-6")}
-          >
-            Back to courses
-          </Link>
-        </div>
+        <NoAccessCard
+          reason={access.reason}
+          backHref="/courses"
+          backLabel="Back to courses"
+        />
       </CourseShell>
     );
   }
