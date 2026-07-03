@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 
 import { CourseOutline } from "@/features/course-site/course-outline";
 import { courseImageStyle } from "@/features/course-site/course-visuals";
@@ -13,7 +13,7 @@ import {
   sumKnownDurations,
 } from "@/features/player/outline-core";
 import { buttonVariants } from "@/shared/ui/button";
-import { sessionGuard } from "@/features/auth/session-guard.server";
+import { requireSession } from "@/features/auth/session-guard.server";
 import { getActiveEnrollment } from "@/shared/auth/enrollment-guard";
 import { enrollmentStore } from "@/features/video-protect/stores";
 import { NoAccessCard } from "@/features/video-protect/no-access-card";
@@ -22,8 +22,8 @@ import { prisma } from "@/shared/db/client";
 
 // Lane E / T6 — gated course home. Chapter -> lesson accordion (enrolled-only),
 // replacing the old public flat lesson list. Gate mirrors the watch page
-// EXACTLY (src/app/watch/[lessonId]/page.tsx):
-//   logged-out       -> /login?returnTo=/courses/[slug]
+// EXACTLY (src/app/(app)/watch/[lessonId]/page.tsx):
+//   logged-out       -> /login (no returnTo — fully-closed app)
 //   not enrolled/etc -> the same "No access yet" card + message map
 //   enrolled (active) -> the real course-home: header + progress + outline
 
@@ -40,6 +40,13 @@ export default async function CourseDetailPage({
 }: PageProps<"/courses/[slug]">) {
   const { slug } = await params;
 
+  // Auth FIRST, before the course lookup below (mirrors the watch page). A
+  // logged-out visitor bounces to /login regardless of whether `slug` is real
+  // or made up — only once authenticated do we look it up and 404 on a bad
+  // one. Ordering the lookup first would leak a logged-out enumeration oracle
+  // (real slug -> /login redirect vs bogus slug -> 404).
+  const { user } = await requireSession();
+
   const course = await prisma.course.findUnique({
     where: { slug },
     select: {
@@ -52,12 +59,7 @@ export default async function CourseDetailPage({
   });
   if (!course) notFound();
 
-  const guard = await sessionGuard();
-  if (!guard.ok) {
-    redirect(`/login?returnTo=${encodeURIComponent(`/courses/${slug}`)}`);
-  }
-
-  const access = await getActiveEnrollment(enrollmentStore, guard.user.id, course.id);
+  const access = await getActiveEnrollment(enrollmentStore, user.id, course.id);
 
   if (!access.ok) {
     return (
@@ -71,7 +73,7 @@ export default async function CourseDetailPage({
     );
   }
 
-  const outline = await getCourseOutline(course.id, guard.user.id);
+  const outline = await getCourseOutline(course.id, user.id);
   if (!outline) notFound();
 
   const summary = deriveOutlineSummary(outline);

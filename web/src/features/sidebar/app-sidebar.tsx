@@ -31,6 +31,14 @@ import { cn } from "@/shared/utils/cn";
 //     mirroring the ios-install-hint.tsx try/catch idiom.
 //   - `mobileOpen` (off-canvas drawer below sm), never persisted — it's a
 //     transient per-visit affordance, not a preference.
+//
+// Watch-route auto-collapse (desktop-only, ephemeral): on `/watch` or
+// `/watch/*`, the rail defaults to collapsed regardless of the persisted
+// preference. The user can still expand it while watching, but that
+// expansion is component-local only — it does NOT write localStorage and
+// does NOT mutate the global preference. Leaving watch restores the global
+// preference; returning to watch re-defaults to collapsed. Mobile is
+// unaffected — the drawer's own state/logic is untouched.
 
 const COLLAPSE_STORAGE_KEY = "app-sidebar-collapsed";
 
@@ -58,26 +66,40 @@ function isNavItemActive(pathname: string, href: string): boolean {
 
 export function AppSidebar({ isStaff }: { isStaff: boolean }) {
   const pathname = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
+  const onWatch = pathname === "/watch" || pathname.startsWith("/watch/");
+  // Pure derivation from pathname, identical on server and client, so it's
+  // safe to seed the initial state directly (no hydration mismatch): a
+  // first watch render is collapsed with no flash of the expanded rail.
+  const [collapsed, setCollapsed] = useState(onWatch);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  // Restore the persisted collapse preference after mount only — reading
-  // localStorage during render would desync server/client HTML.
+  // Restore the persisted collapse preference when leaving watch, and
+  // re-default to collapsed when (re-)entering watch — both handled by
+  // keying this effect on `onWatch`. Reading localStorage during render
+  // would desync server/client HTML, so this stays effect-only.
   useEffect(() => {
+    if (onWatch) {
+      setCollapsed(true);
+      return;
+    }
     try {
       setCollapsed(window.localStorage.getItem(COLLAPSE_STORAGE_KEY) === "1");
     } catch {
       // localStorage blocked (private mode) — default to expanded.
     }
-  }, []);
+  }, [onWatch]);
 
   function toggleCollapsed() {
     setCollapsed((prev) => {
       const next = !prev;
-      try {
-        window.localStorage.setItem(COLLAPSE_STORAGE_KEY, next ? "1" : "0");
-      } catch {
-        // ignore — worst case the preference doesn't survive a reload.
+      // On watch, expansion is ephemeral — never persist or mutate the
+      // global preference.
+      if (!onWatch) {
+        try {
+          window.localStorage.setItem(COLLAPSE_STORAGE_KEY, next ? "1" : "0");
+        } catch {
+          // ignore — worst case the preference doesn't survive a reload.
+        }
       }
       return next;
     });

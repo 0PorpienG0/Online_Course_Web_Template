@@ -1,8 +1,6 @@
-import { redirect } from "next/navigation";
-
 import { resolveAdminAccess } from "@/features/admin/admin-access-core";
 import { roleStore } from "@/features/admin/stores";
-import { sessionGuard } from "@/features/auth/session-guard.server";
+import { requireSession } from "@/features/auth/session-guard.server";
 import { CourseCard } from "@/features/course-site/course-card";
 import { DashboardEmptyState } from "@/features/dashboard/dashboard-empty-state";
 import { DashboardHero } from "@/features/dashboard/dashboard-hero";
@@ -17,19 +15,17 @@ import { deriveContinueAction, deriveOutlineSummary } from "@/features/player/ou
 // enrollments render a closed-app empty state instead (no browse/marketing
 // link — access here is admin-assigned, not self-serve).
 //
-// The layout already gates this route group behind a session; this guard is
-// defensive and gives us a typed `guard.user` for the data loaders below,
-// mirroring the idiom in src/app/courses/[slug]/page.tsx.
+// The layout already gates this route group behind a session; this call is
+// belt-and-suspenders (cache()-deduped, so it's free) and gives us a typed
+// `user` for the data loaders below, mirroring the idiom in
+// src/app/(app)/courses/[slug]/page.tsx.
 export default async function Home() {
-  const guard = await sessionGuard();
-  if (!guard.ok) {
-    redirect("/login");
-  }
+  const { user } = await requireSession();
 
-  const courses = await getMyCourses(guard.user.id);
+  const courses = await getMyCourses(user.id);
 
   if (courses.length === 0) {
-    const role = await roleStore.getUserRole(guard.user.id);
+    const role = await roleStore.getUserRole(user.id);
     const isStaff = resolveAdminAccess({ authenticated: true, role }) === "allow";
     return (
       <main className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6">

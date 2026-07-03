@@ -185,6 +185,8 @@ test("change password happy path on /account", async () => {
   await expect(page).toHaveURL(/\/$/);
 
   await page.goto("/account");
+  await page.getByRole("link", { name: "Change password" }).click();
+  await expect(page).toHaveURL(/\/account\/change-password$/);
   await page.getByLabel("Current password").fill(ACCOUNT_PASSWORD);
   await page.getByLabel("New password", { exact: true }).fill(ACCOUNT_NEW_PASSWORD);
   await page.getByLabel("Confirm new password").fill(ACCOUNT_NEW_PASSWORD);

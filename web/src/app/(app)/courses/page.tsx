@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
 
 import { resolveAdminAccess } from "@/features/admin/admin-access-core";
 import { roleStore } from "@/features/admin/stores";
-import { sessionGuard } from "@/features/auth/session-guard.server";
+import { requireSession } from "@/features/auth/session-guard.server";
 import { CourseCard } from "@/features/course-site/course-card";
 import { DashboardEmptyState } from "@/features/dashboard/dashboard-empty-state";
 import { sortCoursesByActivity } from "@/features/dashboard/enrolled-course";
@@ -20,19 +19,17 @@ export const metadata: Metadata = {
 // so there is no browse/catalog affordance here — zero enrollments render
 // the same closed-app empty state as the dashboard.
 //
-// The layout already gates this route group behind a session; this guard is
-// defensive and gives us a typed `guard.user` for the data loader below,
-// mirroring the idiom in src/app/(app)/page.tsx.
+// The layout already gates this route group behind a session; this call is
+// belt-and-suspenders (cache()-deduped, so it's free) and gives us a typed
+// `user` for the data loader below, mirroring the idiom in
+// src/app/(app)/page.tsx.
 export default async function CoursesPage() {
-  const guard = await sessionGuard();
-  if (!guard.ok) {
-    redirect("/login");
-  }
+  const { user } = await requireSession();
 
-  const courses = await getMyCourses(guard.user.id);
+  const courses = await getMyCourses(user.id);
 
   if (courses.length === 0) {
-    const role = await roleStore.getUserRole(guard.user.id);
+    const role = await roleStore.getUserRole(user.id);
     const isStaff = resolveAdminAccess({ authenticated: true, role }) === "allow";
     return (
       <main className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6">

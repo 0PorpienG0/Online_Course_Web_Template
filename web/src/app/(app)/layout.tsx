@@ -1,31 +1,27 @@
-import { redirect } from "next/navigation";
-
 import { resolveAdminAccess } from "@/features/admin/admin-access-core";
 import { roleStore } from "@/features/admin/stores";
-import { sessionGuard } from "@/features/auth/session-guard.server";
+import { requireSession } from "@/features/auth/session-guard.server";
 import { AppSidebar } from "@/features/sidebar/app-sidebar";
 
-// T2 — authoritative auth gate for the shell pages (dashboard home, "My
-// Courses" index, and future sidebar-owning routes). Bare /login (no
-// returnTo): a server layout can't read the child pathname, and these are
-// home-ish landing spots, not deep content links. Content pages that need a
-// returnTo (courses/[slug], watch/[lessonId]) keep their own page-level
-// guards and stay OUTSIDE this group — do not move them here.
-//
-// T3 — adds the collapsible left sidebar. Role can't be resolved on the
-// client, so it's resolved here (same roleStore + resolveAdminAccess idiom
-// as admin/layout.tsx) and passed down as a plain boolean prop.
-
+// This layout now gates the whole (app) group: requireSession() redirects a
+// logged-out visitor straight to bare /login (no returnTo — the app is fully
+// closed, there is no deep-link-back requirement). Every page in this group
+// is therefore auth-gated by construction, on top of whatever per-page gate
+// it does itself (e.g. requireSession() again for a typed user, or a
+// stacked enrollment/role check). That per-page call is not wasted work —
+// requireSession is wrapped in React's cache(), so the layout and the page
+// share a single session lookup for the request.
 export default async function AppLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const guard = await sessionGuard();
-  if (!guard.ok) redirect("/login");
-
-  const role = await roleStore.getUserRole(guard.user.id);
-  const isStaff = resolveAdminAccess({ authenticated: true, role }) === "allow";
+  const { user } = await requireSession();
+  const isStaff =
+    resolveAdminAccess({
+      authenticated: true,
+      role: await roleStore.getUserRole(user.id),
+    }) === "allow";
 
   return (
     <div className="flex min-h-full flex-1">

@@ -7,13 +7,13 @@ import { signIn, signUp, signOut, useSession } from "@/features/auth/client";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 
-// Sign-in / sign-up card. On success it redirects to `returnTo` (already
-// sanitised to a same-origin path by the server, LE-2) so a gated page can bounce
-// the user through login and back. Single active session is enforced server-side
-// (B2): signing in here silently boots any other device.
+// Sign-in / sign-up card. On success it always redirects to "/" — this is a
+// fully-closed app with no returnTo/deep-link-back requirement, so every
+// successful sign-in lands on the dashboard. Single active session is
+// enforced server-side (B2): signing in here silently boots any other device.
 type Mode = "sign-in" | "sign-up";
 
-export function AuthForm({ returnTo = "/" }: { returnTo?: string }) {
+export function AuthForm() {
   const router = useRouter();
   const { data: session, isPending, refetch } = useSession();
   const [mode, setMode] = useState<Mode>("sign-in");
@@ -36,9 +36,9 @@ export function AuthForm({ returnTo = "/" }: { returnTo?: string }) {
       setError(res.error.message ?? res.error.statusText ?? "Something went wrong");
       return;
     }
-    // Land the user where they were headed. Keep `busy` set through the
+    // Land the user on the dashboard. Keep `busy` set through the
     // navigation so the button stays disabled until the new page takes over.
-    router.push(returnTo);
+    router.push("/");
     router.refresh();
   }
 
@@ -61,7 +61,7 @@ export function AuthForm({ returnTo = "/" }: { returnTo?: string }) {
             as {session.user.name} ({session.user.email})
           </p>
         </div>
-        <Button className="w-full" onClick={() => router.push(returnTo)}>
+        <Button className="w-full" onClick={() => router.push("/")}>
           Continue
         </Button>
         <button

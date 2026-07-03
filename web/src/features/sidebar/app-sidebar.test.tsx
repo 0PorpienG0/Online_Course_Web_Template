@@ -143,4 +143,31 @@ describe("AppSidebar", () => {
 
     expect(screen.getAllByRole("button", { name: /account menu/i })[0]).toBeInTheDocument();
   });
+
+  it("defaults to collapsed on /watch routes, overriding an expanded global pref", () => {
+    window.localStorage.setItem("app-sidebar-collapsed", "0");
+    mockPathname = "/watch/abc";
+    render(<AppSidebar isStaff={false} />);
+
+    expect(screen.getByRole("button", { name: /expand sidebar/i })).toBeInTheDocument();
+  });
+
+  it("does not persist an on-watch expansion to localStorage", () => {
+    mockPathname = "/watch/abc";
+    render(<AppSidebar isStaff={false} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /expand sidebar/i }));
+
+    expect(screen.getByRole("button", { name: /collapse sidebar/i })).toBeInTheDocument();
+    expect(window.localStorage.getItem("app-sidebar-collapsed")).toBeNull();
+  });
+
+  it("still persists the collapsed state on non-watch routes", () => {
+    mockPathname = "/";
+    render(<AppSidebar isStaff={false} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /collapse sidebar/i }));
+
+    expect(window.localStorage.getItem("app-sidebar-collapsed")).toBe("1");
+  });
 });

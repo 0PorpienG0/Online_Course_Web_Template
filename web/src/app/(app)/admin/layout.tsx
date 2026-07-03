@@ -3,11 +3,11 @@ import { redirect } from "next/navigation";
 
 import { resolveAdminAccess } from "@/features/admin/admin-access-core";
 import { roleStore } from "@/features/admin/stores";
-import { sessionGuard } from "@/features/auth/session-guard.server";
+import { requireSession } from "@/features/auth/session-guard.server";
 
 // Branch B (T8) — route-guard layout for the whole /admin subtree (Arch-2).
-// Three-way gate:
-//   logged-out          -> /login?returnTo=/admin
+// Two-way gate on top of requireSession (which already handles the
+// logged-out case with a bare /login redirect, no returnTo):
 //   student / no role   -> /courses (nothing to see here)
 //   teacher / admin     -> render the admin shell + children
 //
@@ -21,11 +21,10 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const guard = await sessionGuard();
-  const role = guard.ok ? await roleStore.getUserRole(guard.user.id) : null;
-  const decision = resolveAdminAccess({ authenticated: guard.ok, role });
+  const { user } = await requireSession();
+  const role = await roleStore.getUserRole(user.id);
+  const decision = resolveAdminAccess({ authenticated: true, role });
 
-  if (decision === "login") redirect("/login?returnTo=/admin");
   if (decision === "deny") redirect("/courses");
 
   return (

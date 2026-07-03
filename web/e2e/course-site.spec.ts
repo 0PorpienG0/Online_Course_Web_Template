@@ -49,23 +49,17 @@ test("gated detail: logged-out course link bounces to /login (regression)", asyn
   // /courses is itself gated now. Go straight at the course detail route.
   await page.goto(`/courses/${PLAYABLE_COURSE_SLUG}`);
 
-  // The detail page is gated — a logged-out visitor bounces straight to
-  // /login with a returnTo back to the course they tried to open.
-  await expect(page).toHaveURL(/\/login\?returnTo=/);
-  expect(decodeURIComponent(page.url())).toContain(
-    `/courses/${PLAYABLE_COURSE_SLUG}`,
-  );
+  // The detail page is gated — a logged-out visitor bounces straight to a
+  // bare /login (no returnTo — fully-closed app, no deep-link-back).
+  await expect(page).toHaveURL(/\/login$/);
 });
 
-test("gated watch: logged-out visitor to /watch/[lessonId] bounces to /login with returnTo (regression)", async ({
+test("gated watch: logged-out visitor to /watch/[lessonId] bounces to bare /login (regression)", async ({
   page,
 }) => {
   await page.goto(`/watch/${PLAYABLE_LESSON_ID}`);
 
-  await expect(page).toHaveURL(/\/login\?returnTo=/);
-  expect(decodeURIComponent(page.url())).toContain(
-    `/watch/${PLAYABLE_LESSON_ID}`,
-  );
+  await expect(page).toHaveURL(/\/login$/);
 });
 
 test("not-enrolled: a fresh account is denied both the course home and the player", async ({

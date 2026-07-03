@@ -8,7 +8,9 @@ import {
   PLAYABLE_LESSON_ID,
 } from "./db";
 
-// T10 — dashboard/gate/returnTo E2E coverage for the closed-app pivot.
+// T10 — dashboard/gate E2E coverage for the closed-app pivot (no returnTo:
+// every gated route bounces to a bare /login, and /login itself bounces an
+// authenticated visitor back to "/").
 // Serial + a single shared throwaway student across the file, same idiom as
 // course-site.spec.ts: each test builds on the DB state left by the previous
 // one (signup -> enroll -> real progress -> role promotion), and
@@ -130,4 +132,19 @@ test("student is blocked from /admin; promoting to admin reveals the link and th
   await expect(
     page.getByRole("heading", { name: "Enroll students" }),
   ).toBeVisible();
+});
+
+test("login when already authenticated bounces to / (no sign-in form shown)", async ({
+  page,
+}) => {
+  await page.goto("/login");
+  await page.getByPlaceholder("Email").fill(EMAIL);
+  await page.getByPlaceholder(/Password/).fill(PASSWORD);
+  await page.locator('form button[type="submit"]').click();
+  await expect(page).toHaveURL(/\/$/);
+
+  // Already signed in — a direct hit on /login should bounce straight back
+  // to "/" rather than render the sign-in form (no returnTo anywhere).
+  await page.goto("/login");
+  await expect(page).toHaveURL(/\/$/);
 });

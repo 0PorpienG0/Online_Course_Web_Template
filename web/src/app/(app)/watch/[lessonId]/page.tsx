@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 
 import { CoursePlayer } from "@/features/player/course-player";
 import { dbChaptersToProps } from "@/features/player/chapters";
@@ -11,7 +11,7 @@ import {
   nextInFlattenedOrder,
   sumKnownDurations,
 } from "@/features/player/outline-core";
-import { sessionGuard } from "@/features/auth/session-guard.server";
+import { requireSession } from "@/features/auth/session-guard.server";
 import { CourseOutline } from "@/features/course-site/course-outline";
 import { getCourseOutline } from "@/features/course-site/get-course-outline";
 import { OutlineProgressHeader } from "@/features/course-site/outline-progress-header";
@@ -20,15 +20,22 @@ import { enrollmentStore } from "@/features/video-protect/stores";
 import { NoAccessCard } from "@/features/video-protect/no-access-card";
 import { prisma } from "@/shared/db/client";
 
-// Lane E — gated watch route (E4). Three-way on access:
-//   logged-out        -> /login?returnTo=/watch/[lessonId] (and back after login)
-//   enrolled (active)  -> the real watermarked CoursePlayer, fed real identity
-//   not enrolled / etc -> a plain "no access" message (no buy flow — Phase 4)
+// Lane E — gated watch route (E4). Auth runs BEFORE the lesson lookup/404
+// (closed-app auth rework): a logged-out hit on ANY lessonId — real or
+// bogus — bounces straight to /login (no returnTo). Checking auth first
+// closes an enumeration oracle that the old lookup-then-auth order left
+// open (a bad id 404'd even while logged out, letting a logged-out caller
+// distinguish real ids from fake ones). Authenticated users still get a
+// real 404 for a bad/orphan id. Three-way on access once authenticated:
+//   logged-out         -> /login (requireSession, no returnTo)
+//   bad/orphan lessonId -> notFound() (only reached once authenticated)
+//   enrolled (active)   -> the real watermarked CoursePlayer, fed real identity
+//   not enrolled / etc  -> a plain "no access" message (no buy flow — Phase 4)
 //
 // Integration has landed: this route renders the real <CoursePlayer> (Lane D
 // watermark overlay + Lane C Bunny mint/heartbeat protection), no longer the
 // PlayerMock stand-in. The gate is the same one Lane C's mintToken consumes:
-// sessionGuard (B3) + the shared getActiveEnrollment (LE-1).
+// requireSession + the shared getActiveEnrollment (LE-1).
 
 // Width-neutral: no max-w here. Each branch owns its own container width so
 // the enrolled/success branch can go wide (two-column rail) while the
@@ -46,8 +53,11 @@ export default async function WatchPage({
 }: PageProps<"/watch/[lessonId]">) {
   const { lessonId } = await params;
 
-  // Resolve lesson -> course first (a bad/orphan lessonId is a 404, not a
-  // login bounce — there is nothing to grant access to).
+  // Auth FIRST, before the lesson lookup below. A logged-out visitor bounces
+  // to /login regardless of whether lessonId is real or made up — only once
+  // authenticated do we look the id up and 404 on a bad one.
+  const { user, session } = await requireSession();
+
   const lesson = await prisma.contentNode.findUnique({
     where: { id: lessonId },
     select: {
@@ -63,15 +73,9 @@ export default async function WatchPage({
   });
   if (!lesson || lesson.type !== "lesson") notFound();
 
-  // Logged-out -> login, then straight back here.
-  const guard = await sessionGuard();
-  if (!guard.ok) {
-    redirect(`/login?returnTo=${encodeURIComponent(`/watch/${lessonId}`)}`);
-  }
-
   const access = await getActiveEnrollment(
     enrollmentStore,
-    guard.user.id,
+    user.id,
     lesson.courseId,
   );
 
@@ -92,7 +96,7 @@ export default async function WatchPage({
   // longer read). Reuse the shared getCourseOutline loader (D8) rather than
   // a lean next-only query — the same outline shape feeds the PR2 watch-page
   // sidebar, so loading it here keeps both call sites DRY.
-  const outline = await getCourseOutline(lesson.courseId, guard.user.id);
+  const outline = await getCourseOutline(lesson.courseId, user.id);
 
   // Flatten the outline once (E2/T3) for the resume-position lookup and the
   // sidebar-rail gate below. (nextInFlattenedOrder re-derives its own order
@@ -116,10 +120,10 @@ export default async function WatchPage({
   const player = (
     <CoursePlayer
       lessonId={lessonId}
-      name={guard.user.name || guard.user.email}
-      email={guard.user.email}
-      maskedId={maskedSampleId(guard.user.email)}
-      seed={guard.session.id}
+      name={user.name || user.email}
+      email={user.email}
+      maskedId={maskedSampleId(user.email)}
+      seed={session.id}
       initialPositionSeconds={initialPositionSeconds}
       nextLessonId={nextLessonId}
       chapters={dbChaptersToProps(lesson.chapters)}
