@@ -1,14 +1,13 @@
 import { test, expect } from "@playwright/test";
 
 // Smoke test that proves the Playwright harness boots the app and drives it.
-// The full landing → catalog → detail → watch click-path lives in
-// course-site.spec.ts; this just asserts the course-site landing renders.
-test("home page renders the course-site landing", async ({ page }) => {
+// Closed-app pivot: the marketing landing at "/" was deleted — "/" is now the
+// gated learner dashboard. A logged-out visitor gets bounced straight to
+// /login (no dashboard content to see). The full gated dashboard/hero/course
+// coverage lives in dashboard.spec.ts; this just asserts the gate itself.
+test("home page gate: logged-out visitor is redirected to /login", async ({
+  page,
+}) => {
   await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: /curious to capable/i }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: "Browse courses" }),
-  ).toBeVisible();
+  await expect(page).toHaveURL(/\/login/);
 });

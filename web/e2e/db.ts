@@ -25,8 +25,16 @@ export const CHAPTERLESS_COURSE_SLUG = "e2e-chapterless-course";
 export const CHAPTERLESS_LESSON_ID = "e2e-chapterless-lesson";
 
 function run(...args: string[]): void {
-  // shell: true needed on Windows where npx resolves to npx.cmd (not a binary).
-  const result = spawnSync("npx", ["tsx", "e2e/db-cli.ts", ...args], {
+  // shell: true needed on Windows where npx resolves to npx.cmd (a batch
+  // file — Windows can't CreateProcess a .cmd directly without cmd.exe).
+  // But shell:true on Windows builds the child command by joining
+  // [file, ...args] with a plain space (no per-arg escaping), so any arg
+  // containing a space (e.g. a two-word fixture name like "Solo Student")
+  // silently splits into two argv entries and gets truncated by db-cli.ts's
+  // positional parsing. Quote args that contain whitespace ourselves so
+  // cmd.exe sees them as one token.
+  const quoted = args.map((a) => (/\s/.test(a) ? `"${a}"` : a));
+  const result = spawnSync("npx", ["tsx", "e2e/db-cli.ts", ...quoted], {
     stdio: "inherit",
     shell: process.platform === "win32",
   });

@@ -73,6 +73,14 @@ test("an admin signs up and is promoted", async ({ page }) => {
 test("admin enrolls a single student", async ({ page }) => {
   makeUser(SOLO_EMAIL, SOLO_NAME);
 
+  // Each Playwright test gets a fresh browser context (no shared cookies even
+  // in serial mode — see course-site.spec.ts), so log in again.
+  await page.goto("/login");
+  await page.getByPlaceholder("Email").fill(ADMIN_EMAIL);
+  await page.getByPlaceholder(/Password/).fill(ADMIN_PASSWORD);
+  await page.locator('form button[type="submit"]').click();
+  await expect(page).toHaveURL(/\/$/);
+
   await page.goto("/admin/enroll");
   await page.selectOption("#course", { label: COURSE_TITLE });
 
@@ -91,6 +99,12 @@ test("admin enrolls a single student", async ({ page }) => {
 test("admin bulk-enrolls several students", async ({ page }) => {
   makeUser(BULK_A_EMAIL, BULK_A_NAME);
   makeUser(BULK_B_EMAIL, BULK_B_NAME);
+
+  await page.goto("/login");
+  await page.getByPlaceholder("Email").fill(ADMIN_EMAIL);
+  await page.getByPlaceholder(/Password/).fill(ADMIN_PASSWORD);
+  await page.locator('form button[type="submit"]').click();
+  await expect(page).toHaveURL(/\/$/);
 
   await page.goto("/admin/enroll");
   await page.selectOption("#course", { label: COURSE_TITLE });
@@ -111,6 +125,12 @@ test("admin bulk-enrolls several students", async ({ page }) => {
 test("admin force-releases a stuck playback lease", async ({ page }) => {
   makeUser(LEASE_EMAIL, LEASE_NAME);
   makeLease(LEASE_EMAIL);
+
+  await page.goto("/login");
+  await page.getByPlaceholder("Email").fill(ADMIN_EMAIL);
+  await page.getByPlaceholder(/Password/).fill(ADMIN_PASSWORD);
+  await page.locator('form button[type="submit"]').click();
+  await expect(page).toHaveURL(/\/$/);
 
   await page.goto("/admin/leases");
   await expect(

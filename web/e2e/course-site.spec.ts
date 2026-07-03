@@ -45,23 +45,26 @@ test.afterAll(async () => {
 test("gated detail: logged-out course link bounces to /login (regression)", async ({
   page,
 }) => {
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: /curious to capable/i }),
-  ).toBeVisible();
+  // Closed-app pivot: there is no more landing/catalog to click through —
+  // /courses is itself gated now. Go straight at the course detail route.
+  await page.goto(`/courses/${PLAYABLE_COURSE_SLUG}`);
 
-  await page.getByRole("link", { name: "Browse courses" }).click();
-  await expect(page).toHaveURL(/\/courses$/);
-
-  await page
-    .getByRole("link", { name: /The Complete Web Development Bootcamp/ })
-    .click();
-
-  // The detail page is gated now — a logged-out visitor bounces straight to
-  // /login with a returnTo back to the course they clicked.
+  // The detail page is gated — a logged-out visitor bounces straight to
+  // /login with a returnTo back to the course they tried to open.
   await expect(page).toHaveURL(/\/login\?returnTo=/);
   expect(decodeURIComponent(page.url())).toContain(
     `/courses/${PLAYABLE_COURSE_SLUG}`,
+  );
+});
+
+test("gated watch: logged-out visitor to /watch/[lessonId] bounces to /login with returnTo (regression)", async ({
+  page,
+}) => {
+  await page.goto(`/watch/${PLAYABLE_LESSON_ID}`);
+
+  await expect(page).toHaveURL(/\/login\?returnTo=/);
+  expect(decodeURIComponent(page.url())).toContain(
+    `/watch/${PLAYABLE_LESSON_ID}`,
   );
 });
 
