@@ -13,8 +13,6 @@ import {
   sumKnownDurations,
 } from "@/features/player/outline-core";
 import { buttonVariants } from "@/shared/ui/button";
-import { SiteFooter } from "@/features/marketing/site-footer";
-import { SiteNav } from "@/features/marketing/site-nav";
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import { getActiveEnrollment } from "@/shared/auth/enrollment-guard";
 import { enrollmentStore } from "@/features/video-protect/stores";
@@ -35,13 +33,9 @@ const NO_ACCESS_MESSAGE: Record<"none" | "expired" | "capped", string> = {
 
 function CourseShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-full flex-1 flex-col">
-      <SiteNav />
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-12 sm:px-6">
-        {children}
-      </main>
-      <SiteFooter />
-    </div>
+    <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-12 sm:px-6">
+      {children}
+    </main>
   );
 }
 

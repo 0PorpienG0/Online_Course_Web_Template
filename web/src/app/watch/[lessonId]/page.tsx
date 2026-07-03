@@ -11,7 +11,6 @@ import {
   nextInFlattenedOrder,
   sumKnownDurations,
 } from "@/features/player/outline-core";
-import { SiteNav } from "@/features/marketing/site-nav";
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import { CourseOutline } from "@/features/course-site/course-outline";
 import { getCourseOutline } from "@/features/course-site/get-course-outline";
@@ -62,12 +61,9 @@ const NO_ACCESS_MESSAGE: Record<"none" | "expired" | "capped", string> = {
 // no-access / 404 branches stay narrow, unchanged from before this refactor.
 function WatchShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-full flex-1 flex-col">
-      <SiteNav />
-      <main className="mx-auto w-full flex-1 px-4 py-12 sm:px-6">
-        {children}
-      </main>
-    </div>
+    <main className="mx-auto w-full flex-1 px-4 py-12 sm:px-6">
+      {children}
+    </main>
   );
 }
 
