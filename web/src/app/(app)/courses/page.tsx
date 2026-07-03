@@ -17,7 +17,6 @@ export default async function CoursesPage() {
       title: true,
       description: true,
       thumbnailUrl: true,
-      priceTHB: true,
     },
   });
 

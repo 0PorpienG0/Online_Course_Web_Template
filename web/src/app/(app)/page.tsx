@@ -15,7 +15,6 @@ export default async function Home() {
       title: true,
       description: true,
       thumbnailUrl: true,
-      priceTHB: true,
     },
   });
 
