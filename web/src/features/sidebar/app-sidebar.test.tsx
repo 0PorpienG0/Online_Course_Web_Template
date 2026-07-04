@@ -170,4 +170,30 @@ describe("AppSidebar", () => {
 
     expect(window.localStorage.getItem("app-sidebar-collapsed")).toBe("1");
   });
+
+  it("does not crash and defaults to expanded when localStorage.getItem throws", () => {
+    mockPathname = "/";
+    const getItemSpy = vi.spyOn(window.localStorage, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+
+    render(<AppSidebar isStaff={false} />);
+
+    expect(screen.getByRole("button", { name: /collapse sidebar/i })).toBeInTheDocument();
+
+    getItemSpy.mockRestore();
+  });
+
+  it("restores the persisted preference after leaving /watch", () => {
+    window.localStorage.setItem("app-sidebar-collapsed", "0");
+    mockPathname = "/watch/abc";
+    const { rerender } = render(<AppSidebar isStaff={false} />);
+
+    expect(screen.getByRole("button", { name: /expand sidebar/i })).toBeInTheDocument();
+
+    mockPathname = "/";
+    rerender(<AppSidebar isStaff={false} />);
+
+    expect(screen.getByRole("button", { name: /collapse sidebar/i })).toBeInTheDocument();
+  });
 });
