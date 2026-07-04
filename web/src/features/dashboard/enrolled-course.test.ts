@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type {
-  CourseOutline,
-  OutlineChapter,
-  OutlineLesson,
+import {
+  type CourseOutline,
+  type OutlineChapter,
+  type OutlineLesson,
+  deriveOutlineSummary,
 } from "@/features/player/outline-core";
 import {
   type EnrolledCourse,
+  aggregateDashboardStats,
   deriveDashboardStats,
   deriveLastActivity,
   pickMostRecentCourse,
@@ -284,6 +286,49 @@ describe("deriveDashboardStats", () => {
   it("does not count a course with zero lessons as completed", () => {
     const empty = makeEnrolledCourse({ outline: makeCourseWithLessons("empty", []) });
     const stats = deriveDashboardStats([empty]);
+    expect(stats).toEqual({
+      coursesInProgress: 0,
+      coursesCompleted: 0,
+      lessonsCompleted: 0,
+    });
+  });
+});
+
+describe("aggregateDashboardStats", () => {
+  it("returns all zeros for an empty list", () => {
+    expect(aggregateDashboardStats([])).toEqual({
+      coursesInProgress: 0,
+      coursesCompleted: 0,
+      lessonsCompleted: 0,
+    });
+  });
+
+  it("counts not-started, in-progress, and fully-completed courses correctly", () => {
+    const notStarted = makeCourseWithLessons("not-started", [
+      { completed: false, updatedAt: null },
+      { completed: false, updatedAt: null },
+    ]);
+    const inProgress = makeCourseWithLessons("in-progress", [
+      { completed: true, updatedAt: "2026-01-01T00:00:00Z" },
+      { completed: false, updatedAt: "2026-02-01T00:00:00Z" },
+    ]);
+    const completed = makeCourseWithLessons("completed", [
+      { completed: true, updatedAt: "2026-01-01T00:00:00Z" },
+      { completed: true, updatedAt: "2026-02-01T00:00:00Z" },
+    ]);
+
+    const summaries = [notStarted, inProgress, completed].map(deriveOutlineSummary);
+    const stats = aggregateDashboardStats(summaries);
+    expect(stats).toEqual({
+      coursesInProgress: 1,
+      coursesCompleted: 1,
+      lessonsCompleted: 3, // 1 from in-progress + 2 from completed
+    });
+  });
+
+  it("does not count a course with zero lessons as completed", () => {
+    const empty = deriveOutlineSummary(makeCourseWithLessons("empty", []));
+    const stats = aggregateDashboardStats([empty]);
     expect(stats).toEqual({
       coursesInProgress: 0,
       coursesCompleted: 0,

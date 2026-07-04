@@ -1,10 +1,10 @@
-import { resolveAdminAccess } from "@/features/admin/admin-access-core";
-import { roleStore } from "@/features/admin/stores";
+import { resolveIsStaff } from "@/features/admin/viewer-role.server";
 import { requireSession } from "@/features/auth/session-guard.server";
 import { CourseCard } from "@/features/course-site/course-card";
+import { buildCourseCardProps } from "@/features/dashboard/course-card-props";
 import { DashboardEmptyState } from "@/features/dashboard/dashboard-empty-state";
 import { DashboardHero } from "@/features/dashboard/dashboard-hero";
-import { deriveDashboardStats, pickMostRecentCourse, sortCoursesByActivity } from "@/features/dashboard/enrolled-course";
+import { aggregateDashboardStats, pickMostRecentCourse, sortCoursesByActivity } from "@/features/dashboard/enrolled-course";
 import { getMyCourses } from "@/features/dashboard/get-my-courses";
 import { StatStrip } from "@/features/dashboard/stat-strip";
 import { deriveContinueAction, deriveOutlineSummary } from "@/features/player/outline-core";
@@ -25,8 +25,7 @@ export default async function Home() {
   const courses = await getMyCourses(user.id);
 
   if (courses.length === 0) {
-    const role = await roleStore.getUserRole(user.id);
-    const isStaff = resolveAdminAccess({ authenticated: true, role }) === "allow";
+    const isStaff = await resolveIsStaff(user.id);
     return (
       <main className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6">
         <DashboardEmptyState isStaff={isStaff} />
@@ -35,7 +34,18 @@ export default async function Home() {
   }
 
   const ordered = sortCoursesByActivity(courses);
+
+  // Compute each course's outline summary once and thread it through the
+  // hero, grid, and stats below instead of re-deriving it three times.
+  const withSummary = ordered.map((course) => ({
+    course,
+    summary: deriveOutlineSummary(course.outline),
+  }));
+
   const heroCourse = pickMostRecentCourse(courses) ?? ordered[0];
+  const heroSummary =
+    withSummary.find((entry) => entry.course === heroCourse)?.summary ??
+    deriveOutlineSummary(heroCourse.outline);
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6">
@@ -45,33 +55,24 @@ export default async function Home() {
           slug: heroCourse.outline.slug,
           thumbnailUrl: heroCourse.thumbnailUrl,
         }}
-        summary={deriveOutlineSummary(heroCourse.outline)}
+        summary={heroSummary}
         action={deriveContinueAction(heroCourse.outline)}
       />
 
       <section className="mt-10">
         <h2 className="mb-6 text-2xl font-semibold tracking-tight">Your courses</h2>
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {ordered.map((course) => {
-            const summary = deriveOutlineSummary(course.outline);
-            return (
-              <CourseCard
-                key={course.outline.slug}
-                course={{
-                  slug: course.outline.slug,
-                  title: course.outline.title,
-                  description: course.outline.description,
-                  thumbnailUrl: course.thumbnailUrl,
-                  progress: { completedCount: summary.completedCount, total: summary.total },
-                }}
-              />
-            );
-          })}
+          {withSummary.map(({ course, summary }) => (
+            <CourseCard
+              key={course.outline.slug}
+              course={buildCourseCardProps(course, summary)}
+            />
+          ))}
         </div>
       </section>
 
       <div className="mt-10">
-        <StatStrip {...deriveDashboardStats(courses)} />
+        <StatStrip {...aggregateDashboardStats(withSummary.map((entry) => entry.summary))} />
       </div>
     </main>
   );
