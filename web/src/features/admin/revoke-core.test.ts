@@ -34,6 +34,9 @@ function makeStores(opts: {
       async listForSelect() {
         return [];
       },
+      async listOwnedBy() {
+        return [];
+      },
     },
     enrollmentWriteStore: {
       async create() {

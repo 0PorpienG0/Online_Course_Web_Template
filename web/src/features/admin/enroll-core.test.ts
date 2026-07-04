@@ -60,6 +60,9 @@ function makeCourseStore(opts: FakeCourseStoreOptions): CourseStore & {
     async listForSelect() {
       return [];
     },
+    async listOwnedBy() {
+      return [];
+    },
   };
 }
 
