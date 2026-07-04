@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 
 import { resolveAdminAccess } from "@/features/admin/admin-access-core";
 import { adminSurfacesForRole } from "@/features/admin/admin-surfaces";
-import { roleStore } from "@/features/admin/stores";
+import { getViewerRole } from "@/features/admin/viewer-role.server";
 import { requireSession } from "@/features/auth/session-guard.server";
 
 // Branch B (T8) — route-guard layout for the whole /admin subtree (Arch-2).
@@ -23,7 +23,7 @@ export default async function AdminLayout({
   children: React.ReactNode;
 }) {
   const { user } = await requireSession();
-  const role = await roleStore.getUserRole(user.id);
+  const role = await getViewerRole(user.id);
   const decision = resolveAdminAccess({ authenticated: true, role });
 
   if (decision === "deny") redirect("/courses");

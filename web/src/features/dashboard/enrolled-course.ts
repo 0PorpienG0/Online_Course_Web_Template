@@ -7,6 +7,7 @@
  */
 import {
   type CourseOutline,
+  type OutlineSummary,
   deriveOutlineSummary,
   flattenLessons,
 } from "@/features/player/outline-core";
@@ -112,8 +113,11 @@ export interface DashboardStats {
 }
 
 /**
- * Aggregates dashboard-level counters across all enrolled courses, reusing
- * `deriveOutlineSummary` per course.
+ * Aggregates dashboard-level counters from precomputed per-course summaries.
+ *
+ * Takes `OutlineSummary[]` directly (rather than `EnrolledCourse[]`) so
+ * callers that already derived a summary per course (e.g. to also build
+ * card props or a hero) don't pay for `deriveOutlineSummary` twice.
  *
  * - "completed": the course has at least one lesson and every lesson is
  *   completed (`total > 0 && completedCount === total`).
@@ -121,15 +125,14 @@ export interface DashboardStats {
  *   (`continueLessonId !== null`), but the course is not fully completed.
  * - `lessonsCompleted`: sum of `completedCount` across all courses.
  */
-export function deriveDashboardStats(
-  courses: EnrolledCourse[],
+export function aggregateDashboardStats(
+  summaries: OutlineSummary[],
 ): DashboardStats {
   let coursesInProgress = 0;
   let coursesCompleted = 0;
   let lessonsCompleted = 0;
 
-  for (const course of courses) {
-    const summary = deriveOutlineSummary(course.outline);
+  for (const summary of summaries) {
     lessonsCompleted += summary.completedCount;
 
     const isCompleted = summary.total > 0 && summary.completedCount === summary.total;
@@ -143,4 +146,18 @@ export function deriveDashboardStats(
   }
 
   return { coursesInProgress, coursesCompleted, lessonsCompleted };
+}
+
+/**
+ * Aggregates dashboard-level counters across all enrolled courses, reusing
+ * `deriveOutlineSummary` per course. Thin wrapper over
+ * `aggregateDashboardStats` for callers that don't already have summaries
+ * computed.
+ */
+export function deriveDashboardStats(
+  courses: EnrolledCourse[],
+): DashboardStats {
+  return aggregateDashboardStats(
+    courses.map((course) => deriveOutlineSummary(course.outline)),
+  );
 }

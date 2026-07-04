@@ -39,4 +39,16 @@ describe("SignOutButton", () => {
       expect(mockRouterRefresh).toHaveBeenCalled();
     });
   });
+
+  it("re-enables the button if signOut rejects", async () => {
+    mockSignOut.mockRejectedValueOnce(new Error("network failure"));
+    render(<SignOutButton />);
+
+    const button = screen.getByRole("button", { name: /sign out/i });
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(button).not.toBeDisabled();
+    });
+  });
 });

@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
 
 import { sessionGuard } from "@/features/auth/session-guard.server";
-import { roleStore, leaseListStore } from "@/features/admin/stores";
+import { leaseListStore } from "@/features/admin/stores";
+import { getViewerRole } from "@/features/admin/viewer-role.server";
 import { LeaseList } from "@/features/admin/ui/lease-list";
 
 // T10 — force-release admin surface. The /admin layout (T8) already bounces
@@ -11,7 +12,7 @@ import { LeaseList } from "@/features/admin/ui/lease-list";
 // admin-only gate inside forceReleaseAction; this is defence-in-depth + UX.
 export default async function AdminLeasesPage() {
   const guard = await sessionGuard();
-  const role = guard.ok ? await roleStore.getUserRole(guard.user.id) : null;
+  const role = guard.ok ? await getViewerRole(guard.user.id) : null;
   if (role !== "admin") redirect("/admin/enroll");
 
   const leases = await leaseListStore.list();

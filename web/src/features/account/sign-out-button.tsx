@@ -16,8 +16,15 @@ export function SignOutButton() {
 
   async function handleSignOut() {
     setIsPending(true);
-    await signOut();
-    router.refresh();
+    try {
+      await signOut();
+      router.refresh();
+    } catch {
+      // signOut failed (e.g. a network error) — re-enable the button so the
+      // user can retry. Caught so a rejected signOut doesn't escape as an
+      // unhandled promise rejection; this minimal control has no error surface.
+      setIsPending(false);
+    }
   }
 
   return (

@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
 
-import { resolveAdminAccess } from "@/features/admin/admin-access-core";
-import { roleStore } from "@/features/admin/stores";
+import { resolveIsStaff } from "@/features/admin/viewer-role.server";
 import { requireSession } from "@/features/auth/session-guard.server";
 import { CourseCard } from "@/features/course-site/course-card";
+import { buildCourseCardProps } from "@/features/dashboard/course-card-props";
 import { DashboardEmptyState } from "@/features/dashboard/dashboard-empty-state";
 import { sortCoursesByActivity } from "@/features/dashboard/enrolled-course";
 import { getMyCourses } from "@/features/dashboard/get-my-courses";
-import { deriveOutlineSummary } from "@/features/player/outline-core";
 
 export const metadata: Metadata = {
   title: "My Courses",
@@ -29,8 +28,7 @@ export default async function CoursesPage() {
   const courses = await getMyCourses(user.id);
 
   if (courses.length === 0) {
-    const role = await roleStore.getUserRole(user.id);
-    const isStaff = resolveAdminAccess({ authenticated: true, role }) === "allow";
+    const isStaff = await resolveIsStaff(user.id);
     return (
       <main className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6">
         <DashboardEmptyState isStaff={isStaff} />
@@ -47,21 +45,9 @@ export default async function CoursesPage() {
         <p className="text-muted-foreground">Pick up where you left off.</p>
       </div>
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-        {ordered.map((course) => {
-          const summary = deriveOutlineSummary(course.outline);
-          return (
-            <CourseCard
-              key={course.outline.slug}
-              course={{
-                slug: course.outline.slug,
-                title: course.outline.title,
-                description: course.outline.description,
-                thumbnailUrl: course.thumbnailUrl,
-                progress: { completedCount: summary.completedCount, total: summary.total },
-              }}
-            />
-          );
-        })}
+        {ordered.map((course) => (
+          <CourseCard key={course.outline.slug} course={buildCourseCardProps(course)} />
+        ))}
       </div>
     </main>
   );
