@@ -59,11 +59,22 @@ describe("registerStudent", () => {
     });
   });
 
-  it("teacher actor → refused admin_only, createStudent never called", async () => {
-    const { stores, createCalls } = makeStores({ role: "teacher" });
+  it("teacher actor → ok:true with userId and tempPassword (len >= 12); createStudent called once with matching password", async () => {
+    const { stores, createCalls } = makeStores({ role: "teacher", createResult: { ok: true, userId: "new-user-1" } });
     const result = await registerStudent(stores, baseInput);
-    expect(result).toEqual({ ok: false, reason: "admin_only" });
-    expect(createCalls).toHaveLength(0);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected ok");
+    expect(result.userId).toBe("new-user-1");
+    expect(typeof result.tempPassword).toBe("string");
+    expect(result.tempPassword.length).toBeGreaterThanOrEqual(12);
+
+    expect(createCalls).toHaveLength(1);
+    expect(createCalls[0]).toEqual({
+      email: "student@example.com",
+      name: "Student One",
+      password: result.tempPassword,
+    });
   });
 
   it("student actor → refused not_staff, createStudent never called", async () => {

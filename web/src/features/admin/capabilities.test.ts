@@ -6,7 +6,8 @@ import { authorizeAdminAction } from "./capabilities";
 // actions ("enroll" | "revoke" | "forceRelease" | "register") × 4 role states
 // (admin, teacher-owns, teacher-not-owns, student, null). Mirrors
 // authorize-lesson.ts / lease-core.ts style: reason-typed refusals, named
-// branches, exact toEqual. "register" is admin-only, like forceRelease.
+// branches, exact toEqual. "register" is ok for both admin and teacher,
+// unconditionally — it is not course-scoped, so ownsCourse never matters.
 
 describe("authorizeAdminAction", () => {
   // ── role: admin → ok for ALL actions, regardless of ownsCourse ────────────
@@ -118,22 +119,22 @@ describe("authorizeAdminAction", () => {
       expect(result).toEqual({ ok: false, reason: "admin_only" });
     });
 
-    it("register: ownsCourse true → admin_only (ownership doesn't rescue it)", () => {
+    it("register: ownsCourse true → ok (not course-scoped)", () => {
       const result = authorizeAdminAction({
         action: "register",
         role: "teacher",
         ownsCourse: true,
       });
-      expect(result).toEqual({ ok: false, reason: "admin_only" });
+      expect(result).toEqual({ ok: true });
     });
 
-    it("register: ownsCourse false → admin_only", () => {
+    it("register: ownsCourse false → ok (teachers may register unconditionally)", () => {
       const result = authorizeAdminAction({
         action: "register",
         role: "teacher",
         ownsCourse: false,
       });
-      expect(result).toEqual({ ok: false, reason: "admin_only" });
+      expect(result).toEqual({ ok: true });
     });
   });
 
