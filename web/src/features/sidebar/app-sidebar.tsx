@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 
-import { NavAuth } from "@/features/marketing/nav-auth";
+import { NavAuth } from "./nav-auth";
 import { cn } from "@/shared/utils/cn";
 
 // T3 — collapsible left sidebar for the (app) shell (dashboard, My Courses,
