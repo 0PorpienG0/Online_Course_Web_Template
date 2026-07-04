@@ -23,6 +23,12 @@ import { PrismaClient } from "../src/generated/prisma/client";
 //                              row exists too) — this is the closest reachable
 //                              analog to "no chapters/lessons at all" (PR2/T4
 //                              gap G4 "rail absent — outline null" fixture).
+//   mkcourse <courseId> <slug> <title> <teacherEmail>
+//                              upsert a bare course (no content nodes) owned by
+//                              the given (already signed-up) teacher — T3
+//                              fixture for actor-scoped enroll-course-listing
+//                              e2e coverage. Fails if the teacher email has no
+//                              user row yet (sign them up / mkuser first).
 const [, , cmd, ...args] = process.argv;
 
 const prisma = new PrismaClient({
@@ -128,6 +134,26 @@ async function main() {
     });
     return;
   }
+  if (cmd === "mkcourse") {
+    const [courseId, slug, title, teacherEmail] = args;
+    const teacher = await prisma.user.findUnique({ where: { email: teacherEmail } });
+    if (!teacher) {
+      throw new Error(`mkcourse: no user for ${teacherEmail} (sign up / mkuser first)`);
+    }
+    await prisma.course.upsert({
+      where: { id: courseId },
+      update: { title, slug, teacherId: teacher.id },
+      create: {
+        id: courseId,
+        title,
+        slug,
+        description: "E2E fixture course (no content).",
+        teacherId: teacher.id,
+        accessType: "lifetime",
+      },
+    });
+    return;
+  }
   if (cmd === "setrole") {
     const [email, role] = args;
     await prisma.user.update({
@@ -143,6 +169,15 @@ async function main() {
       update: { name },
       create: { id: `e2e-${email}`, email, name, emailVerified: true },
     });
+    return;
+  }
+  if (cmd === "rmcourse") {
+    // ContentNode/Enrollment both cascade on courseId FK, so a plain
+    // deleteMany is enough. Used before resetUser(teacherEmail) in T3 e2e
+    // teardown, since Course.teacher has no cascade — deleting the teacher
+    // user first would fail the FK while an owned course row still exists.
+    const [courseId] = args;
+    await prisma.course.deleteMany({ where: { id: courseId } });
     return;
   }
   if (cmd === "mklease") {

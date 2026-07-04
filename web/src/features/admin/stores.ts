@@ -65,6 +65,14 @@ export const courseStore = {
       orderBy: { title: "asc" },
     });
   },
+
+  listOwnedBy(teacherId: string) {
+    return prisma.course.findMany({
+      where: { teacherId },
+      select: { id: true, title: true },
+      orderBy: { title: "asc" },
+    });
+  },
 } satisfies CourseStore;
 
 // ---------------------------------------------------------------------------

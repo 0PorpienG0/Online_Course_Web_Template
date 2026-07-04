@@ -80,6 +80,26 @@ export function makeUser(email: string, name: string): void {
   run("mkuser", email, name);
 }
 
+// Upsert a bare course (no content nodes) owned by the given (already
+// signed-up) teacher — T3 fixture for actor-scoped course-listing e2e
+// coverage on /admin/enroll (teacher sees only owned courses; admin sees all).
+export function makeCourseForTeacher(
+  courseId: string,
+  slug: string,
+  title: string,
+  teacherEmail: string,
+): void {
+  run("mkcourse", courseId, slug, title, teacherEmail);
+}
+
+// Delete a course fixture (cascades to its content nodes/enrollments). Call
+// BEFORE resetUser(teacherEmail) in teardown — Course.teacher has no cascade,
+// so deleting the owning teacher first would fail the FK while the course
+// row still exists.
+export function removeCourse(courseId: string): void {
+  run("rmcourse", courseId);
+}
+
 // Create an active PlaybackLease row for a user (a force-release target).
 export function makeLease(email: string): void {
   run("mklease", email);

@@ -72,6 +72,8 @@ export interface CourseStore {
   isCourseTaughtBy(courseId: string, userId: string): Promise<boolean>;
   findPolicy(courseId: string): Promise<CoursePolicy | null>;
   listForSelect(): Promise<CourseOption[]>;
+  /** Courses taught by `teacherId`, for actor-scoped listing (T1 enrollable-courses-core). */
+  listOwnedBy(teacherId: string): Promise<CourseOption[]>;
 }
 
 /** Enrollment insert (enroll) + deleteMany (revoke, idempotent). */
