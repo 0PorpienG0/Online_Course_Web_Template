@@ -1,5 +1,4 @@
-import { resolveAdminAccess } from "@/features/admin/admin-access-core";
-import { roleStore } from "@/features/admin/stores";
+import { resolveIsStaff } from "@/features/admin/viewer-role.server";
 import { requireSession } from "@/features/auth/session-guard.server";
 import { AppSidebar } from "@/features/sidebar/app-sidebar";
 
@@ -17,11 +16,7 @@ export default async function AppLayout({
   children: React.ReactNode;
 }) {
   const { user } = await requireSession();
-  const isStaff =
-    resolveAdminAccess({
-      authenticated: true,
-      role: await roleStore.getUserRole(user.id),
-    }) === "allow";
+  const isStaff = await resolveIsStaff(user.id);
 
   return (
     <div className="flex min-h-full flex-1">

@@ -1,19 +1,20 @@
 import Link from "next/link";
 
 import { adminSurfacesForRole } from "@/features/admin/admin-surfaces";
-import { roleStore } from "@/features/admin/stores";
+import { getViewerRole } from "@/features/admin/viewer-role.server";
 import { requireSession } from "@/features/auth/session-guard.server";
 
 // T3 — /admin hub. The layout already bounces non-staff before this page ever
 // renders, so we can assume an authenticated staff user here; we still derive
 // the role and filter surfaces independently (defense in depth — a student
 // render would yield an empty grid, never a leaked surface). requireSession()
-// is cache()-wrapped so the session lookup is shared with the layout; the role
-// read is a separate cheap query. adminSurfacesForRole is the single source of
-// truth shared with the header nav (layout.tsx).
+// and getViewerRole() are both cache()-wrapped, so the session and role
+// lookups are shared with the layout instead of re-fetched here.
+// adminSurfacesForRole is the single source of truth shared with the header
+// nav (layout.tsx).
 export default async function AdminHubPage() {
   const { user } = await requireSession();
-  const role = await roleStore.getUserRole(user.id);
+  const role = await getViewerRole(user.id);
   const surfaces = adminSurfacesForRole(role);
 
   return (
