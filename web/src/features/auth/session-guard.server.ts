@@ -1,6 +1,8 @@
 import "server-only";
 
 import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { cache } from "react";
 
 import { auth } from "./auth";
 
@@ -24,3 +26,21 @@ export async function sessionGuard(): Promise<SessionGuardResult> {
   }
   return { ok: true, session: result.session, user: result.user };
 }
+
+// requireSession — the app-router entry gate. Every gated layout and page
+// calls this instead of re-narrowing sessionGuard's discriminated union by
+// hand: no session redirects straight to bare "/login" (returnTo is dropped
+// app-wide, this is a fully-closed app with no deep-link-back requirement),
+// and an ok session comes back already narrowed to { user, session }.
+// Wrapped in React's `cache()` so a layout and the page it renders can both
+// call requireSession() in the same request and share one session lookup
+// instead of hitting auth.api.getSession() twice.
+async function loadSession() {
+  const guard = await sessionGuard();
+  if (!guard.ok) {
+    redirect("/login");
+  }
+  return { user: guard.user, session: guard.session };
+}
+
+export const requireSession = cache(loadSession);

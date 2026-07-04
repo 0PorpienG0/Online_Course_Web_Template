@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 
 import { CourseOutline } from "@/features/course-site/course-outline";
 import { courseImageStyle } from "@/features/course-site/course-visuals";
@@ -13,35 +13,25 @@ import {
   sumKnownDurations,
 } from "@/features/player/outline-core";
 import { buttonVariants } from "@/shared/ui/button";
-import { SiteFooter } from "@/features/marketing/site-footer";
-import { SiteNav } from "@/features/marketing/site-nav";
-import { sessionGuard } from "@/features/auth/session-guard.server";
+import { requireSession } from "@/features/auth/session-guard.server";
 import { getActiveEnrollment } from "@/shared/auth/enrollment-guard";
 import { enrollmentStore } from "@/features/video-protect/stores";
+import { NoAccessCard } from "@/features/video-protect/no-access-card";
 import { cn } from "@/shared/utils/cn";
 import { prisma } from "@/shared/db/client";
 
 // Lane E / T6 — gated course home. Chapter -> lesson accordion (enrolled-only),
 // replacing the old public flat lesson list. Gate mirrors the watch page
-// EXACTLY (src/app/watch/[lessonId]/page.tsx):
-//   logged-out       -> /login?returnTo=/courses/[slug]
+// EXACTLY (src/app/(app)/watch/[lessonId]/page.tsx):
+//   logged-out       -> /login (no returnTo — fully-closed app)
 //   not enrolled/etc -> the same "No access yet" card + message map
 //   enrolled (active) -> the real course-home: header + progress + outline
-const NO_ACCESS_MESSAGE: Record<"none" | "expired" | "capped", string> = {
-  none: "You don't have access to this course yet.",
-  expired: "Your access to this course has expired.",
-  capped: "You've used up your watch time for this course.",
-};
 
 function CourseShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-full flex-1 flex-col">
-      <SiteNav />
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-12 sm:px-6">
-        {children}
-      </main>
-      <SiteFooter />
-    </div>
+    <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-12 sm:px-6">
+      {children}
+    </main>
   );
 }
 
@@ -49,6 +39,13 @@ export default async function CourseDetailPage({
   params,
 }: PageProps<"/courses/[slug]">) {
   const { slug } = await params;
+
+  // Auth FIRST, before the course lookup below (mirrors the watch page). A
+  // logged-out visitor bounces to /login regardless of whether `slug` is real
+  // or made up — only once authenticated do we look it up and 404 on a bad
+  // one. Ordering the lookup first would leak a logged-out enumeration oracle
+  // (real slug -> /login redirect vs bogus slug -> 404).
+  const { user } = await requireSession();
 
   const course = await prisma.course.findUnique({
     where: { slug },
@@ -62,33 +59,21 @@ export default async function CourseDetailPage({
   });
   if (!course) notFound();
 
-  const guard = await sessionGuard();
-  if (!guard.ok) {
-    redirect(`/login?returnTo=${encodeURIComponent(`/courses/${slug}`)}`);
-  }
-
-  const access = await getActiveEnrollment(enrollmentStore, guard.user.id, course.id);
+  const access = await getActiveEnrollment(enrollmentStore, user.id, course.id);
 
   if (!access.ok) {
     return (
       <CourseShell>
-        <div className="mx-auto max-w-md rounded-xl border border-border bg-background p-8 text-center shadow-sm">
-          <h1 className="text-xl font-semibold tracking-tight">No access yet</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {NO_ACCESS_MESSAGE[access.reason]}
-          </p>
-          <Link
-            href="/courses"
-            className={cn(buttonVariants({ variant: "outline" }), "mt-6")}
-          >
-            Back to courses
-          </Link>
-        </div>
+        <NoAccessCard
+          reason={access.reason}
+          backHref="/courses"
+          backLabel="Back to courses"
+        />
       </CourseShell>
     );
   }
 
-  const outline = await getCourseOutline(course.id, guard.user.id);
+  const outline = await getCourseOutline(course.id, user.id);
   if (!outline) notFound();
 
   const summary = deriveOutlineSummary(outline);

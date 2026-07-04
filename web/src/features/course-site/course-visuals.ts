@@ -33,10 +33,3 @@ export function courseImageStyle(
   }
   return gradientFor(slug);
 }
-
-// Display-only price tag (priceTHB is inert until Phase 4). null -> no tag, so
-// callers render nothing rather than "฿0".
-export function formatTHB(priceTHB: number | null): string | null {
-  if (priceTHB == null) return null;
-  return `฿${new Intl.NumberFormat("en-US").format(priceTHB)}`;
-}
