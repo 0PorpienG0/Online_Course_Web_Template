@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { resolveAdminAccess } from "@/features/admin/admin-access-core";
+import { adminSurfacesForRole } from "@/features/admin/admin-surfaces";
 import { roleStore } from "@/features/admin/stores";
 import { requireSession } from "@/features/auth/session-guard.server";
 
@@ -31,32 +32,22 @@ export default async function AdminLayout({
     <div className="flex min-h-full flex-1 flex-col">
       <header className="border-b border-border">
         <div className="mx-auto flex w-full max-w-5xl items-center gap-6 px-4 py-4 sm:px-6">
-          <span className="text-sm font-semibold tracking-tight">Admin</span>
+          <Link
+            href="/admin"
+            className="text-sm font-semibold tracking-tight"
+          >
+            Admin
+          </Link>
           <nav className="flex items-center gap-4 text-sm text-muted-foreground">
-            <Link
-              href="/admin/enroll"
-              className="transition-colors hover:text-foreground"
-            >
-              Enroll
-            </Link>
-            <Link
-              href="/admin/register"
-              className="transition-colors hover:text-foreground"
-            >
-              Register
-            </Link>
-            <Link
-              href="/admin/revoke"
-              className="transition-colors hover:text-foreground"
-            >
-              Revoke
-            </Link>
-            <Link
-              href="/admin/leases"
-              className="transition-colors hover:text-foreground"
-            >
-              Leases
-            </Link>
+            {adminSurfacesForRole(role).map((surface) => (
+              <Link
+                key={surface.href}
+                href={surface.href}
+                className="transition-colors hover:text-foreground"
+              >
+                {surface.label}
+              </Link>
+            ))}
           </nav>
         </div>
       </header>

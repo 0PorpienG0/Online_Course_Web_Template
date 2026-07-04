@@ -8,7 +8,8 @@
 //   admin    → ok, for every action, regardless of ownsCourse.
 //   teacher  → enroll/revoke: ok iff ownsCourse, else "not_owner";
 //              forceRelease: always "admin_only" (ownership never rescues it).
-//              register: always "admin_only" (ownership never rescues it).
+//              register: always ok, unconditionally (register mints a brand-new
+//              account; it is not course-scoped, so ownsCourse is irrelevant).
 //   student  → always "not_staff", for every action.
 //   null     → deleted user / missing role → same as student: "not_staff".
 
@@ -26,8 +27,10 @@ export type AdminAuthzResult = { ok: true } | { ok: false; reason: AdminAuthzRea
  * @param input.role        Caller's authoritative role, or null if the user
  *                          record is missing/deleted (no privilege).
  * @param input.ownsCourse  Whether a "teacher" caller owns the target course.
- *                          Ignored for admin (always ok) and for forceRelease
- *                          (admin-only regardless of ownership).
+ *                          Ignored for admin (always ok), for forceRelease
+ *                          (admin-only regardless of ownership), and for
+ *                          register (unconditionally ok for teachers; not
+ *                          course-scoped).
  */
 export function authorizeAdminAction(input: {
   action: AdminAction;
@@ -41,7 +44,11 @@ export function authorizeAdminAction(input: {
   }
 
   if (role === "teacher") {
-    if (action === "forceRelease" || action === "register") {
+    if (action === "register") {
+      // Not course-scoped: ownsCourse is irrelevant, no ownership rescue needed.
+      return { ok: true };
+    }
+    if (action === "forceRelease") {
       return { ok: false, reason: "admin_only" };
     }
     // action is "enroll" | "revoke"
