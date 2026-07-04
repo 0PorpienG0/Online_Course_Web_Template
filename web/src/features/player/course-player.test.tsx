@@ -2280,3 +2280,71 @@ describe("CoursePlayer — end-of-video card (CP-END)", () => {
     expect(screen.getByTestId("lesson-complete-card")).toBeInTheDocument();
   });
 });
+
+// ===========================================================================
+// CP-title — Lesson-title overlay (YouTube-style, top-of-frame, auto-hides
+// with the chrome).
+//
+// Contract:
+//   - New optional prop `title?: string`.
+//   - Non-empty title → an overlay `data-testid="lesson-title-overlay"`
+//     renders containing the title text.
+//   - The overlay's `data-visible` attribute mirrors the SAME `barVisible`
+//     signal that `data-testid="control-bar-wrap"` already exposes (see CP9).
+//   - Omitted/empty title → no overlay element at all.
+// ===========================================================================
+
+describe("CoursePlayer — lesson-title overlay (CP-title)", () => {
+  it("renders the lesson title when a title prop is given", async () => {
+    await renderAndWaitForBootstrap({
+      ...VALID_PROPS,
+      title: "Intro to Derivatives",
+    });
+
+    const overlay = screen.getByTestId("lesson-title-overlay");
+    expect(overlay).toBeInTheDocument();
+    expect(overlay.textContent).toContain("Intro to Derivatives");
+  });
+
+  it("does not render the overlay when no title is given", async () => {
+    await renderAndWaitForBootstrap(VALID_PROPS);
+
+    expect(screen.queryByTestId("lesson-title-overlay")).toBeNull();
+  });
+
+  it("the title overlay hides with the chrome", async () => {
+    await renderAndWaitForBootstrap({
+      ...VALID_PROPS,
+      title: "Intro to Derivatives",
+    });
+
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    // Gate open, paused — the chrome (and therefore the title overlay) is
+    // visible, mirroring control-bar-wrap's own data-visible="true".
+    expect(screen.getByTestId("lesson-title-overlay")).toHaveAttribute(
+      "data-visible",
+      "true",
+    );
+
+    const video = document.querySelector("video")!;
+    const container = video.parentElement as HTMLElement;
+
+    await act(async () => {
+      fireEvent.pointerLeave(container, { pointerType: "mouse" });
+    });
+
+    // The bar hides via the same barVisible signal — the title overlay must
+    // hide with it.
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+    expect(screen.getByTestId("lesson-title-overlay")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+  });
+});
