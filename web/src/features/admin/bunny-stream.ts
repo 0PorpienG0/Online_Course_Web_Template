@@ -13,7 +13,14 @@
 
 import "server-only";
 
+import { signTusUpload } from "./bunny-stream-signature";
+
 const BUNNY_STREAM_API_HOST = "https://video.bunnycdn.com";
+
+// Uploads can take many minutes (large files, slow connections) — give the
+// signed TUS upload window an hour of headroom rather than tying it to the
+// short-lived playback-token TTLs elsewhere in this feature.
+const UPLOAD_TTL_SECONDS = 3600;
 
 /** Normalized, UI-facing status — collapses Bunny's numeric codes into 4 states. */
 export type BunnyVideoStatus = "uploading" | "processing" | "finished" | "errored";
@@ -156,4 +163,40 @@ export async function deleteVideo(guid: string): Promise<DeleteVideoResult> {
   } catch {
     return { ok: false, reason: "bunny_error" };
   }
+}
+
+export type MintTusUploadResult =
+  | {
+      ok: true;
+      endpoint: string;
+      libraryId: string;
+      guid: string;
+      signature: string;
+      expiration: number;
+    }
+  | BunnyConfigError;
+
+/**
+ * Sign a Bunny Stream TUS resumable-upload authorization for a given video
+ * GUID. Returns everything the browser's TUS client sends as upload metadata
+ * (AuthorizationSignature/AuthorizationExpire/LibraryId/VideoId) — the
+ * account API key itself never leaves the server.
+ */
+export function mintTusUpload(guid: string): MintTusUploadResult {
+  const env = readBunnyEnv();
+  if (!env) {
+    return { ok: false, reason: "misconfigured" };
+  }
+
+  const expiration = Math.floor(Date.now() / 1000) + UPLOAD_TTL_SECONDS;
+  const signature = signTusUpload(env.libraryId, env.apiKey, expiration, guid);
+
+  return {
+    ok: true,
+    endpoint: "https://video.bunnycdn.com/tusupload",
+    libraryId: env.libraryId,
+    guid,
+    signature,
+    expiration,
+  };
 }

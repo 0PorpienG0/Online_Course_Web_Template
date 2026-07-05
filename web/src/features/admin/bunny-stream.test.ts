@@ -14,7 +14,9 @@ import {
   deleteVideo,
   getVideoStatus,
   mapBunnyStatus,
+  mintTusUpload,
 } from "./bunny-stream";
+import { signTusUpload } from "./bunny-stream-signature";
 
 const LIBRARY_ID = "12345";
 const API_KEY = "test-api-key";
@@ -39,6 +41,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("mapBunnyStatus", () => {
@@ -224,5 +227,38 @@ describe("deleteVideo", () => {
     const result = await deleteVideo("video-guid-1");
 
     expect(result).toEqual({ ok: false, reason: "bunny_error" });
+  });
+});
+
+describe("mintTusUpload", () => {
+  it("returns misconfigured when env vars are unset", () => {
+    const result = mintTusUpload("video-guid-1");
+
+    expect(result).toEqual({ ok: false, reason: "misconfigured" });
+  });
+
+  it("returns the signed upload envelope with a matching signature", () => {
+    stubEnv();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+
+    const result = mintTusUpload("video-guid-1");
+
+    const expectedExpiration = Math.floor(Date.now() / 1000) + 3600;
+    const expectedSignature = signTusUpload(
+      LIBRARY_ID,
+      API_KEY,
+      expectedExpiration,
+      "video-guid-1",
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      endpoint: "https://video.bunnycdn.com/tusupload",
+      libraryId: LIBRARY_ID,
+      guid: "video-guid-1",
+      signature: expectedSignature,
+      expiration: expectedExpiration,
+    });
   });
 });
