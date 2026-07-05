@@ -15,6 +15,7 @@ import { requireSession } from "@/features/auth/session-guard.server";
 import { CourseOutline } from "@/features/course-site/course-outline";
 import { getCourseOutline } from "@/features/course-site/get-course-outline";
 import { OutlineProgressHeader } from "@/features/course-site/outline-progress-header";
+import { deriveWatchRender } from "@/features/course-site/watch-render-core";
 import { getActiveEnrollment } from "@/shared/auth/enrollment-guard";
 import { enrollmentStore } from "@/features/video-protect/stores";
 import { NoAccessCard } from "@/features/video-protect/no-access-card";
@@ -64,6 +65,7 @@ export default async function WatchPage({
       title: true,
       type: true,
       courseId: true,
+      bunnyVideoId: true, // T6 — null = title-only lesson, no video recorded yet
       course: { select: { title: true, slug: true } },
       chapters: {
         orderBy: { startSeconds: "asc" },
@@ -87,6 +89,42 @@ export default async function WatchPage({
           backHref={`/courses/${lesson.course.slug}`}
           backLabel="Back to course"
         />
+      </WatchShell>
+    );
+  }
+
+  const backLink = (
+    <div className="mb-4">
+      <Link
+        href={`/courses/${lesson.course.slug}`}
+        className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+      >
+        ← {lesson.course.title}
+      </Link>
+    </div>
+  );
+
+  // T6 — enrolled but the lesson has no recorded video yet (PR-3 hasn't
+  // uploaded to Bunny for it). Show a "coming soon" card instead of mounting
+  // <CoursePlayer>, which would otherwise fire mint/heartbeat calls for a
+  // video that doesn't exist. Order matters: this check runs AFTER the
+  // enrollment gate above, so a non-enrolled viewer still sees NoAccessCard
+  // first, never this message.
+  if (deriveWatchRender({ bunnyVideoId: lesson.bunnyVideoId }) === "coming_soon") {
+    return (
+      <WatchShell>
+        <div className="mx-auto max-w-md">
+          {backLink}
+          <div className="rounded-xl border border-border bg-background p-8 text-center shadow-sm">
+            <h1 className="text-xl font-semibold tracking-tight">
+              Coming soon
+            </h1>
+            <p className="mt-2 text-sm text-muted-foreground">
+              This lesson isn&apos;t available yet — it hasn&apos;t been
+              recorded.
+            </p>
+          </div>
+        </div>
       </WatchShell>
     );
   }
@@ -128,17 +166,6 @@ export default async function WatchPage({
       nextLessonId={nextLessonId}
       chapters={dbChaptersToProps(lesson.chapters)}
     />
-  );
-
-  const backLink = (
-    <div className="mb-4">
-      <Link
-        href={`/courses/${lesson.course.slug}`}
-        className="text-sm text-muted-foreground transition-colors hover:text-foreground"
-      >
-        ← {lesson.course.title}
-      </Link>
-    </div>
   );
 
   // Enrolled and active -> the real player with the viewer's identity, plus

@@ -19,6 +19,7 @@ function makeLesson(overrides: Partial<OutlineLesson> = {}): OutlineLesson {
     order: 0,
     durationSeconds: null,
     isPreview: false,
+    hasVideo: true,
     progress: {
       positionSeconds: 0,
       completed: false,
