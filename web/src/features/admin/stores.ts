@@ -12,6 +12,10 @@ import { auth } from "@/features/auth/auth";
 import type {
   RoleStore,
   CourseStore,
+  CourseWriteStore,
+  CreateCourseData,
+  CourseRow,
+  CourseMetaPatch,
   EnrollmentWriteStore,
   UserSearchStore,
   LeaseListStore,
@@ -73,7 +77,62 @@ export const courseStore = {
       orderBy: { title: "asc" },
     });
   },
-} satisfies CourseStore;
+
+  // -------------------------------------------------------------------------
+  // T2/T3/T4 — CourseWriteStore: admin-direct course authoring (create/edit/
+  // delete). Implemented on the same `courseStore` object (structurally
+  // satisfies both CourseStore and CourseWriteStore) rather than a separate
+  // exported const, since it is the same underlying `prisma.course` table.
+  // -------------------------------------------------------------------------
+
+  async createCourse(data: CreateCourseData): Promise<{ id: string; slug: string }> {
+    // Let a P2002 unique-violation (`slug`) throw — create-course-core
+    // catches it via isUniqueViolation and retries with the next suffix.
+    return prisma.course.create({
+      data: {
+        title: data.title,
+        description: data.description ?? null,
+        slug: data.slug,
+        teacherId: data.teacherId,
+        accessType: data.accessType,
+        durationDays: data.durationDays ?? null,
+        watchTimeCapHours: data.watchTimeCapHours ?? null,
+      },
+      select: { id: true, slug: true },
+    });
+  },
+
+  async findById(id: string): Promise<CourseRow | null> {
+    const row = await prisma.course.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        slug: true,
+        thumbnailUrl: true,
+        priceTHB: true,
+        teacherId: true,
+        accessType: true,
+        durationDays: true,
+        watchTimeCapHours: true,
+      },
+    });
+    return row as CourseRow | null;
+  },
+
+  async updateMeta(id: string, patch: CourseMetaPatch): Promise<void> {
+    await prisma.course.update({ where: { id }, data: patch });
+  },
+
+  async deleteCourse(id: string): Promise<void> {
+    await prisma.course.delete({ where: { id } });
+  },
+
+  async countEnrollments(id: string): Promise<number> {
+    return prisma.enrollment.count({ where: { courseId: id } });
+  },
+} satisfies CourseStore & CourseWriteStore;
 
 // ---------------------------------------------------------------------------
 // Prisma-backed EnrollmentWriteStore — insert (enroll) + deleteMany (revoke).

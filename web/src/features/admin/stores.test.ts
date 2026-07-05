@@ -153,6 +153,185 @@ describe("courseStore.listForSelect", () => {
   });
 });
 
+describe("courseStore.createCourse", () => {
+  beforeEach(() => {
+    (prisma as unknown as { course: unknown }).course = {
+      create: vi.fn(),
+    };
+  });
+
+  it("issues a single create with the exact data shape and returns {id, slug}", async () => {
+    const { course } = prisma as unknown as {
+      course: { create: ReturnType<typeof vi.fn> };
+    };
+    course.create.mockResolvedValueOnce({ id: "course-1", slug: "intro-to-react" });
+
+    const result = await courseStore.createCourse({
+      title: "Intro to React",
+      description: "Learn React",
+      slug: "intro-to-react",
+      teacherId: "teacher-1",
+      accessType: "lifetime",
+      durationDays: null,
+      watchTimeCapHours: null,
+    });
+
+    expect(course.create).toHaveBeenCalledTimes(1);
+    expect(course.create).toHaveBeenCalledWith({
+      data: {
+        title: "Intro to React",
+        description: "Learn React",
+        slug: "intro-to-react",
+        teacherId: "teacher-1",
+        accessType: "lifetime",
+        durationDays: null,
+        watchTimeCapHours: null,
+      },
+      select: { id: true, slug: true },
+    });
+    expect(result).toEqual({ id: "course-1", slug: "intro-to-react" });
+  });
+
+  it("propagates a P2002 unique-violation rejection (no catch)", async () => {
+    const { course } = prisma as unknown as {
+      course: { create: ReturnType<typeof vi.fn> };
+    };
+    const p2002 = Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+    course.create.mockRejectedValueOnce(p2002);
+
+    await expect(
+      courseStore.createCourse({
+        title: "Intro to React",
+        slug: "intro-to-react",
+        teacherId: "teacher-1",
+        accessType: "lifetime",
+      }),
+    ).rejects.toBe(p2002);
+  });
+});
+
+describe("courseStore.findById", () => {
+  beforeEach(() => {
+    (prisma as unknown as { course: unknown }).course = {
+      findUnique: vi.fn(),
+    };
+  });
+
+  it("issues a single findUnique scoped by id, selecting the full course row", async () => {
+    const { course } = prisma as unknown as {
+      course: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    const row = {
+      id: "course-1",
+      title: "Intro to React",
+      description: null,
+      slug: "intro-to-react",
+      thumbnailUrl: null,
+      priceTHB: null,
+      teacherId: "teacher-1",
+      accessType: "lifetime",
+      durationDays: null,
+      watchTimeCapHours: null,
+    };
+    course.findUnique.mockResolvedValueOnce(row);
+
+    const result = await courseStore.findById("course-1");
+
+    expect(course.findUnique).toHaveBeenCalledTimes(1);
+    expect(course.findUnique).toHaveBeenCalledWith({
+      where: { id: "course-1" },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        slug: true,
+        thumbnailUrl: true,
+        priceTHB: true,
+        teacherId: true,
+        accessType: true,
+        durationDays: true,
+        watchTimeCapHours: true,
+      },
+    });
+    expect(result).toEqual(row);
+  });
+
+  it("missing course -> null", async () => {
+    const { course } = prisma as unknown as {
+      course: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    course.findUnique.mockResolvedValueOnce(null);
+
+    const result = await courseStore.findById("ghost");
+
+    expect(result).toBeNull();
+  });
+});
+
+describe("courseStore.updateMeta", () => {
+  beforeEach(() => {
+    (prisma as unknown as { course: unknown }).course = {
+      update: vi.fn(),
+    };
+  });
+
+  it("issues a single update scoped by id with the patch as data", async () => {
+    const { course } = prisma as unknown as {
+      course: { update: ReturnType<typeof vi.fn> };
+    };
+    course.update.mockResolvedValueOnce({});
+
+    await courseStore.updateMeta("course-1", { title: "New Title" });
+
+    expect(course.update).toHaveBeenCalledTimes(1);
+    expect(course.update).toHaveBeenCalledWith({
+      where: { id: "course-1" },
+      data: { title: "New Title" },
+    });
+  });
+});
+
+describe("courseStore.deleteCourse", () => {
+  beforeEach(() => {
+    (prisma as unknown as { course: unknown }).course = {
+      delete: vi.fn(),
+    };
+  });
+
+  it("issues a single delete scoped by id", async () => {
+    const { course } = prisma as unknown as {
+      course: { delete: ReturnType<typeof vi.fn> };
+    };
+    course.delete.mockResolvedValueOnce({});
+
+    await courseStore.deleteCourse("course-1");
+
+    expect(course.delete).toHaveBeenCalledTimes(1);
+    expect(course.delete).toHaveBeenCalledWith({ where: { id: "course-1" } });
+  });
+});
+
+describe("courseStore.countEnrollments", () => {
+  beforeEach(() => {
+    (prisma as unknown as { enrollment: unknown }).enrollment = {
+      count: vi.fn(),
+    };
+  });
+
+  it("issues a single count scoped by courseId", async () => {
+    const { enrollment } = prisma as unknown as {
+      enrollment: { count: ReturnType<typeof vi.fn> };
+    };
+    enrollment.count.mockResolvedValueOnce(3);
+
+    const count = await courseStore.countEnrollments("course-1");
+
+    expect(enrollment.count).toHaveBeenCalledTimes(1);
+    expect(enrollment.count).toHaveBeenCalledWith({ where: { courseId: "course-1" } });
+    expect(count).toBe(3);
+  });
+});
+
 describe("enrollmentWriteStore.create", () => {
   beforeEach(() => {
     (prisma as unknown as { enrollment: unknown }).enrollment = {
