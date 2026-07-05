@@ -12,7 +12,13 @@
 export type Role = "student" | "teacher" | "admin";
 
 /** Admin actions gated by authorizeAdminAction (capabilities.ts). */
-export type AdminAction = "enroll" | "revoke" | "forceRelease" | "register";
+export type AdminAction =
+  | "enroll"
+  | "revoke"
+  | "forceRelease"
+  | "register"
+  | "createCourse"
+  | "manageCourse";
 
 /** Course access policy — the subset of a Course row that drives terms. */
 export interface CoursePolicy {
