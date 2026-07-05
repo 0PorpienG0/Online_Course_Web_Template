@@ -22,7 +22,7 @@ export default async function AdminNewCoursePage() {
           Set the title and access policy — you can edit everything else afterward.
         </p>
       </div>
-      <CreateCourseForm isAdmin={isAdmin} teachers={teachers} />
+      <CreateCourseForm isAdmin={isAdmin} selfId={user.id} teachers={teachers} />
     </section>
   );
 }

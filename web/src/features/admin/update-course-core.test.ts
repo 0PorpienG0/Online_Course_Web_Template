@@ -24,6 +24,9 @@ const baseCourse: CourseRow = {
 function makeStores(opts: {
   role?: Role | null;
   courses?: Record<string, CourseRow | undefined>;
+  /** If set, updateMeta records the call then throws this — for the
+   * slug-collision (P2002) and non-collision-error paths. */
+  updateMetaError?: unknown;
 }): {
   stores: UpdateCourseStores;
   roleCalls: { count: number };
@@ -44,6 +47,9 @@ function makeStores(opts: {
     },
     async updateMeta(id: string, patch) {
       updateMetaCalls.push({ id, patch });
+      if (opts.updateMetaError !== undefined) {
+        throw opts.updateMetaError;
+      }
     },
     async deleteCourse() {
       /* not used in this test */
@@ -204,5 +210,33 @@ describe("updateCourse", () => {
 
     expect(result).toEqual({ ok: false, reason: "course_not_found" });
     expect(updateMetaCalls).toEqual([]);
+  });
+
+  it("slug collision (P2002) on updateMeta -> slug_unavailable, not an uncaught throw", async () => {
+    const { stores, updateMetaCalls } = makeStores({
+      role: "admin",
+      courses: { "course-1": baseCourse },
+      updateMetaError: { code: "P2002" },
+    });
+
+    const result = await updateCourse(stores, {
+      ...baseInput,
+      patch: { slug: "taken-slug" },
+    });
+
+    expect(result).toEqual({ ok: false, reason: "slug_unavailable" });
+    // The write was attempted once (no pre-check) before the collision surfaced.
+    expect(updateMetaCalls).toHaveLength(1);
+  });
+
+  it("non-collision error on updateMeta propagates (never silently swallowed)", async () => {
+    const boom = new Error("db down");
+    const { stores } = makeStores({
+      role: "admin",
+      courses: { "course-1": baseCourse },
+      updateMetaError: boom,
+    });
+
+    await expect(updateCourse(stores, baseInput)).rejects.toThrow("db down");
   });
 });

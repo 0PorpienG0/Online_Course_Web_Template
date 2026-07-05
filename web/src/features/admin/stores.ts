@@ -123,7 +123,24 @@ export const courseStore = {
   },
 
   async updateMeta(id: string, patch: CourseMetaPatch): Promise<void> {
-    await prisma.course.update({ where: { id }, data: patch });
+    // Allowlist the writable columns explicitly rather than spreading the
+    // client-supplied patch: `prisma.course.update`'s `data` also accepts
+    // `teacherId` and nested relation writes (e.g. `enrollments`), so passing
+    // the raw patch would let a crafted request reach fields the editor never
+    // exposes. Prisma ignores `undefined`, preserving partial-update semantics.
+    await prisma.course.update({
+      where: { id },
+      data: {
+        title: patch.title,
+        description: patch.description,
+        slug: patch.slug,
+        thumbnailUrl: patch.thumbnailUrl,
+        priceTHB: patch.priceTHB,
+        accessType: patch.accessType,
+        durationDays: patch.durationDays,
+        watchTimeCapHours: patch.watchTimeCapHours,
+      },
+    });
   },
 
   async deleteCourse(id: string): Promise<void> {

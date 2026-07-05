@@ -29,14 +29,20 @@ const selectClassName =
 
 export function CreateCourseForm({
   isAdmin,
+  selfId,
   teachers,
 }: {
   isAdmin: boolean;
+  /** The actor's own user id. Used as the teacherId a non-admin (teacher)
+   * actor submits — the picker is admin-only, and create-course-core forces a
+   * teacher onto themself anyway (D2), but the input must be a non-empty id to
+   * clear the core's structural validation. */
+  selfId: string;
   teachers?: UserOption[];
 }) {
   const router = useRouter();
   const [title, setTitle] = useState("");
-  const [teacherId, setTeacherId] = useState(teachers?.[0]?.id ?? "");
+  const [teacherId, setTeacherId] = useState(teachers?.[0]?.id ?? selfId);
   const [accessType, setAccessType] = useState<CourseAccessType>("lifetime");
   const [durationDays, setDurationDays] = useState("");
   const [busy, setBusy] = useState(false);

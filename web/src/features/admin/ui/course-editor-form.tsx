@@ -22,6 +22,7 @@ const REASON_COPY: Record<string, string> = {
   not_owner: "You can only edit courses you teach.",
   course_not_found: "This course no longer exists.",
   invalid_input: "Check the title, slug, and duration fields and try again.",
+  slug_unavailable: "That slug is already taken by another course — choose a different one.",
 };
 
 const selectClassName =

@@ -15,9 +15,13 @@
 //      the existence check; null -> "course_not_found".
 //   4. authorizeAdminAction({action:"manageCourse", role, ownsCourse}) —
 //      refuse BEFORE any write; a refusal here triggers ZERO updateMeta calls.
-//   5. courseWriteStore.updateMeta(courseId, patch) -> {ok:true}.
+//   5. courseWriteStore.updateMeta(courseId, patch) -> {ok:true}, catching a
+//      P2002 on the editable `slug` and surfacing it as "slug_unavailable"
+//      (mirrors create-course-core's insert-then-catch, minus the retry loop:
+//      an edit targets one caller-chosen slug, so there is nothing to bump to).
 
 import { authorizeAdminAction, type AdminAuthzReason } from "./capabilities";
+import { isUniqueViolation } from "./is-unique-violation";
 import type { CourseMetaPatch, CourseWriteStore, RoleStore } from "./types";
 
 export interface UpdateCourseStores {
@@ -40,7 +44,8 @@ export type UpdateCourseReason =
   | AdminAuthzReason
   | "unauthorized"
   | "invalid_input"
-  | "course_not_found";
+  | "course_not_found"
+  | "slug_unavailable";
 
 export type UpdateCourseResult = { ok: false; reason: UpdateCourseReason } | { ok: true };
 
@@ -87,7 +92,15 @@ export async function updateCourse(
     return { ok: false, reason: gate.reason };
   }
 
-  // 5. Write.
-  await stores.courseWriteStore.updateMeta(courseId, patch);
+  // 5. Write — catch a slug unique-violation and surface it cleanly rather
+  //    than letting an unhandled P2002 crash the "use server" action.
+  try {
+    await stores.courseWriteStore.updateMeta(courseId, patch);
+  } catch (e) {
+    if (isUniqueViolation(e)) {
+      return { ok: false, reason: "slug_unavailable" };
+    }
+    throw e; // never silently swallow a non-collision error
+  }
   return { ok: true };
 }
