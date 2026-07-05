@@ -27,6 +27,10 @@ import type {
   CreateStudentResult,
   EnrollmentListStore,
   EnrolledCourseRow,
+  ContentNodeStore,
+  NodeRow,
+  SiblingRow,
+  CreateNodeData,
 } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -302,6 +306,67 @@ export const enrollmentListStore = {
     }));
   },
 } satisfies EnrollmentListStore;
+
+// ---------------------------------------------------------------------------
+// T5 — Prisma-backed ContentNodeStore: admin course-tree authoring (sections
+// + lessons). Each method a single prisma statement, except reorderSwap
+// (CQ2), which uses prisma.$transaction so a mid-swap failure can never leave
+// both rows with the same order.
+// ---------------------------------------------------------------------------
+
+export const nodeStore = {
+  async findNode(nodeId: string): Promise<NodeRow | null> {
+    const row = await prisma.contentNode.findUnique({
+      where: { id: nodeId },
+      select: { id: true, courseId: true, parentId: true, type: true },
+    });
+    return row as NodeRow | null;
+  },
+
+  async listSiblings(courseId: string, parentId: string | null): Promise<SiblingRow[]> {
+    return prisma.contentNode.findMany({
+      where: { courseId, parentId },
+      select: { id: true, order: true },
+    });
+  },
+
+  async createNode(data: CreateNodeData): Promise<{ id: string }> {
+    return prisma.contentNode.create({
+      data: {
+        courseId: data.courseId,
+        parentId: data.parentId,
+        type: data.type,
+        title: data.title,
+        order: data.order,
+        bunnyVideoId: data.bunnyVideoId ?? null,
+      },
+      select: { id: true },
+    });
+  },
+
+  async renameNode(nodeId: string, title: string): Promise<void> {
+    await prisma.contentNode.update({
+      where: { id: nodeId },
+      data: { title },
+    });
+  },
+
+  async deleteNode(nodeId: string): Promise<void> {
+    // DB cascade (ContentNode parent -> children, onDelete: Cascade) wipes a
+    // section's lessons for free.
+    await prisma.contentNode.delete({ where: { id: nodeId } });
+  },
+
+  async reorderSwap(
+    a: { id: string; order: number },
+    b: { id: string; order: number },
+  ): Promise<void> {
+    await prisma.$transaction([
+      prisma.contentNode.update({ where: { id: a.id }, data: { order: a.order } }),
+      prisma.contentNode.update({ where: { id: b.id }, data: { order: b.order } }),
+    ]);
+  },
+} satisfies ContentNodeStore;
 
 export const userProvisionStore = {
   async createStudent({ email, name, password }): Promise<CreateStudentResult> {
