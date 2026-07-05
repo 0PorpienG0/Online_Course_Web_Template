@@ -272,3 +272,29 @@ export async function reorderNode(
   await stores.nodeStore.reorderSwap(pair.a, pair.b);
   return { ok: true };
 }
+
+// ---------------------------------------------------------------------------
+// T5-ui — admin editor tree read shape. Pure data shape only (no Prisma, no
+// "server-only"), mirroring player/outline-core.ts's CourseOutline split: the
+// server-only loader (course-tree.ts) and the client CourseTreeEditor both
+// import this shape so neither has to redeclare it. Deliberately structure-
+// only — no per-user progress here, unlike CourseOutline, which is enrolled-
+// student-facing and nests LessonProgress per viewer.
+// ---------------------------------------------------------------------------
+
+export interface AdminLessonRow {
+  id: string;
+  title: string;
+  order: number;
+}
+
+export interface AdminSectionRow {
+  id: string;
+  title: string;
+  order: number;
+  lessons: AdminLessonRow[]; // sorted by `order` ascending
+}
+
+export interface AdminCourseTree {
+  sections: AdminSectionRow[]; // sorted by `order` ascending
+}
