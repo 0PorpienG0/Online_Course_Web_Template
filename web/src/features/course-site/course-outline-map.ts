@@ -7,6 +7,8 @@
  */
 import type { CourseOutline, OutlineLesson } from "@/features/player/outline-core";
 
+import { hasRecordedVideo } from "./watch-render-core";
+
 // Minimal row shapes the mapper consumes (a subset of the Prisma select).
 export interface OutlineNodeRow {
   id: string;
@@ -41,7 +43,7 @@ function toOutlineLesson(row: OutlineNodeRow): OutlineLesson {
     order: row.order,
     durationSeconds: row.durationSeconds,
     isPreview: row.isPreview,
-    hasVideo: row.bunnyVideoId !== null,
+    hasVideo: hasRecordedVideo(row.bunnyVideoId),
     progress: progressRow
       ? {
           positionSeconds: progressRow.positionSeconds,

@@ -68,13 +68,18 @@ export function CourseTreeEditor({
     e.preventDefault();
     setPending(true);
     setError(null);
-    const res = await createSectionAction({ courseId, title: newSectionTitle });
-    setPending(false);
-    if (res.ok) {
-      setNewSectionTitle("");
-      router.refresh();
-    } else {
-      setError(reasonText(res.reason));
+    try {
+      const res = await createSectionAction({ courseId, title: newSectionTitle });
+      if (res.ok) {
+        setNewSectionTitle("");
+        router.refresh();
+      } else {
+        setError(reasonText(res.reason));
+      }
+    } catch {
+      setError("Something went wrong. Refresh and try again.");
+    } finally {
+      setPending(false);
     }
   }
 
@@ -82,13 +87,18 @@ export function CourseTreeEditor({
     e.preventDefault();
     setPending(true);
     setError(null);
-    const res = await createLessonAction({ sectionId, title: lessonDrafts[sectionId] ?? "" });
-    setPending(false);
-    if (res.ok) {
-      setLessonDrafts((prev) => ({ ...prev, [sectionId]: "" }));
-      router.refresh();
-    } else {
-      setError(reasonText(res.reason));
+    try {
+      const res = await createLessonAction({ sectionId, title: lessonDrafts[sectionId] ?? "" });
+      if (res.ok) {
+        setLessonDrafts((prev) => ({ ...prev, [sectionId]: "" }));
+        router.refresh();
+      } else {
+        setError(reasonText(res.reason));
+      }
+    } catch {
+      setError("Something went wrong. Refresh and try again.");
+    } finally {
+      setPending(false);
     }
   }
 
@@ -102,38 +112,53 @@ export function CourseTreeEditor({
     if (!editing) return;
     setPending(true);
     setError(null);
-    const res = await renameNodeAction({ nodeId: editing.id, title: editing.title });
-    setPending(false);
-    if (res.ok) {
-      setEditing(null);
-      router.refresh();
-    } else {
-      setError(reasonText(res.reason));
+    try {
+      const res = await renameNodeAction({ nodeId: editing.id, title: editing.title });
+      if (res.ok) {
+        setEditing(null);
+        router.refresh();
+      } else {
+        setError(reasonText(res.reason));
+      }
+    } catch {
+      setError("Something went wrong. Refresh and try again.");
+    } finally {
+      setPending(false);
     }
   }
 
   async function handleDelete(nodeId: string) {
     setPending(true);
     setError(null);
-    const res = await deleteNodeAction({ nodeId });
-    setPending(false);
-    setConfirmDeleteId(null);
-    if (res.ok) {
-      router.refresh();
-    } else {
-      setError(reasonText(res.reason));
+    try {
+      const res = await deleteNodeAction({ nodeId });
+      setConfirmDeleteId(null);
+      if (res.ok) {
+        router.refresh();
+      } else {
+        setError(reasonText(res.reason));
+      }
+    } catch {
+      setError("Something went wrong. Refresh and try again.");
+    } finally {
+      setPending(false);
     }
   }
 
   async function handleReorder(nodeId: string, direction: "up" | "down") {
     setPending(true);
     setError(null);
-    const res = await reorderNodeAction({ nodeId, direction });
-    setPending(false);
-    if (res.ok) {
-      router.refresh();
-    } else {
-      setError(reasonText(res.reason));
+    try {
+      const res = await reorderNodeAction({ nodeId, direction });
+      if (res.ok) {
+        router.refresh();
+      } else {
+        setError(reasonText(res.reason));
+      }
+    } catch {
+      setError("Something went wrong. Refresh and try again.");
+    } finally {
+      setPending(false);
     }
   }
 

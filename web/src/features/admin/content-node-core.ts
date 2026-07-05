@@ -83,6 +83,16 @@ export async function createSection(
   }
 
   // 5. Write — order = max(sibling order)+1 (CQ2), never the schema default.
+  // KNOWN (F1, deferred to PR-3): this listSiblings-then-createNode is an
+  // un-transactioned read-then-write. Two near-simultaneous adds under the
+  // SAME parent can both read the same max order and write duplicate `order`
+  // values. The residual symptom is a nondeterministic display sort, but the
+  // worst face of it is a *dead reorder button*: reorder-core's swap() returns
+  // a.order === b.order for the tied pair, so reorderSwap writes both rows the
+  // same value → up/down never moves them (undo = delete + re-add). Admin-only,
+  // no data loss/security impact, no prod data yet — see the PR-2 handoff /
+  // memory admin-course-tree-pr2-build.md. PR-3 fix touches locked CQ2, so it
+  // needs a fresh grill.
   const siblings = await stores.nodeStore.listSiblings(courseId, null);
   const order = nextOrder(siblings);
   const created = await stores.nodeStore.createNode({
@@ -132,6 +142,8 @@ export async function createLesson(
 
   // 5. Write — order = max(sibling order)+1 (CQ2). PR-2 lessons are
   //    title-only (A1): bunnyVideoId is always null here.
+  // KNOWN (F1, deferred to PR-3): same un-transactioned read-then-write order
+  // race as createSection above — see that seam's note.
   const siblings = await stores.nodeStore.listSiblings(section.courseId, sectionId);
   const order = nextOrder(siblings);
   const created = await stores.nodeStore.createNode({

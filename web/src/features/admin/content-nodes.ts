@@ -7,13 +7,14 @@
 // pure core functions in content-node-core.ts — all the testable branching
 // logic lives there. Mirrors src/features/admin/courses.ts.
 //
-// Security invariants (proven by content-node-core.test.ts):
+// Security invariants:
 //   - sessionGuard() runs first — no store access at all if the caller has no
-//     valid session.
+//     valid session (proven by content-nodes.test.ts).
 //   - Every core function resolves the actor's role fresh from Prisma
-//     (Arch-1) and authorizes BEFORE any write.
+//     (Arch-1) and authorizes BEFORE any write (proven by
+//     content-node-core.test.ts).
 //   - actorUserId always comes from the session (guard.user.id), never from
-//     client input.
+//     client input (proven by content-node-core.test.ts).
 
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import { roleStore, courseStore, nodeStore } from "./stores";

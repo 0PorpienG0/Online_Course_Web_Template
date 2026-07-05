@@ -28,8 +28,10 @@ export default async function AdminCourseEditorPage({
   if (!course) notFound();
   if (role !== "admin" && course.teacherId !== user.id) notFound();
 
-  const enrollmentCount = await courseStore.countEnrollments(id);
-  const tree = await getAdminCourseTree(id);
+  const [enrollmentCount, tree] = await Promise.all([
+    courseStore.countEnrollments(id),
+    getAdminCourseTree(id),
+  ]);
 
   return (
     <section className="mx-auto w-full max-w-2xl px-4 py-12 sm:px-6">

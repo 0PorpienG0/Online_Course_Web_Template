@@ -248,6 +248,26 @@ describe("mapRowsToOutline", () => {
     expect(lesson2.hasVideo).toBe(false);
   });
 
+  it("sets hasVideo=false when bunnyVideoId is an empty string (F4)", () => {
+    const course = makeCourse({
+      contentNodes: [
+        makeNode({ id: "c1", type: "container", order: 0 }),
+        makeNode({
+          id: "l1",
+          type: "lesson",
+          parentId: "c1",
+          order: 0,
+          bunnyVideoId: "",
+        }),
+      ],
+    });
+
+    const outline = mapRowsToOutline(course);
+    const [lesson1] = outline.chapters[0].lessons;
+
+    expect(lesson1.hasVideo).toBe(false);
+  });
+
   it("gives a container with no lessons an empty lessons array", () => {
     const course = makeCourse({
       contentNodes: [makeNode({ id: "c1", type: "container", order: 0 })],

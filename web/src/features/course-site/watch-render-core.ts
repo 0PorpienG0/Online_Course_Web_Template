@@ -9,10 +9,22 @@
  */
 export type WatchRenderMode = "coming_soon" | "player";
 
+/**
+ * Single source of truth for "does this lesson have a recorded video".
+ *
+ * PR-2 always writes `null` for a title-only lesson, but ""/whitespace-only
+ * ids are rejected defensively too. Both `deriveWatchRender` below and the
+ * outline mapper's `hasVideo` flag (course-outline-map.ts) consume this guard
+ * so they can never drift from each other.
+ */
+export function hasRecordedVideo(bunnyVideoId: string | null): boolean {
+  return bunnyVideoId !== null && bunnyVideoId.trim() !== "";
+}
+
 export function deriveWatchRender({
   bunnyVideoId,
 }: {
   bunnyVideoId: string | null;
 }): WatchRenderMode {
-  return bunnyVideoId === null ? "coming_soon" : "player";
+  return hasRecordedVideo(bunnyVideoId) ? "player" : "coming_soon";
 }

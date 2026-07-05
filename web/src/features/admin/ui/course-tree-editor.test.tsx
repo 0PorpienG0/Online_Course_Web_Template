@@ -204,4 +204,30 @@ describe("CourseTreeEditor", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/courses you teach/i);
     expect(mockRouterRefresh).not.toHaveBeenCalled();
   });
+
+  it("surfaces a fallback error when an action throws (does not hang pending)", async () => {
+    mockCreateSection.mockRejectedValue(new Error("boom"));
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} />);
+
+    fireEvent.change(screen.getByLabelText(/new section title/i), {
+      target: { value: "Intro" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /add section/i }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent(/something went wrong/i);
+    expect(screen.getByRole("button", { name: /add section/i })).toBeEnabled();
+    expect(mockRouterRefresh).not.toHaveBeenCalled();
+  });
+
+  it("keeps the delete confirm open when the delete action throws", async () => {
+    mockDelete.mockRejectedValue(new Error("boom"));
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /delete lesson lesson a/i }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm delete/i }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /confirm delete/i })).toBeInTheDocument();
+  });
 });
