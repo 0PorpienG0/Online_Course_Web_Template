@@ -10,7 +10,17 @@ function createPrismaClient() {
   if (!connectionString) {
     throw new Error("DATABASE_URL is not set");
   }
-  const adapter = new PrismaPg({ connectionString });
+  // Cap the underlying node-postgres pool. DATABASE_URL is Supabase's
+  // session-mode pooler (port 5432), which gives every client its own backend
+  // and limits the whole project to pool_size 15. node-postgres defaults to
+  // max: 10 and holds idle connections open, so a single leaked pool (dev
+  // hot-reload) plus a seed/e2e run exhausts the budget → EMAXCONNSESSION.
+  // Keep max small and release idle connections quickly.
+  const adapter = new PrismaPg({
+    connectionString,
+    max: 3,
+    idleTimeoutMillis: 10_000,
+  });
   return new PrismaClient({ adapter });
 }
 

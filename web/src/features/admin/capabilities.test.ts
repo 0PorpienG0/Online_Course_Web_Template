@@ -2,12 +2,14 @@ import { describe, it, expect } from "vitest";
 import { authorizeAdminAction } from "./capabilities";
 
 // Branch B — T1: pure authorization matrix for admin-direct enrollment
-// provisioning. Exhaustive coverage of every cell in the truth table: 4
-// actions ("enroll" | "revoke" | "forceRelease" | "register") × 4 role states
-// (admin, teacher-owns, teacher-not-owns, student, null). Mirrors
-// authorize-lesson.ts / lease-core.ts style: reason-typed refusals, named
-// branches, exact toEqual. "register" is ok for both admin and teacher,
-// unconditionally — it is not course-scoped, so ownsCourse never matters.
+// provisioning. Exhaustive coverage of every cell in the truth table: 6
+// actions ("enroll" | "revoke" | "forceRelease" | "register" | "createCourse"
+// | "manageCourse") × 4 role states (admin, teacher-owns, teacher-not-owns,
+// student, null). Mirrors authorize-lesson.ts / lease-core.ts style:
+// reason-typed refusals, named branches, exact toEqual. "register" and
+// "createCourse" are ok for both admin and teacher, unconditionally — neither
+// is course-scoped, so ownsCourse never matters. "manageCourse" mirrors
+// enroll/revoke: ownsCourse-gated for teachers, admin always ok.
 
 describe("authorizeAdminAction", () => {
   // ── role: admin → ok for ALL actions, regardless of ownsCourse ────────────
@@ -63,6 +65,42 @@ describe("authorizeAdminAction", () => {
     it("register: ok, ownsCourse false — admin-only action, admin always passes", () => {
       const result = authorizeAdminAction({
         action: "register",
+        role: "admin",
+        ownsCourse: false,
+      });
+      expect(result).toEqual({ ok: true });
+    });
+
+    it("createCourse: ok, ownsCourse true", () => {
+      const result = authorizeAdminAction({
+        action: "createCourse",
+        role: "admin",
+        ownsCourse: true,
+      });
+      expect(result).toEqual({ ok: true });
+    });
+
+    it("createCourse: ok, ownsCourse false — admin doesn't need ownership", () => {
+      const result = authorizeAdminAction({
+        action: "createCourse",
+        role: "admin",
+        ownsCourse: false,
+      });
+      expect(result).toEqual({ ok: true });
+    });
+
+    it("manageCourse: ok, ownsCourse true", () => {
+      const result = authorizeAdminAction({
+        action: "manageCourse",
+        role: "admin",
+        ownsCourse: true,
+      });
+      expect(result).toEqual({ ok: true });
+    });
+
+    it("manageCourse: ok, ownsCourse false — admin doesn't need ownership", () => {
+      const result = authorizeAdminAction({
+        action: "manageCourse",
         role: "admin",
         ownsCourse: false,
       });
@@ -136,6 +174,42 @@ describe("authorizeAdminAction", () => {
       });
       expect(result).toEqual({ ok: true });
     });
+
+    it("createCourse: ownsCourse true → ok (not course-scoped)", () => {
+      const result = authorizeAdminAction({
+        action: "createCourse",
+        role: "teacher",
+        ownsCourse: true,
+      });
+      expect(result).toEqual({ ok: true });
+    });
+
+    it("createCourse: ownsCourse false → ok (teachers may create courses unconditionally)", () => {
+      const result = authorizeAdminAction({
+        action: "createCourse",
+        role: "teacher",
+        ownsCourse: false,
+      });
+      expect(result).toEqual({ ok: true });
+    });
+
+    it("manageCourse: ownsCourse true → ok", () => {
+      const result = authorizeAdminAction({
+        action: "manageCourse",
+        role: "teacher",
+        ownsCourse: true,
+      });
+      expect(result).toEqual({ ok: true });
+    });
+
+    it("manageCourse: ownsCourse false → not_owner", () => {
+      const result = authorizeAdminAction({
+        action: "manageCourse",
+        role: "teacher",
+        ownsCourse: false,
+      });
+      expect(result).toEqual({ ok: false, reason: "not_owner" });
+    });
   });
 
   // ── role: student → always not_staff, for every action, regardless of ownsCourse ──
@@ -177,6 +251,33 @@ describe("authorizeAdminAction", () => {
       });
       expect(result).toEqual({ ok: false, reason: "not_staff" });
     });
+
+    it("createCourse: not_staff", () => {
+      const result = authorizeAdminAction({
+        action: "createCourse",
+        role: "student",
+        ownsCourse: true,
+      });
+      expect(result).toEqual({ ok: false, reason: "not_staff" });
+    });
+
+    it("manageCourse: not_staff", () => {
+      const result = authorizeAdminAction({
+        action: "manageCourse",
+        role: "student",
+        ownsCourse: true,
+      });
+      expect(result).toEqual({ ok: false, reason: "not_staff" });
+    });
+
+    it("manageCourse: not_staff even when ownsCourse false", () => {
+      const result = authorizeAdminAction({
+        action: "manageCourse",
+        role: "student",
+        ownsCourse: false,
+      });
+      expect(result).toEqual({ ok: false, reason: "not_staff" });
+    });
   });
 
   // ── role: null (deleted user / missing role) → always not_staff ───────────
@@ -204,6 +305,24 @@ describe("authorizeAdminAction", () => {
     it("register: not_staff", () => {
       const result = authorizeAdminAction({
         action: "register",
+        role: null,
+        ownsCourse: false,
+      });
+      expect(result).toEqual({ ok: false, reason: "not_staff" });
+    });
+
+    it("createCourse: not_staff", () => {
+      const result = authorizeAdminAction({
+        action: "createCourse",
+        role: null,
+        ownsCourse: false,
+      });
+      expect(result).toEqual({ ok: false, reason: "not_staff" });
+    });
+
+    it("manageCourse: not_staff", () => {
+      const result = authorizeAdminAction({
+        action: "manageCourse",
         role: null,
         ownsCourse: false,
       });

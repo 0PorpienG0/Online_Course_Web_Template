@@ -8,14 +8,33 @@ import type { AdminAction, Role } from "./types";
 // derived, filtered catalog. A trailing consistency test guards against the
 // registry ever drifting from authorizeAdminAction (the real gate).
 
-const ALL_ACTIONS: AdminAction[] = ["enroll", "register", "revoke", "forceRelease"];
+const ALL_ACTIONS: AdminAction[] = [
+  "createCourse",
+  "enroll",
+  "register",
+  "revoke",
+  "forceRelease",
+];
 
 describe("adminSurfacesForRole", () => {
+  it("admin and teacher see Courses; student and null do not (T3)", () => {
+    expect(adminSurfacesForRole("admin").map((s) => s.label)).toContain("Courses");
+    expect(adminSurfacesForRole("teacher").map((s) => s.label)).toContain("Courses");
+    expect(adminSurfacesForRole("student").map((s) => s.label)).not.toContain("Courses");
+    expect(adminSurfacesForRole(null).map((s) => s.label)).not.toContain("Courses");
+  });
+
   describe("role: admin", () => {
-    it("returns all 4 surfaces, in header-nav order", () => {
+    it("returns all 5 surfaces, in header-nav order", () => {
       const surfaces = adminSurfacesForRole("admin");
 
       expect(surfaces).toEqual([
+        {
+          label: "Courses",
+          href: "/admin/courses",
+          description: "Create and manage courses — metadata, access policy, and content.",
+          action: "createCourse",
+        },
         {
           label: "Enroll",
           href: "/admin/enroll",
@@ -45,10 +64,15 @@ describe("adminSurfacesForRole", () => {
   });
 
   describe("role: teacher", () => {
-    it("returns exactly 3 surfaces — Enroll, Register, Revoke", () => {
+    it("returns exactly 4 surfaces — Courses, Enroll, Register, Revoke", () => {
       const surfaces = adminSurfacesForRole("teacher");
 
-      expect(surfaces.map((s) => s.label)).toEqual(["Enroll", "Register", "Revoke"]);
+      expect(surfaces.map((s) => s.label)).toEqual([
+        "Courses",
+        "Enroll",
+        "Register",
+        "Revoke",
+      ]);
     });
 
     it("filters out Leases (forceRelease is admin-only)", () => {

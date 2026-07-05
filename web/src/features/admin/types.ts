@@ -12,7 +12,13 @@
 export type Role = "student" | "teacher" | "admin";
 
 /** Admin actions gated by authorizeAdminAction (capabilities.ts). */
-export type AdminAction = "enroll" | "revoke" | "forceRelease" | "register";
+export type AdminAction =
+  | "enroll"
+  | "revoke"
+  | "forceRelease"
+  | "register"
+  | "createCourse"
+  | "manageCourse";
 
 /** Course access policy — the subset of a Course row that drives terms. */
 export interface CoursePolicy {
@@ -89,6 +95,11 @@ export interface UserSearchStore {
   search(query: string, limit?: number): Promise<UserOption[]>;
 }
 
+/** Assignable teachers for the admin create-course form's teacher picker (T3). */
+export interface TeacherListStore {
+  listTeachers(): Promise<UserOption[]>;
+}
+
 /** Force-release: delete the single PlaybackLease row for a user (idempotent). */
 export interface LeaseReleaseStore {
   release(userId: string): Promise<void>;
@@ -100,6 +111,70 @@ export interface LeaseRow {
   name: string;
   email: string;
   lastSeenAt: Date;
+}
+
+// ---------------------------------------------------------------------------
+// T2 — admin-direct course authoring (create/edit/delete). Kept as a
+// separate `CourseWriteStore` interface rather than folded into `CourseStore`
+// above: several existing fakes (enroll-core.test.ts,
+// enrollable-courses-core.test.ts) are typed as exactly `CourseStore` object
+// literals, and adding new required members there would break them for no
+// benefit — none of those callers need course-authoring writes. The real
+// Prisma-backed `courseStore` in stores.ts implements both interfaces on the
+// same object.
+// ---------------------------------------------------------------------------
+
+/** Course access type — mirrors the Prisma `AccessType` enum 1:1 (same
+ * local-string-union convention as `Role` above, so this contract never
+ * couples to the generated client's exact enum export). */
+export type CourseAccessType = "lifetime" | "duration";
+
+/** Insert shape for a new course row (T2 create-course-core). */
+export interface CreateCourseData {
+  title: string;
+  description?: string | null;
+  slug: string;
+  teacherId: string;
+  accessType: CourseAccessType;
+  durationDays?: number | null;
+  watchTimeCapHours?: number | null;
+}
+
+/** Full course row read shape, for findById (T3 edit-form prefill). */
+export interface CourseRow {
+  id: string;
+  title: string;
+  description: string | null;
+  slug: string;
+  thumbnailUrl: string | null;
+  priceTHB: number | null;
+  teacherId: string;
+  accessType: CourseAccessType;
+  durationDays: number | null;
+  watchTimeCapHours: number | null;
+}
+
+/** Partial metadata update (T3 edit-course). */
+export interface CourseMetaPatch {
+  title?: string;
+  description?: string | null;
+  slug?: string;
+  thumbnailUrl?: string | null;
+  priceTHB?: number | null;
+  accessType?: CourseAccessType;
+  durationDays?: number | null;
+  watchTimeCapHours?: number | null;
+}
+
+/** Course write/lookup seam for admin-direct authoring. */
+export interface CourseWriteStore {
+  /** Insert one course. Throws Prisma P2002 on the `slug` unique conflict. */
+  createCourse(data: CreateCourseData): Promise<{ id: string; slug: string }>;
+  findById(id: string): Promise<CourseRow | null>;
+  updateMeta(id: string, patch: CourseMetaPatch): Promise<void>;
+  deleteCourse(id: string): Promise<void>;
+  /** Count of enrollments in a course (T4 pre-delete guard). */
+  countEnrollments(id: string): Promise<number>;
 }
 
 /** List all active playback leases for the admin force-release UI (T10). */

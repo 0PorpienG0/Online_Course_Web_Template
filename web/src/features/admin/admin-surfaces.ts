@@ -26,6 +26,12 @@ export interface AdminSurface {
 // surfaces are enumerated.
 const ADMIN_SURFACES: AdminSurface[] = [
   {
+    label: "Courses",
+    href: "/admin/courses",
+    description: "Create and manage courses — metadata, access policy, and content.",
+    action: "createCourse",
+  },
+  {
     label: "Enroll",
     href: "/admin/enroll",
     description: "Grant learners access to a course — one at a time or in bulk.",
