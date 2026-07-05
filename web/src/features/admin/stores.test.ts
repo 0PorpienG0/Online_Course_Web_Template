@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("@/shared/db/client", () => ({ prisma: {} }));
 
-import { roleStore, courseStore, enrollmentWriteStore, userStore } from "./stores";
+import { roleStore, courseStore, enrollmentWriteStore, userStore, nodeStore } from "./stores";
 import { prisma } from "@/shared/db/client";
 
 describe("roleStore.getUserRole", () => {
@@ -479,5 +479,101 @@ describe("userStore.listTeachers", () => {
       orderBy: { name: "asc" },
     });
     expect(teachers).toEqual(rows);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// T4 (PR-3A) — LessonVideoStore: attach/update a lesson's Bunny video fields.
+// ---------------------------------------------------------------------------
+
+describe("nodeStore.setBunnyGuid", () => {
+  beforeEach(() => {
+    (prisma as unknown as { contentNode: unknown }).contentNode = {
+      update: vi.fn(),
+    };
+  });
+
+  it("issues a single update scoped by id, setting bunnyVideoId", async () => {
+    const { contentNode } = prisma as unknown as {
+      contentNode: { update: ReturnType<typeof vi.fn> };
+    };
+    contentNode.update.mockResolvedValueOnce({});
+
+    await nodeStore.setBunnyGuid("node-1", "bunny-guid-1");
+
+    expect(contentNode.update).toHaveBeenCalledTimes(1);
+    expect(contentNode.update).toHaveBeenCalledWith({
+      where: { id: "node-1" },
+      data: { bunnyVideoId: "bunny-guid-1" },
+    });
+  });
+});
+
+describe("nodeStore.setBunnyStatus", () => {
+  beforeEach(() => {
+    (prisma as unknown as { contentNode: unknown }).contentNode = {
+      update: vi.fn(),
+    };
+  });
+
+  it("issues a single update scoped by id, setting bunnyStatus", async () => {
+    const { contentNode } = prisma as unknown as {
+      contentNode: { update: ReturnType<typeof vi.fn> };
+    };
+    contentNode.update.mockResolvedValueOnce({});
+
+    await nodeStore.setBunnyStatus("node-1", "finished");
+
+    expect(contentNode.update).toHaveBeenCalledTimes(1);
+    expect(contentNode.update).toHaveBeenCalledWith({
+      where: { id: "node-1" },
+      data: { bunnyStatus: "finished" },
+    });
+  });
+});
+
+describe("nodeStore.backfillDuration", () => {
+  beforeEach(() => {
+    (prisma as unknown as { contentNode: unknown }).contentNode = {
+      update: vi.fn(),
+    };
+  });
+
+  it("issues a single update scoped by id, setting durationSeconds", async () => {
+    const { contentNode } = prisma as unknown as {
+      contentNode: { update: ReturnType<typeof vi.fn> };
+    };
+    contentNode.update.mockResolvedValueOnce({});
+
+    await nodeStore.backfillDuration("node-1", 342);
+
+    expect(contentNode.update).toHaveBeenCalledTimes(1);
+    expect(contentNode.update).toHaveBeenCalledWith({
+      where: { id: "node-1" },
+      data: { durationSeconds: 342 },
+    });
+  });
+});
+
+describe("nodeStore.clearVideo", () => {
+  beforeEach(() => {
+    (prisma as unknown as { contentNode: unknown }).contentNode = {
+      update: vi.fn(),
+    };
+  });
+
+  it("issues a single update scoped by id, nulling bunnyVideoId and bunnyStatus", async () => {
+    const { contentNode } = prisma as unknown as {
+      contentNode: { update: ReturnType<typeof vi.fn> };
+    };
+    contentNode.update.mockResolvedValueOnce({});
+
+    await nodeStore.clearVideo("node-1");
+
+    expect(contentNode.update).toHaveBeenCalledTimes(1);
+    expect(contentNode.update).toHaveBeenCalledWith({
+      where: { id: "node-1" },
+      data: { bunnyVideoId: null, bunnyStatus: null },
+    });
   });
 });

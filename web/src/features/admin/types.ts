@@ -268,3 +268,27 @@ export interface ContentNodeStore {
 export interface CourseOwnershipStore {
   isCourseTaughtBy(courseId: string, userId: string): Promise<boolean>;
 }
+
+// ---------------------------------------------------------------------------
+// T4 (PR-3A) — Bunny video linkage on a lesson node.
+// ---------------------------------------------------------------------------
+
+/** The normalized Bunny transcode status persisted on a lesson node.
+ * Mirrors BunnyVideoStatus from bunny-stream.ts (kept as a local union so this
+ * contract doesn't runtime-import the server-only Bunny module). */
+export type LessonVideoStatus = "uploading" | "processing" | "finished" | "errored";
+
+/** Write seam for attaching/updating a lesson node's Bunny video fields (T4).
+ * Kept separate from ContentNodeStore (same reason CourseWriteStore is separate
+ * from CourseStore): existing exact-literal ContentNodeStore fakes must not gain
+ * new required members. The real nodeStore in stores.ts implements both. */
+export interface LessonVideoStore {
+  /** Store the Bunny video GUID on a lesson (upload start). */
+  setBunnyGuid(nodeId: string, bunnyVideoId: string): Promise<void>;
+  /** Update the persisted transcode status. */
+  setBunnyStatus(nodeId: string, bunnyStatus: LessonVideoStatus): Promise<void>;
+  /** Backfill the video duration once Bunny reports it (finished). */
+  backfillDuration(nodeId: string, durationSeconds: number): Promise<void>;
+  /** Clear video linkage (abandon/reconcile) — null guid + null status. */
+  clearVideo(nodeId: string): Promise<void>;
+}

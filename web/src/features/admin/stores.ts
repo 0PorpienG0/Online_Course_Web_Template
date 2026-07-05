@@ -31,6 +31,8 @@ import type {
   NodeRow,
   SiblingRow,
   CreateNodeData,
+  LessonVideoStore,
+  LessonVideoStatus,
 } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -366,7 +368,42 @@ export const nodeStore = {
       prisma.contentNode.update({ where: { id: b.id }, data: { order: b.order } }),
     ]);
   },
-} satisfies ContentNodeStore;
+
+  // -------------------------------------------------------------------------
+  // T4 (PR-3A) — LessonVideoStore: attach/update a lesson's Bunny video
+  // fields. Implemented on the same `nodeStore` object (structurally
+  // satisfies both ContentNodeStore and LessonVideoStore) since it is the
+  // same underlying `prisma.contentNode` table.
+  // -------------------------------------------------------------------------
+
+  async setBunnyGuid(nodeId: string, bunnyVideoId: string): Promise<void> {
+    await prisma.contentNode.update({
+      where: { id: nodeId },
+      data: { bunnyVideoId },
+    });
+  },
+
+  async setBunnyStatus(nodeId: string, bunnyStatus: LessonVideoStatus): Promise<void> {
+    await prisma.contentNode.update({
+      where: { id: nodeId },
+      data: { bunnyStatus },
+    });
+  },
+
+  async backfillDuration(nodeId: string, durationSeconds: number): Promise<void> {
+    await prisma.contentNode.update({
+      where: { id: nodeId },
+      data: { durationSeconds },
+    });
+  },
+
+  async clearVideo(nodeId: string): Promise<void> {
+    await prisma.contentNode.update({
+      where: { id: nodeId },
+      data: { bunnyVideoId: null, bunnyStatus: null },
+    });
+  },
+} satisfies ContentNodeStore & LessonVideoStore;
 
 export const userProvisionStore = {
   async createStudent({ email, name, password }): Promise<CreateStudentResult> {
