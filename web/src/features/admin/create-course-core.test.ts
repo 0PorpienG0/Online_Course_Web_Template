@@ -63,6 +63,21 @@ function makeStores(opts: {
         }
         return { id: `course-${idx + 1}`, slug: data.slug };
       },
+      // Unused by createCourse — present only to satisfy the CourseWriteStore
+      // interface shape (T3 added findById/updateMeta/deleteCourse/
+      // countEnrollments, none of which create-course-core touches).
+      async findById() {
+        throw new Error("not used by createCourse");
+      },
+      async updateMeta() {
+        throw new Error("not used by createCourse");
+      },
+      async deleteCourse() {
+        throw new Error("not used by createCourse");
+      },
+      async countEnrollments() {
+        throw new Error("not used by createCourse");
+      },
     },
   };
 

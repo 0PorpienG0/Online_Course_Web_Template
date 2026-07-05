@@ -18,6 +18,7 @@ import type {
   CourseMetaPatch,
   EnrollmentWriteStore,
   UserSearchStore,
+  TeacherListStore,
   LeaseListStore,
   LeaseRow,
   Role,
@@ -182,7 +183,18 @@ export const userStore = {
       orderBy: { name: "asc" },
     });
   },
-} satisfies UserSearchStore;
+
+  // T3 — assignable-teacher picker for the admin create-course form. Anyone
+  // who could end up as a course's teacherId (teacher or admin — D2 lets an
+  // admin assign the course to themself too) is offered.
+  listTeachers() {
+    return prisma.user.findMany({
+      where: { role: { in: ["teacher", "admin"] } },
+      select: { id: true, name: true, email: true },
+      orderBy: { name: "asc" },
+    });
+  },
+} satisfies UserSearchStore & TeacherListStore;
 
 // ---------------------------------------------------------------------------
 // Prisma-backed LeaseListStore — active playback leases for the force-release UI.

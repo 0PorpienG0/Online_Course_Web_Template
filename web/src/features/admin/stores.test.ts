@@ -455,3 +455,29 @@ describe("userStore.search", () => {
     );
   });
 });
+
+describe("userStore.listTeachers", () => {
+  beforeEach(() => {
+    (prisma as unknown as { user: unknown }).user = {
+      findMany: vi.fn(),
+    };
+  });
+
+  it("issues a single findMany scoped to role in [teacher, admin], ordered by name asc", async () => {
+    const { user } = prisma as unknown as {
+      user: { findMany: ReturnType<typeof vi.fn> };
+    };
+    const rows = [{ id: "t1", name: "Ada", email: "ada@example.com" }];
+    user.findMany.mockResolvedValueOnce(rows);
+
+    const teachers = await userStore.listTeachers();
+
+    expect(user.findMany).toHaveBeenCalledTimes(1);
+    expect(user.findMany).toHaveBeenCalledWith({
+      where: { role: { in: ["teacher", "admin"] } },
+      select: { id: true, name: true, email: true },
+      orderBy: { name: "asc" },
+    });
+    expect(teachers).toEqual(rows);
+  });
+});
