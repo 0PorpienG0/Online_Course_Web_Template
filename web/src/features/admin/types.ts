@@ -278,10 +278,21 @@ export interface CourseOwnershipStore {
  * contract doesn't runtime-import the server-only Bunny module). */
 export type LessonVideoStatus = "uploading" | "processing" | "finished" | "errored";
 
-/** Write seam for attaching/updating a lesson node's Bunny video fields (T4).
- * Kept separate from ContentNodeStore (same reason CourseWriteStore is separate
- * from CourseStore): existing exact-literal ContentNodeStore fakes must not gain
- * new required members. The real nodeStore in stores.ts implements both. */
+/** A lesson node's Bunny-relevant fields, for resolveStatus (video-attach-core.ts).
+ * `findNode`'s NodeRow doesn't carry bunnyVideoId/bunnyStatus (widening it would
+ * break existing ContentNodeStore fakes), so this is a dedicated read shape. */
+export interface LessonVideoRef {
+  courseId: string;
+  type: ContentNodeType;
+  bunnyVideoId: string | null;
+  bunnyStatus: string | null;
+}
+
+/** Read+write seam for attaching/updating a lesson node's Bunny video fields
+ * (T4). Kept separate from ContentNodeStore (same reason CourseWriteStore is
+ * separate from CourseStore): existing exact-literal ContentNodeStore fakes
+ * must not gain new required members. The real nodeStore in stores.ts
+ * implements both. */
 export interface LessonVideoStore {
   /** Store the Bunny video GUID on a lesson (upload start). */
   setBunnyGuid(nodeId: string, bunnyVideoId: string): Promise<void>;
@@ -291,4 +302,6 @@ export interface LessonVideoStore {
   backfillDuration(nodeId: string, durationSeconds: number): Promise<void>;
   /** Clear video linkage (abandon/reconcile) — null guid + null status. */
   clearVideo(nodeId: string): Promise<void>;
+  /** Read a lesson's courseId/type/bunnyVideoId/bunnyStatus (resolveStatus). */
+  getVideoRef(nodeId: string): Promise<LessonVideoRef | null>;
 }

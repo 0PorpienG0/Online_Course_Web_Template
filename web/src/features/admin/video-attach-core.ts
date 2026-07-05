@@ -1,0 +1,164 @@
+// T5-core (PR-3A): pure admin lesson-video attach + status-resolve. Mirrors
+// content-node-core.ts's gate order:
+//   1. Validate input — zero store calls on failure (not even getUserRole).
+//   2. Resolve the actor's authoritative role fresh (Arch-1: from Prisma via
+//      RoleStore, never a client-supplied/session role).
+//   3. Fetch the target lesson node (findNode / getVideoRef) — doubles as
+//      both the existence check (not_found) AND the source of the courseId
+//      used for the ownership probe.
+//   4. authorizeAdminAction({action:"manageCourse", role, ownsCourse}) —
+//      refuse BEFORE any Bunny gateway call AND before any write. A
+//      non-owner/non-staff caller must trigger ZERO bunny.createVideo /
+//      bunny.getVideoStatus calls and ZERO store writes — this is the
+//      security-critical property of this module (a leaked Bunny video
+//      create/status probe would let an unauthorized caller burn API quota
+//      or fish for a lesson's transcode state).
+//   5. Call the Bunny gateway, then persist the result.
+//
+// The Bunny gateway itself is injected (BunnyVideoGateway below) rather than
+// imported from bunny-stream.ts directly: this core module stays a pure
+// "-core" (no Prisma import, no "server-only", no env, no Date.now()) and is
+// unit-tested with in-memory fakes. bunny-stream.ts's real createVideo/
+// getVideoStatus structurally satisfy this interface and are wired in by the
+// T7 "use server" wrapper.
+
+import { authorizeAdminAction, type AdminAuthzReason } from "./capabilities";
+import type { ContentNodeStore, CourseOwnershipStore, LessonVideoStore, LessonVideoStatus, RoleStore } from "./types";
+
+export interface BunnyVideoGateway {
+  createVideo(
+    title: string,
+  ): Promise<
+    { ok: true; guid: string } | { ok: false; reason: "misconfigured" | "bunny_error"; status?: number }
+  >;
+  getVideoStatus(
+    guid: string,
+  ): Promise<
+    | { ok: true; status: LessonVideoStatus; durationSeconds: number | null }
+    | { ok: false; reason: "misconfigured" | "bunny_error"; status?: number }
+  >;
+}
+
+export interface VideoAttachStores {
+  roleStore: RoleStore;
+  courseStore: CourseOwnershipStore;
+  nodeStore: Pick<ContentNodeStore, "findNode"> & LessonVideoStore;
+  bunny: BunnyVideoGateway;
+}
+
+/**
+ * "unauthorized" is only ever produced by the "use server" wrapper's
+ * session-guard failure case — these core functions never return it (same
+ * convention as ContentNodeReason / CreateCourseReason).
+ */
+export type VideoAttachReason =
+  | AdminAuthzReason
+  | "unauthorized"
+  | "invalid_input"
+  | "not_found"
+  | "bunny_error";
+
+export interface AttachVideoInput {
+  actorUserId: string;
+  lessonId: string;
+  title: string;
+}
+
+export type AttachVideoResult = { ok: false; reason: VideoAttachReason } | { ok: true; guid: string };
+
+export async function attachVideo(
+  stores: VideoAttachStores,
+  input: AttachVideoInput,
+): Promise<AttachVideoResult> {
+  const lessonId = input.lessonId.trim();
+  const title = input.title.trim();
+
+  // 1. Validate — zero store calls on failure.
+  if (lessonId.length === 0 || title.length === 0) {
+    return { ok: false, reason: "invalid_input" };
+  }
+
+  // 2. Authoritative role.
+  const role = await stores.roleStore.getUserRole(input.actorUserId);
+
+  // 3. Fetch the node — resolves ownsCourse AND doubles as the existence +
+  //    type check (video only attaches to a lesson, never a container).
+  const node = await stores.nodeStore.findNode(lessonId);
+  if (node === null || node.type !== "lesson") {
+    return { ok: false, reason: "not_found" };
+  }
+  const ownsCourse = await stores.courseStore.isCourseTaughtBy(node.courseId, input.actorUserId);
+
+  // 4. Authorize BEFORE any Bunny call or write.
+  const gate = authorizeAdminAction({ action: "manageCourse", role, ownsCourse });
+  if (!gate.ok) {
+    return { ok: false, reason: gate.reason };
+  }
+
+  // 5. Create the Bunny video placeholder, then persist guid + initial status.
+  const created = await stores.bunny.createVideo(title);
+  if (!created.ok) {
+    return { ok: false, reason: "bunny_error" };
+  }
+
+  await stores.nodeStore.setBunnyGuid(lessonId, created.guid);
+  await stores.nodeStore.setBunnyStatus(lessonId, "uploading");
+
+  return { ok: true, guid: created.guid };
+}
+
+export interface ResolveStatusInput {
+  actorUserId: string;
+  lessonId: string;
+}
+
+export type ResolveStatusResult =
+  | { ok: false; reason: VideoAttachReason }
+  | { ok: true; status: LessonVideoStatus; durationSeconds: number | null };
+
+export async function resolveStatus(
+  stores: VideoAttachStores,
+  input: ResolveStatusInput,
+): Promise<ResolveStatusResult> {
+  const lessonId = input.lessonId.trim();
+
+  // 1. Validate — zero store calls on failure.
+  if (lessonId.length === 0) {
+    return { ok: false, reason: "invalid_input" };
+  }
+
+  // 2. Authoritative role.
+  const role = await stores.roleStore.getUserRole(input.actorUserId);
+
+  // 3. Fetch the video ref — resolves ownsCourse AND doubles as the
+  //    existence + type check.
+  const ref = await stores.nodeStore.getVideoRef(lessonId);
+  if (ref === null || ref.type !== "lesson") {
+    return { ok: false, reason: "not_found" };
+  }
+  const ownsCourse = await stores.courseStore.isCourseTaughtBy(ref.courseId, input.actorUserId);
+
+  // 4. Authorize BEFORE any Bunny call or write.
+  const gate = authorizeAdminAction({ action: "manageCourse", role, ownsCourse });
+  if (!gate.ok) {
+    return { ok: false, reason: gate.reason };
+  }
+
+  // 5. Nothing uploaded yet — no Bunny video to check.
+  if (ref.bunnyVideoId === null) {
+    return { ok: false, reason: "not_found" };
+  }
+
+  // 6. Poll Bunny, then persist the result.
+  const status = await stores.bunny.getVideoStatus(ref.bunnyVideoId);
+  if (!status.ok) {
+    return { ok: false, reason: "bunny_error" };
+  }
+
+  await stores.nodeStore.setBunnyStatus(lessonId, status.status);
+  if (status.status === "finished" && status.durationSeconds !== null) {
+    await stores.nodeStore.backfillDuration(lessonId, status.durationSeconds);
+  }
+
+  return { ok: true, status: status.status, durationSeconds: status.durationSeconds };
+}

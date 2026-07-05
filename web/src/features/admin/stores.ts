@@ -33,6 +33,7 @@ import type {
   CreateNodeData,
   LessonVideoStore,
   LessonVideoStatus,
+  LessonVideoRef,
 } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -402,6 +403,14 @@ export const nodeStore = {
       where: { id: nodeId },
       data: { bunnyVideoId: null, bunnyStatus: null },
     });
+  },
+
+  async getVideoRef(nodeId: string): Promise<LessonVideoRef | null> {
+    const row = await prisma.contentNode.findUnique({
+      where: { id: nodeId },
+      select: { courseId: true, type: true, bunnyVideoId: true, bunnyStatus: true },
+    });
+    return row as LessonVideoRef | null;
   },
 } satisfies ContentNodeStore & LessonVideoStore;
 

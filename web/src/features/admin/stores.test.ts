@@ -577,3 +577,48 @@ describe("nodeStore.clearVideo", () => {
     });
   });
 });
+
+describe("nodeStore.getVideoRef", () => {
+  beforeEach(() => {
+    (prisma as unknown as { contentNode: unknown }).contentNode = {
+      findUnique: vi.fn(),
+    };
+  });
+
+  it("issues a single findUnique scoped by id, selecting courseId/type/bunnyVideoId/bunnyStatus", async () => {
+    const { contentNode } = prisma as unknown as {
+      contentNode: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    contentNode.findUnique.mockResolvedValueOnce({
+      courseId: "course-1",
+      type: "lesson",
+      bunnyVideoId: "bunny-guid-1",
+      bunnyStatus: "processing",
+    });
+
+    const ref = await nodeStore.getVideoRef("node-1");
+
+    expect(contentNode.findUnique).toHaveBeenCalledTimes(1);
+    expect(contentNode.findUnique).toHaveBeenCalledWith({
+      where: { id: "node-1" },
+      select: { courseId: true, type: true, bunnyVideoId: true, bunnyStatus: true },
+    });
+    expect(ref).toEqual({
+      courseId: "course-1",
+      type: "lesson",
+      bunnyVideoId: "bunny-guid-1",
+      bunnyStatus: "processing",
+    });
+  });
+
+  it("missing node -> null", async () => {
+    const { contentNode } = prisma as unknown as {
+      contentNode: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    contentNode.findUnique.mockResolvedValueOnce(null);
+
+    const ref = await nodeStore.getVideoRef("ghost");
+
+    expect(ref).toBeNull();
+  });
+});
