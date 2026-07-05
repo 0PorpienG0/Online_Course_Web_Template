@@ -147,6 +147,7 @@ model ContentNode {
   type            ContentNodeType
   title           String
   bunnyVideoId    String? // set on lesson nodes
+  bunnyStatus     String? // PR-3A: Bunny transcode status ("uploading"|"processing"|"finished"|"errored"); null = no video. Playability gates on =="finished".
   durationSeconds Int? // seconds; null -> duration unknown, never rendered as "0 min"
   isPreview       Boolean         @default(false)
   createdAt       DateTime        @default(now())
