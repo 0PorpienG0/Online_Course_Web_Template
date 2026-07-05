@@ -9,9 +9,18 @@
 // empty state shows when there are no sections, and router.refresh() runs
 // after every successful mutation (mirrors enroll-form.test.tsx /
 // course-delete-section.test.tsx's mocking + assertion idiom).
+//
+// T8 — per-lesson video upload (TUS). content-video.ts's server actions and
+// tus-js-client are both mocked; the tus mock captures the options object
+// passed to `new tus.Upload(file, opts)` so the test can manually fire
+// opts.onProgress/opts.onSuccess without a real network upload. The critical
+// property under test is STATE ISOLATION: an in-flight upload for one lesson
+// must never disable any other lesson's controls, any other section, or the
+// add-section form (the upload path never touches the global `pending`).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, within, act } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 const mockRouterRefresh = vi.fn();
 
@@ -27,6 +36,33 @@ vi.mock("@/features/admin/content-nodes", () => ({
   reorderNodeAction: vi.fn(),
 }));
 
+vi.mock("@/features/admin/content-video", () => ({
+  createVideoAction: vi.fn(),
+  refreshStatusAction: vi.fn(),
+}));
+
+type CapturedTusOptions = {
+  onProgress?: (sent: number, total: number) => void;
+  onSuccess?: () => void | Promise<void>;
+  onError?: (error: unknown) => void;
+  [key: string]: unknown;
+};
+
+let mockCapturedTusOptions: CapturedTusOptions[] = [];
+const mockTusStart = vi.fn();
+
+vi.mock("tus-js-client", () => {
+  class FakeTusUpload {
+    constructor(_file: File, opts: CapturedTusOptions) {
+      mockCapturedTusOptions.push(opts);
+    }
+    start(...args: unknown[]) {
+      return mockTusStart(...args);
+    }
+  }
+  return { Upload: FakeTusUpload };
+});
+
 import {
   createSectionAction,
   createLessonAction,
@@ -34,6 +70,7 @@ import {
   deleteNodeAction,
   reorderNodeAction,
 } from "@/features/admin/content-nodes";
+import { createVideoAction, refreshStatusAction } from "@/features/admin/content-video";
 import { CourseTreeEditor } from "./course-tree-editor";
 import type { AdminCourseTree } from "@/features/admin/content-node-core";
 
@@ -42,6 +79,8 @@ const mockCreateLesson = vi.mocked(createLessonAction);
 const mockRename = vi.mocked(renameNodeAction);
 const mockDelete = vi.mocked(deleteNodeAction);
 const mockReorder = vi.mocked(reorderNodeAction);
+const mockCreateVideo = vi.mocked(createVideoAction);
+const mockRefreshStatus = vi.mocked(refreshStatusAction);
 
 const COURSE_ID = "course-1";
 
@@ -52,8 +91,8 @@ const TWO_SECTION_TREE: AdminCourseTree = {
       title: "Section One",
       order: 1,
       lessons: [
-        { id: "les-1", title: "Lesson A", order: 1 },
-        { id: "les-2", title: "Lesson B", order: 2 },
+        { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId: null, bunnyStatus: null },
+        { id: "les-2", title: "Lesson B", order: 2, bunnyVideoId: null, bunnyStatus: null },
       ],
     },
     {
@@ -67,6 +106,10 @@ const TWO_SECTION_TREE: AdminCourseTree = {
 
 const EMPTY_TREE: AdminCourseTree = { sections: [] };
 
+function makeFile(name = "clip.mp4") {
+  return new File(["fake-bytes"], name, { type: "video/mp4" });
+}
+
 beforeEach(() => {
   mockCreateSection.mockReset();
   mockCreateLesson.mockReset();
@@ -74,6 +117,10 @@ beforeEach(() => {
   mockDelete.mockReset();
   mockReorder.mockReset();
   mockRouterRefresh.mockReset();
+  mockCreateVideo.mockReset();
+  mockRefreshStatus.mockReset();
+  mockTusStart.mockReset();
+  mockCapturedTusOptions = [];
 });
 
 afterEach(() => {
@@ -229,5 +276,112 @@ describe("CourseTreeEditor", () => {
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     expect(screen.getByRole("button", { name: /confirm delete/i })).toBeInTheDocument();
+  });
+
+  describe("video upload (T8)", () => {
+    it("isolates an in-flight upload to just its own lesson — other lessons and sections stay usable", async () => {
+      const user = userEvent.setup();
+      mockCreateVideo.mockResolvedValue({
+        ok: true,
+        guid: "g1",
+        upload: {
+          ok: true,
+          endpoint: "https://video.bunnycdn.com/tusupload",
+          libraryId: "L",
+          guid: "g1",
+          signature: "s",
+          expiration: 123,
+        },
+      });
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+
+      const inputA = screen.getByLabelText(/upload video for lesson a/i);
+      const file = makeFile();
+      await user.upload(inputA, file);
+
+      await waitFor(() =>
+        expect(mockCreateVideo).toHaveBeenCalledWith({ lessonId: "les-1", title: "Lesson A" }),
+      );
+      await waitFor(() => expect(mockCapturedTusOptions.length).toBe(1));
+
+      act(() => {
+        mockCapturedTusOptions[0].onProgress?.(50, 100);
+      });
+
+      expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+      expect(screen.getByText(/uploading 50%/i)).toBeInTheDocument();
+
+      // Lesson B is untouched: its own upload input is still enabled.
+      const inputB = screen.getByLabelText(/upload video for lesson b/i);
+      expect(inputB).toBeEnabled();
+
+      // The global tree is not frozen: with a non-empty title, add-section
+      // is enabled — proving the upload never set the global `pending` flag
+      // (a `pending`-disabled button would stay disabled regardless of title).
+      fireEvent.change(screen.getByLabelText(/new section title/i), {
+        target: { value: "Intro" },
+      });
+      expect(screen.getByRole("button", { name: /add section/i })).toBeEnabled();
+
+      // Other lesson/section controls stay interactive too.
+      expect(
+        screen.getByRole("button", { name: /rename section section two/i }),
+      ).toBeEnabled();
+    });
+
+    it("refreshes status and clears in-flight progress on upload success", async () => {
+      mockCreateVideo.mockResolvedValue({
+        ok: true,
+        guid: "g1",
+        upload: {
+          ok: true,
+          endpoint: "https://video.bunnycdn.com/tusupload",
+          libraryId: "L",
+          guid: "g1",
+          signature: "s",
+          expiration: 123,
+        },
+      });
+      mockRefreshStatus.mockResolvedValue({ ok: true, status: "finished", durationSeconds: 42 });
+      const user = userEvent.setup();
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+
+      const inputA = screen.getByLabelText(/upload video for lesson a/i);
+      await user.upload(inputA, makeFile());
+
+      await waitFor(() => expect(mockCapturedTusOptions.length).toBe(1));
+
+      await act(async () => {
+        await mockCapturedTusOptions[0].onSuccess?.();
+      });
+
+      await waitFor(() =>
+        expect(mockRefreshStatus).toHaveBeenCalledWith({ lessonId: "les-1" }),
+      );
+      await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalled());
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    });
+
+    it("shows a persisted status badge and hides the upload input once a video is attached", () => {
+      const tree: AdminCourseTree = {
+        sections: [
+          {
+            id: "sec-1",
+            title: "Section One",
+            order: 1,
+            lessons: [
+              { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId: "g", bunnyStatus: "finished" },
+              { id: "les-2", title: "Lesson B", order: 2, bunnyVideoId: "g2", bunnyStatus: "uploading" },
+            ],
+          },
+        ],
+      };
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} />);
+
+      expect(screen.getByText(/video ready/i)).toBeInTheDocument();
+      expect(screen.getByText(/processing…/i)).toBeInTheDocument();
+      expect(screen.queryByLabelText(/upload video for lesson a/i)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/upload video for lesson b/i)).not.toBeInTheDocument();
+    });
   });
 });

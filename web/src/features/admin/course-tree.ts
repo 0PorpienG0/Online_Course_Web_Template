@@ -15,7 +15,7 @@ import type { AdminCourseTree } from "./content-node-core";
 export async function getAdminCourseTree(courseId: string): Promise<AdminCourseTree> {
   const nodes = await prisma.contentNode.findMany({
     where: { courseId },
-    select: { id: true, parentId: true, order: true, title: true },
+    select: { id: true, parentId: true, order: true, title: true, bunnyVideoId: true, bunnyStatus: true },
     orderBy: { order: "asc" },
   });
 
@@ -27,7 +27,13 @@ export async function getAdminCourseTree(courseId: string): Promise<AdminCourseT
       order: section.order,
       lessons: nodes
         .filter((n) => n.parentId === section.id)
-        .map((lesson) => ({ id: lesson.id, title: lesson.title, order: lesson.order })),
+        .map((lesson) => ({
+          id: lesson.id,
+          title: lesson.title,
+          order: lesson.order,
+          bunnyVideoId: lesson.bunnyVideoId,
+          bunnyStatus: lesson.bunnyStatus,
+        })),
     }));
 
   return { sections };
