@@ -31,6 +31,16 @@ export const UNRECORDED_COURSE_SLUG = "e2e-unrecorded-course-slug";
 export const UNRECORDED_CHAPTER_ID = "e2e-unrecorded-chapter";
 export const UNRECORDED_LESSON_ID = "e2e-unrecorded-lesson";
 
+// T10 — three lessons carrying the outcomes an upload can leave behind
+// (finished / uploading / not-yet-started), for the admin editor + watch-gate
+// e2e fixture. See db-cli.ts's seed-video-course for the shape.
+export const VIDEO_COURSE_ID = "e2e-video-course";
+export const VIDEO_COURSE_SLUG = "e2e-video-course-slug";
+export const VIDEO_SECTION_ID = "e2e-video-section";
+export const VIDEO_LESSON_FINISHED_ID = "e2e-video-lesson-finished";
+export const VIDEO_LESSON_UPLOADING_ID = "e2e-video-lesson-uploading";
+export const VIDEO_LESSON_TITLE_ONLY_ID = "e2e-video-lesson-title-only";
+
 function run(...args: string[]): void {
   // shell: true needed on Windows where npx resolves to npx.cmd (a batch
   // file — Windows can't CreateProcess a .cmd directly without cmd.exe).
@@ -84,6 +94,21 @@ export function seedUnrecordedCourse(): void {
     UNRECORDED_COURSE_SLUG,
     UNRECORDED_CHAPTER_ID,
     UNRECORDED_LESSON_ID,
+  );
+}
+
+// Upsert a course with ONE section + THREE lessons covering the outcomes an
+// upload can leave behind: finished (playable), uploading (still gated
+// coming-soon per T6), and title-only (no video yet) — PR-3A/T10 fixture.
+export function seedVideoCourse(): void {
+  run(
+    "seed-video-course",
+    VIDEO_COURSE_ID,
+    VIDEO_COURSE_SLUG,
+    VIDEO_SECTION_ID,
+    VIDEO_LESSON_FINISHED_ID,
+    VIDEO_LESSON_UPLOADING_ID,
+    VIDEO_LESSON_TITLE_ONLY_ID,
   );
 }
 

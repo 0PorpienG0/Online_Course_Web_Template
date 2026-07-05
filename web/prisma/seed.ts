@@ -133,7 +133,7 @@ async function main() {
 
   await prisma.contentNode.upsert({
     where: { id: "seed-node-lesson-1" },
-    update: { bunnyVideoId: BUNNY_DEMO_VIDEO_ID },
+    update: { bunnyVideoId: BUNNY_DEMO_VIDEO_ID, bunnyStatus: "finished" },
     create: {
       id: "seed-node-lesson-1",
       courseId: course.id,
@@ -142,13 +142,14 @@ async function main() {
       title: "Lesson 1 — Intro (preview)",
       order: 0,
       bunnyVideoId: BUNNY_DEMO_VIDEO_ID,
+      bunnyStatus: "finished",
       isPreview: true,
     },
   });
 
   await prisma.contentNode.upsert({
     where: { id: "seed-node-lesson-2" },
-    update: { bunnyVideoId: BUNNY_DEMO_VIDEO_ID },
+    update: { bunnyVideoId: BUNNY_DEMO_VIDEO_ID, bunnyStatus: "finished" },
     create: {
       id: "seed-node-lesson-2",
       courseId: course.id,
@@ -157,6 +158,7 @@ async function main() {
       title: "Lesson 2 — Main",
       order: 1,
       bunnyVideoId: BUNNY_DEMO_VIDEO_ID,
+      bunnyStatus: "finished",
       isPreview: false,
     },
   });

@@ -28,6 +28,16 @@ import { PrismaClient } from "../src/generated/prisma/client";
 //                              title-only lesson (bunnyVideoId left null) —
 //                              PR2/T6 "watch page shows coming-soon, no
 //                              player" fixture.
+//   seed-video-course <courseId> <slug> <sectionId> <finishedLessonId>
+//                     <uploadingLessonId> <titleOnlyLessonId>
+//                              upsert a course with ONE section + THREE
+//                              lessons: one bunnyStatus:"finished" (playable),
+//                              one bunnyStatus:"uploading" (still gated
+//                              coming-soon per T6), and one title-only
+//                              (bunnyVideoId null) — PR-3A/T10 admin editor +
+//                              watch-gate e2e fixture. The real byte-upload
+//                              round trip needs live Bunny creds and is
+//                              covered by manual /verify, not this fixture.
 //   mkcourse <courseId> <slug> <title> <teacherEmail>
 //                              upsert a bare course (no content nodes) owned by
 //                              the given (already signed-up) teacher — T3
@@ -108,6 +118,98 @@ async function main() {
     });
     return;
   }
+  if (cmd === "seed-video-course") {
+    const golden = await prisma.course.findUnique({
+      where: { id: "seed-course" },
+      select: { teacherId: true },
+    });
+    if (!golden) {
+      throw new Error(
+        `${cmd}: base seed course "seed-course" not found — run the Prisma seed first`,
+      );
+    }
+
+    const [courseId, slug, sectionId, finishedLessonId, uploadingLessonId, titleOnlyLessonId] =
+      args;
+    await prisma.course.upsert({
+      where: { id: courseId },
+      update: { title: "E2E Video Course", slug },
+      create: {
+        id: courseId,
+        title: "E2E Video Course",
+        slug,
+        description: "Video upload-outcome fixture for e2e admin editor + watch-gate tests (T10).",
+        teacherId: golden.teacherId,
+        accessType: "lifetime",
+      },
+    });
+    await prisma.contentNode.upsert({
+      where: { id: sectionId },
+      update: { title: "Section 1" },
+      create: {
+        id: sectionId,
+        courseId,
+        type: "container",
+        title: "Section 1",
+        order: 0,
+      },
+    });
+    await prisma.contentNode.upsert({
+      where: { id: finishedLessonId },
+      update: {
+        title: "Finished Lesson",
+        parentId: sectionId,
+        bunnyVideoId: "e2e-video-finished",
+        bunnyStatus: "finished",
+        durationSeconds: 120,
+      },
+      create: {
+        id: finishedLessonId,
+        courseId,
+        parentId: sectionId,
+        type: "lesson",
+        title: "Finished Lesson",
+        order: 0,
+        bunnyVideoId: "e2e-video-finished",
+        bunnyStatus: "finished",
+        durationSeconds: 120,
+      },
+    });
+    await prisma.contentNode.upsert({
+      where: { id: uploadingLessonId },
+      update: {
+        title: "Uploading Lesson",
+        parentId: sectionId,
+        bunnyVideoId: "e2e-video-uploading",
+        bunnyStatus: "uploading",
+      },
+      create: {
+        id: uploadingLessonId,
+        courseId,
+        parentId: sectionId,
+        type: "lesson",
+        title: "Uploading Lesson",
+        order: 1,
+        bunnyVideoId: "e2e-video-uploading",
+        bunnyStatus: "uploading",
+      },
+    });
+    await prisma.contentNode.upsert({
+      where: { id: titleOnlyLessonId },
+      // bunnyVideoId/bunnyStatus deliberately left null on both create and
+      // update — the title-only "no video yet" branch.
+      update: { title: "Title Only Lesson", parentId: sectionId, bunnyVideoId: null, bunnyStatus: null },
+      create: {
+        id: titleOnlyLessonId,
+        courseId,
+        parentId: sectionId,
+        type: "lesson",
+        title: "Title Only Lesson",
+        order: 2,
+      },
+    });
+    return;
+  }
   if (cmd === "seed-solo-course" || cmd === "seed-chapterless-course") {
     // Reuse the existing golden course's teacher rather than assuming a fixed
     // admin id — decouples this fixture from exactly how the base seed was run.
@@ -148,7 +250,12 @@ async function main() {
       });
       await prisma.contentNode.upsert({
         where: { id: lessonId },
-        update: { title: "Only Lesson", parentId: chapterId },
+        update: {
+          title: "Only Lesson",
+          parentId: chapterId,
+          bunnyVideoId: "e2e-fixture-video",
+          bunnyStatus: "finished",
+        },
         create: {
           id: lessonId,
           courseId,
@@ -157,6 +264,7 @@ async function main() {
           title: "Only Lesson",
           order: 0,
           bunnyVideoId: "e2e-fixture-video",
+          bunnyStatus: "finished",
         },
       });
       return;
@@ -178,7 +286,12 @@ async function main() {
     });
     await prisma.contentNode.upsert({
       where: { id: lessonId },
-      update: { title: "Orphan Lesson", parentId: null },
+      update: {
+        title: "Orphan Lesson",
+        parentId: null,
+        bunnyVideoId: "e2e-fixture-video",
+        bunnyStatus: "finished",
+      },
       create: {
         id: lessonId,
         courseId,
@@ -187,6 +300,7 @@ async function main() {
         title: "Orphan Lesson",
         order: 0,
         bunnyVideoId: "e2e-fixture-video",
+        bunnyStatus: "finished",
       },
     });
     return;
