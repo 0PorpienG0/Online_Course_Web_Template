@@ -66,6 +66,7 @@ export default async function WatchPage({
       type: true,
       courseId: true,
       bunnyVideoId: true, // T6 — null = title-only lesson, no video recorded yet
+      bunnyStatus: true, // PR-3A — playability gates on === 'finished'
       course: { select: { title: true, slug: true } },
       chapters: {
         orderBy: { startSeconds: "asc" },
@@ -110,7 +111,12 @@ export default async function WatchPage({
   // video that doesn't exist. Order matters: this check runs AFTER the
   // enrollment gate above, so a non-enrolled viewer still sees NoAccessCard
   // first, never this message.
-  if (deriveWatchRender({ bunnyVideoId: lesson.bunnyVideoId }) === "coming_soon") {
+  if (
+    deriveWatchRender({
+      bunnyVideoId: lesson.bunnyVideoId,
+      bunnyStatus: lesson.bunnyStatus,
+    }) === "coming_soon"
+  ) {
     return (
       <WatchShell>
         <div className="mx-auto max-w-md">

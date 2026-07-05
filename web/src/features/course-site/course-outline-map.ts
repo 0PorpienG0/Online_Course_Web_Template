@@ -19,6 +19,7 @@ export interface OutlineNodeRow {
   durationSeconds: number | null;
   isPreview: boolean;
   bunnyVideoId: string | null; // T6 — null = title-only lesson, no video yet
+  bunnyStatus: string | null; // PR-3A — playability gates on === 'finished'
   lessonProgress: {
     positionSeconds: number;
     completedAt: Date | null;
@@ -43,7 +44,7 @@ function toOutlineLesson(row: OutlineNodeRow): OutlineLesson {
     order: row.order,
     durationSeconds: row.durationSeconds,
     isPreview: row.isPreview,
-    hasVideo: hasRecordedVideo(row.bunnyVideoId),
+    hasVideo: hasRecordedVideo(row.bunnyVideoId, row.bunnyStatus),
     progress: progressRow
       ? {
           positionSeconds: progressRow.positionSeconds,
