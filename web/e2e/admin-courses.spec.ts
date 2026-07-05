@@ -145,3 +145,30 @@ test("admin sees courses from every teacher in the courses list", async () => {
   await expect(page.getByRole("link", { name: COURSE_X_TITLE })).toBeVisible();
   await expect(page.getByRole("link", { name: NEW_COURSE_TITLE })).toBeVisible();
 });
+
+// T4 — type-to-confirm delete. Still on the admin session from the previous
+// test: admin owns NEW_COURSE_TITLE (assigned to themself in the "creates a
+// course" test above), so this exercises the owner-delete path, not the
+// non-owner-refusal path (that's proven at the core-test level in
+// delete-course-core.test.ts).
+test("admin deletes the course via type-to-confirm; wrong title keeps the button disabled", async () => {
+  expect(createdCourseId).toBeTruthy();
+  await page.goto(`/admin/courses/${createdCourseId}`);
+
+  const deleteButton = page.getByRole("button", { name: /Delete course/ });
+  await expect(deleteButton).toBeDisabled();
+
+  await page.getByLabel(/Type .* to confirm/).fill("Not The Right Title");
+  await expect(deleteButton).toBeDisabled();
+
+  await page.getByLabel(/Type .* to confirm/).fill(NEW_COURSE_TITLE);
+  await expect(deleteButton).toBeEnabled();
+  await deleteButton.click();
+
+  await expect(page).toHaveURL(/\/admin\/courses$/);
+  await expect(page.getByRole("link", { name: NEW_COURSE_TITLE })).toHaveCount(0);
+
+  // Deleted for real — this test's own afterAll removeCourse(createdCourseId)
+  // call becomes a harmless no-op.
+  createdCourseId = null;
+});

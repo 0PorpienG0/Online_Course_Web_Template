@@ -4,8 +4,8 @@
 // updateCourseAction: the real authorization boundary lives in
 // update-course-core.ts (admin any course, teacher only owned) — this is
 // only the surface. Prefilled from the CourseRow the server page already
-// fetched. A delete section belongs here too (T4) — left as a clear spot
-// below the save button, not built yet.
+// fetched. The delete section (T4) is a sibling component,
+// CourseDeleteSection, rendered by the editor page below this form.
 
 import { useState } from "react";
 
@@ -187,8 +187,6 @@ export function CourseEditorForm({ course }: { course: CourseRow }) {
           Saved.
         </p>
       )}
-
-      {/* T4: delete-course (type-to-confirm) goes here. Not built yet. */}
     </div>
   );
 }

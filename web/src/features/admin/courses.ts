@@ -22,6 +22,7 @@ import { sessionGuard } from "@/features/auth/session-guard.server";
 import { roleStore, courseStore } from "./stores";
 import { createCourse, type CreateCourseResult } from "./create-course-core";
 import { updateCourse, type UpdateCourseResult } from "./update-course-core";
+import { deleteCourse, type DeleteCourseResult } from "./delete-course-core";
 import type { CourseAccessType, CourseMetaPatch } from "./types";
 
 /**
@@ -76,6 +77,32 @@ export async function updateCourseAction(input: {
       actorUserId: guard.user.id,
       courseId: input.courseId,
       patch: input.patch,
+    },
+  );
+}
+
+/**
+ * Admin-direct course delete (type-to-confirm). `ownsCourse` is resolved
+ * inside delete-course-core from the target course's own teacherId — never
+ * trusted from the client. The confirmation-title check runs AFTER
+ * authorization inside delete-course-core, so an unauthorized caller can
+ * never use this action to probe another course's exact title.
+ */
+export async function deleteCourseAction(input: {
+  courseId: string;
+  confirmationTitle: string;
+}): Promise<DeleteCourseResult> {
+  const guard = await sessionGuard();
+  if (!guard.ok) {
+    return { ok: false, reason: "unauthorized" };
+  }
+
+  return deleteCourse(
+    { roleStore, courseWriteStore: courseStore },
+    {
+      actorUserId: guard.user.id,
+      courseId: input.courseId,
+      confirmationTitle: input.confirmationTitle,
     },
   );
 }
