@@ -300,6 +300,7 @@ export interface AdminLessonRow {
   order: number;
   bunnyVideoId: string | null;
   bunnyStatus: string | null;
+  durationSeconds: number | null;
 }
 
 export interface AdminSectionRow {

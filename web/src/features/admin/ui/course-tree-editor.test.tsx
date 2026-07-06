@@ -91,8 +91,8 @@ const TWO_SECTION_TREE: AdminCourseTree = {
       title: "Section One",
       order: 1,
       lessons: [
-        { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId: null, bunnyStatus: null },
-        { id: "les-2", title: "Lesson B", order: 2, bunnyVideoId: null, bunnyStatus: null },
+        { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId: null, bunnyStatus: null, durationSeconds: null },
+        { id: "les-2", title: "Lesson B", order: 2, bunnyVideoId: null, bunnyStatus: null, durationSeconds: null },
       ],
     },
     {
@@ -565,8 +565,8 @@ describe("CourseTreeEditor", () => {
             title: "Section One",
             order: 1,
             lessons: [
-              { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId: "g", bunnyStatus: "finished" },
-              { id: "les-2", title: "Lesson B", order: 2, bunnyVideoId: "g2", bunnyStatus: "uploading" },
+              { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId: "g", bunnyStatus: "finished", durationSeconds: null },
+              { id: "les-2", title: "Lesson B", order: 2, bunnyVideoId: "g2", bunnyStatus: "uploading", durationSeconds: null },
             ],
           },
         ],
@@ -577,6 +577,63 @@ describe("CourseTreeEditor", () => {
       expect(screen.getByText(/processing…/i)).toBeInTheDocument();
       expect(screen.queryByLabelText(/upload video for lesson a/i)).not.toBeInTheDocument();
       expect(screen.queryByLabelText(/upload video for lesson b/i)).not.toBeInTheDocument();
+    });
+  });
+
+  // T5 (PR-3B) — the admin lesson row shows the video's duration (formatted
+  // via the shared player/outline-core formatLessonDuration, same formatter
+  // the student side already uses) when known, and nothing extra when it
+  // isn't (no video yet, or a video whose duration hasn't been recorded).
+  describe("lesson duration display (T5, PR-3B)", () => {
+    it("shows the formatted duration for a lesson with a known durationSeconds", () => {
+      const tree: AdminCourseTree = {
+        sections: [
+          {
+            id: "sec-1",
+            title: "Section One",
+            order: 1,
+            lessons: [
+              {
+                id: "les-1",
+                title: "Lesson A",
+                order: 1,
+                bunnyVideoId: "g",
+                bunnyStatus: "finished",
+                durationSeconds: 125,
+              },
+            ],
+          },
+        ],
+      };
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} />);
+
+      // 125s -> Math.round(125/60) = 2 -> "2 min" (formatLessonDuration).
+      expect(screen.getByText("2 min")).toBeInTheDocument();
+    });
+
+    it("shows no duration label for a lesson with durationSeconds: null", () => {
+      const tree: AdminCourseTree = {
+        sections: [
+          {
+            id: "sec-1",
+            title: "Section One",
+            order: 1,
+            lessons: [
+              {
+                id: "les-1",
+                title: "Lesson A",
+                order: 1,
+                bunnyVideoId: null,
+                bunnyStatus: null,
+                durationSeconds: null,
+              },
+            ],
+          },
+        ],
+      };
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} />);
+
+      expect(screen.queryByText(/min/i)).not.toBeInTheDocument();
     });
   });
 
@@ -595,7 +652,14 @@ describe("CourseTreeEditor", () => {
             title: "Section One",
             order: 1,
             lessons: [
-              { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId: "guid-1", bunnyStatus },
+              {
+                id: "les-1",
+                title: "Lesson A",
+                order: 1,
+                bunnyVideoId: "guid-1",
+                bunnyStatus,
+                durationSeconds: null,
+              },
             ],
           },
         ],
@@ -656,7 +720,16 @@ describe("CourseTreeEditor", () => {
             id: "sec-1",
             title: "Section One",
             order: 1,
-            lessons: [{ id: "les-1", title: "Lesson A", order: 1, bunnyVideoId, bunnyStatus }],
+            lessons: [
+              {
+                id: "les-1",
+                title: "Lesson A",
+                order: 1,
+                bunnyVideoId,
+                bunnyStatus,
+                durationSeconds: null,
+              },
+            ],
           },
         ],
       };

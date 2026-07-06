@@ -33,6 +33,7 @@ import {
 } from "@/features/admin/content-nodes";
 import { createVideoAction, refreshStatusAction } from "@/features/admin/content-video";
 import type { AdminCourseTree, AdminLessonRow } from "@/features/admin/content-node-core";
+import { formatLessonDuration } from "@/features/player/outline-core";
 import { authzReasonCopy } from "./authz-reason-copy";
 
 const REASON_COPY: Record<string, string> = {
@@ -152,7 +153,14 @@ function patchAddLesson(
         ...section,
         lessons: [
           ...section.lessons,
-          { id: tempId, title, order: nextOrder, bunnyVideoId: null, bunnyStatus: null },
+          {
+            id: tempId,
+            title,
+            order: nextOrder,
+            bunnyVideoId: null,
+            bunnyStatus: null,
+            durationSeconds: null,
+          },
         ],
       };
     }),
@@ -734,7 +742,14 @@ export function CourseTreeEditor({
                           </form>
                         ) : (
                           <>
-                            <span className="text-sm">{lesson.title}</span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm">{lesson.title}</span>
+                              {formatLessonDuration(lesson.durationSeconds) && (
+                                <span className="text-xs text-muted-foreground">
+                                  {formatLessonDuration(lesson.durationSeconds)}
+                                </span>
+                              )}
+                            </div>
                             <div className="flex items-center gap-1">
                               <Button
                                 type="button"

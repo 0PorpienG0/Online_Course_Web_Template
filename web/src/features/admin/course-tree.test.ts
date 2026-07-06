@@ -24,6 +24,7 @@ type MockNode = {
   title: string;
   bunnyVideoId: string | null;
   bunnyStatus: string | null;
+  durationSeconds?: number | null;
 };
 
 function mockFindMany(nodes: MockNode[]) {
@@ -152,6 +153,35 @@ describe("getAdminCourseTree — T9 reconcile", () => {
     expect(getVideoStatus).toHaveBeenCalledTimes(2);
     const calledGuids = (getVideoStatus as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0]).sort();
     expect(calledGuids).toEqual(["g-processing", "g-uploading"]);
+  });
+
+  it("T5-ui: threads durationSeconds from the fetched row into the mapped lesson", async () => {
+    mockFindMany([
+      { id: "sec-1", parentId: null, order: 0, title: "Section 1", bunnyVideoId: null, bunnyStatus: null },
+      {
+        id: "l-1",
+        parentId: "sec-1",
+        order: 0,
+        title: "Lesson 1",
+        bunnyVideoId: "g1",
+        bunnyStatus: "finished",
+        durationSeconds: 123,
+      },
+      {
+        id: "l-2",
+        parentId: "sec-1",
+        order: 1,
+        title: "Lesson 2",
+        bunnyVideoId: null,
+        bunnyStatus: null,
+        durationSeconds: null,
+      },
+    ]);
+
+    const tree = await getAdminCourseTree("course-1");
+
+    expect(tree.sections[0].lessons[0].durationSeconds).toBe(123);
+    expect(tree.sections[0].lessons[1].durationSeconds).toBe(null);
   });
 
   it("structural: sections and lessons nest and stay ordered ascending (pre-T9 behavior)", async () => {
