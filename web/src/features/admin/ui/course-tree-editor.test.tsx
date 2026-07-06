@@ -72,7 +72,7 @@ import {
 } from "@/features/admin/content-nodes";
 import { createVideoAction, refreshStatusAction } from "@/features/admin/content-video";
 import { CourseTreeEditor } from "./course-tree-editor";
-import type { AdminCourseTree } from "@/features/admin/content-node-core";
+import type { AdminCourseTree, NodeMutationResult } from "@/features/admin/content-node-core";
 
 const mockCreateSection = vi.mocked(createSectionAction);
 const mockCreateLesson = vi.mocked(createLessonAction);
@@ -105,6 +105,16 @@ const TWO_SECTION_TREE: AdminCourseTree = {
 };
 
 const EMPTY_TREE: AdminCourseTree = { sections: [] };
+
+// T4 — three top-level sections so a rapid ↓↓ on the first section has room
+// to move twice (index 0 → 1 → 2) without hitting a boundary mid-sequence.
+const THREE_SECTION_TREE: AdminCourseTree = {
+  sections: [
+    { id: "sec-1", title: "Section One", order: 1, lessons: [] },
+    { id: "sec-2", title: "Section Two", order: 2, lessons: [] },
+    { id: "sec-3", title: "Section Three", order: 3, lessons: [] },
+  ],
+};
 
 function makeFile(name = "clip.mp4") {
   return new File(["fake-bytes"], name, { type: "video/mp4" });
@@ -144,7 +154,7 @@ describe("CourseTreeEditor", () => {
     expect(screen.getByText(/no sections yet/i)).toBeInTheDocument();
   });
 
-  it("adds a section with the right args and refreshes on success", async () => {
+  it("optimistically adds a section with the right args and does not refresh on success", async () => {
     mockCreateSection.mockResolvedValue({ ok: true, nodeId: "new-sec" });
     render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} />);
 
@@ -156,10 +166,13 @@ describe("CourseTreeEditor", () => {
     await waitFor(() =>
       expect(mockCreateSection).toHaveBeenCalledWith({ courseId: COURSE_ID, title: "Intro" }),
     );
-    await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Intro" })).toBeInTheDocument(),
+    );
+    expect(mockRouterRefresh).not.toHaveBeenCalled();
   });
 
-  it("adds a lesson under the right section and refreshes on success", async () => {
+  it("optimistically adds a lesson under the right section and does not refresh on success", async () => {
     mockCreateLesson.mockResolvedValue({ ok: true, nodeId: "new-les" });
     render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
 
@@ -172,10 +185,57 @@ describe("CourseTreeEditor", () => {
     await waitFor(() =>
       expect(mockCreateLesson).toHaveBeenCalledWith({ sectionId: "sec-1", title: "Lesson C" }),
     );
-    await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText("Lesson C")).toBeInTheDocument());
+    expect(mockRouterRefresh).not.toHaveBeenCalled();
   });
 
-  it("renames a node via the inline form", async () => {
+  it("shows the new section optimistically and disables it until the create reconciles", async () => {
+    let resolveCreate!: (value: { ok: true; nodeId: string }) => void;
+    mockCreateSection.mockReturnValue(
+      new Promise((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} />);
+
+    fireEvent.change(screen.getByLabelText(/new section title/i), {
+      target: { value: "Intro" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /add section/i }));
+
+    await waitFor(() => expect(mockCreateSection).toHaveBeenCalled());
+
+    // Optimistic: the row is already visible, but pending on its temp id
+    // until reconciled — its own Rename control stays disabled.
+    expect(screen.getByRole("heading", { name: "Intro" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /rename section intro/i })).toBeDisabled();
+
+    await act(async () => {
+      resolveCreate({ ok: true, nodeId: "sec-new" });
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /rename section intro/i })).toBeEnabled(),
+    );
+  });
+
+  it("removes the optimistic section and refreshes when create is refused", async () => {
+    mockCreateSection.mockResolvedValue({ ok: false, reason: "not_owner" });
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} />);
+
+    fireEvent.change(screen.getByLabelText(/new section title/i), {
+      target: { value: "Intro" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /add section/i }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(screen.queryByText("Intro")).not.toBeInTheDocument();
+    // The typed title is restored to the input so a failed add isn't retyped.
+    expect(screen.getByLabelText(/new section title/i)).toHaveValue("Intro");
+    expect(mockRouterRefresh).toHaveBeenCalled();
+  });
+
+  it("renames a node via the inline form (optimistic — no refresh)", async () => {
     mockRename.mockResolvedValue({ ok: true });
     render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
 
@@ -187,10 +247,60 @@ describe("CourseTreeEditor", () => {
     await waitFor(() =>
       expect(mockRename).toHaveBeenCalledWith({ nodeId: "sec-1", title: "Section One Renamed" }),
     );
-    await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Section One Renamed" })).toBeInTheDocument(),
+    );
+    expect(mockRouterRefresh).not.toHaveBeenCalled();
   });
 
-  it("deletes a node only after the confirm click", async () => {
+  it("reverts the title and refreshes when rename is refused", async () => {
+    mockRename.mockResolvedValue({ ok: false, reason: "not_owner" });
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /rename section section one/i }));
+    const input = screen.getByLabelText(/rename section section one/i);
+    fireEvent.change(input, { target: { value: "Section One Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent(/courses you teach/i);
+    expect(mockRouterRefresh).toHaveBeenCalled();
+
+    // The inline edit form stays open on error (onOk, which would close it,
+    // never fires); closing it reveals the underlying tree, which reverted.
+    fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+    expect(screen.getByRole("heading", { name: "Section One" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Section One Renamed" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a different node's rename button enabled while one rename is in flight", async () => {
+    let resolveRename!: (value: { ok: true }) => void;
+    mockRename.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRename = resolve;
+      }),
+    );
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /rename section section one/i }));
+    const input = screen.getByLabelText(/rename section section one/i);
+    fireEvent.change(input, { target: { value: "Section One Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+
+    await waitFor(() => expect(mockRename).toHaveBeenCalled());
+
+    // A different node's rename button (section two) stays enabled while
+    // section one's rename is in flight — pending is per-node, not global.
+    expect(
+      screen.getByRole("button", { name: /rename section section two/i }),
+    ).toBeEnabled();
+
+    await act(async () => {
+      resolveRename({ ok: true });
+    });
+  });
+
+  it("deletes a node only after the confirm click (optimistic — no refresh)", async () => {
     mockDelete.mockResolvedValue({ ok: true });
     render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
 
@@ -200,7 +310,20 @@ describe("CourseTreeEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: /confirm delete/i }));
 
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith({ nodeId: "les-1" }));
-    await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Lesson A")).not.toBeInTheDocument());
+    expect(mockRouterRefresh).not.toHaveBeenCalled();
+  });
+
+  it("reverts a delete and refreshes when the delete action is refused", async () => {
+    mockDelete.mockResolvedValue({ ok: false, reason: "not_owner" });
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /delete lesson lesson a/i }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm delete/i }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(screen.getByText("Lesson A")).toBeInTheDocument();
+    expect(mockRouterRefresh).toHaveBeenCalled();
   });
 
   it("cancels a pending delete confirm without calling the action", () => {
@@ -213,7 +336,13 @@ describe("CourseTreeEditor", () => {
     expect(screen.queryByRole("button", { name: /confirm delete/i })).not.toBeInTheDocument();
   });
 
-  it("reorders a node with the correct direction", async () => {
+  // Reads the top-level section titles in DOM order (h3 = section heading;
+  // h2 is the "Course content" title, so level 3 isolates sections).
+  function sectionOrder(): string[] {
+    return screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent ?? "");
+  }
+
+  it("reorders a node optimistically with the correct direction (no refresh)", async () => {
     mockReorder.mockResolvedValue({ ok: true });
     render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
 
@@ -222,7 +351,64 @@ describe("CourseTreeEditor", () => {
     await waitFor(() =>
       expect(mockReorder).toHaveBeenCalledWith({ nodeId: "les-2", direction: "up" }),
     );
-    await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalled());
+    // Success keeps the optimistic order — it does NOT pay a second round-trip.
+    expect(mockRouterRefresh).not.toHaveBeenCalled();
+  });
+
+  it("drains rapid reorders one at a time, in order", async () => {
+    // Deferred mock: resolve each reorder call by hand so we can prove the
+    // 2nd write never fires before the 1st resolves.
+    const deferreds: Array<(v: { ok: true }) => void> = [];
+    mockReorder.mockImplementation(
+      () => new Promise<{ ok: true }>((resolve) => deferreds.push(resolve)),
+    );
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={THREE_SECTION_TREE} />);
+
+    // Two rapid ↓ on Section One (index 0 → 1 → 2), both before any resolve.
+    fireEvent.click(screen.getByRole("button", { name: /move section section one down/i }));
+    fireEvent.click(screen.getByRole("button", { name: /move section section one down/i }));
+
+    // Optimistic: both swaps already applied to the mirror.
+    expect(sectionOrder()).toEqual(["Section Two", "Section Three", "Section One"]);
+    // But only the FIRST write has fired — the 2nd is queued behind it.
+    expect(mockReorder).toHaveBeenCalledTimes(1);
+    expect(mockReorder).toHaveBeenNthCalledWith(1, { nodeId: "sec-1", direction: "down" });
+
+    // Resolve the 1st write → the 2nd now fires.
+    await act(async () => {
+      deferreds[0]({ ok: true });
+    });
+    expect(mockReorder).toHaveBeenCalledTimes(2);
+    expect(mockReorder).toHaveBeenNthCalledWith(2, { nodeId: "sec-1", direction: "down" });
+
+    await act(async () => {
+      deferreds[1]({ ok: true });
+    });
+    expect(mockRouterRefresh).not.toHaveBeenCalled();
+  });
+
+  it("halts the queue and reverts to server order when a mid-queue reorder is refused", async () => {
+    const deferreds: Array<(v: NodeMutationResult) => void> = [];
+    mockReorder.mockImplementation(
+      () => new Promise<NodeMutationResult>((resolve) => deferreds.push(resolve)),
+    );
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={THREE_SECTION_TREE} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /move section section one down/i }));
+    fireEvent.click(screen.getByRole("button", { name: /move section section one down/i }));
+
+    expect(mockReorder).toHaveBeenCalledTimes(1);
+
+    // The 1st write is refused → the queue halts (2nd never fires), the mirror
+    // reverts to the original server order, and a refresh reconciles truth.
+    await act(async () => {
+      deferreds[0]({ ok: false, reason: "not_owner" });
+    });
+
+    expect(mockReorder).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(/courses you teach/i);
+    expect(sectionOrder()).toEqual(["Section One", "Section Two", "Section Three"]);
+    expect(mockRouterRefresh).toHaveBeenCalled();
   });
 
   it("disables up on the first sibling and down on the last sibling", () => {
@@ -249,7 +435,9 @@ describe("CourseTreeEditor", () => {
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     expect(screen.getByRole("alert")).toHaveTextContent(/courses you teach/i);
-    expect(mockRouterRefresh).not.toHaveBeenCalled();
+    // The optimistic row is reverted and, per D2, a refresh resyncs the
+    // mirror from the server.
+    expect(mockRouterRefresh).toHaveBeenCalled();
   });
 
   it("surfaces a fallback error when an action throws (does not hang pending)", async () => {
@@ -263,8 +451,15 @@ describe("CourseTreeEditor", () => {
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     expect(screen.getByRole("alert")).toHaveTextContent(/something went wrong/i);
+    expect(screen.queryByText("Intro")).not.toBeInTheDocument();
+
+    // Not stuck pending forever: the draft was cleared optimistically on
+    // submit, so typing a fresh title re-enables the button.
+    fireEvent.change(screen.getByLabelText(/new section title/i), {
+      target: { value: "Retry" },
+    });
     expect(screen.getByRole("button", { name: /add section/i })).toBeEnabled();
-    expect(mockRouterRefresh).not.toHaveBeenCalled();
+    expect(mockRouterRefresh).toHaveBeenCalled();
   });
 
   it("keeps the delete confirm open when the delete action throws", async () => {

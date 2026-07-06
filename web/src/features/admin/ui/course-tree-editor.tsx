@@ -12,11 +12,13 @@
 //
 // Delete uses a light inline confirm (D13: sections/lessons delete freely —
 // this is NOT the heavy type-to-confirm reserved for whole-course delete in
-// course-delete-section.tsx). Only one action runs at a time (`pending`) —
-// simpler than per-node busy tracking, and fine for a low-frequency admin
-// authoring surface.
+// course-delete-section.tsx). T1 — busy-tracking is per-node (`pendingNodes`),
+// keyed by node id (plus sentinel keys for the add-section/add-lesson forms,
+// which aren't tied to an existing node id) — see the state declarations
+// below. This is optimistic-UI groundwork (later slices); behavior here is
+// otherwise unchanged from the original single-flag `pending` model.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import * as tus from "tus-js-client";
 
@@ -44,11 +46,11 @@ const REASON_COPY: Record<string, string> = {
   bunny_error: "Couldn't reach the video service. Try again.",
 };
 
-// T8 — per-lesson upload progress. Deliberately SEPARATE from the global
-// `pending` boolean above: a multi-minute TUS upload for one lesson must
-// never disable the rest of the tree (other lessons, other sections, the
-// add-section form). Keyed by lesson id; a lesson with no entry has no
-// in-flight upload this session.
+// T8 — per-lesson upload progress. Deliberately SEPARATE from `pendingNodes`
+// below: a multi-minute TUS upload for one lesson must never disable the
+// rest of the tree (other lessons, other sections, the add-section form).
+// Keyed by lesson id; a lesson with no entry has no in-flight upload this
+// session.
 type LessonUpload =
   | { phase: "creating"; progress: number }
   | { phase: "uploading"; progress: number }
@@ -70,57 +72,274 @@ interface EditTarget {
   title: string;
 }
 
+// T1 — sentinel pending-map keys for forms not tied to an existing node id.
+// Chosen so they cannot collide with real node ids (which come from the DB).
+const ADD_SECTION_PENDING_KEY = "__addSection__";
+
+// T3 — temp-id generator for optimistic create. A module-level counter
+// (rather than crypto.randomUUID) keeps this deterministic and dependency-
+// free across every runtime (browser, jsdom tests, edge). The `__tmp_`
+// prefix can't collide with real DB ids or ADD_SECTION_PENDING_KEY.
+let tempIdCounter = 0;
+function nextTempId(): string {
+  tempIdCounter += 1;
+  return `__tmp_${tempIdCounter}`;
+}
+
+// T2 — D4: pure optimistic-patch helpers. A node id may be either a section
+// or a lesson nested inside a section, so both patches search both levels.
+// Immutable throughout (map/filter) — never mutate `t` or its nested arrays.
+function patchRenameTitle(
+  t: AdminCourseTree,
+  nodeId: string,
+  title: string,
+): AdminCourseTree {
+  return {
+    sections: t.sections.map((section) =>
+      section.id === nodeId
+        ? { ...section, title }
+        : {
+            ...section,
+            lessons: section.lessons.map((lesson) =>
+              lesson.id === nodeId ? { ...lesson, title } : lesson,
+            ),
+          },
+    ),
+  };
+}
+
+function patchRemoveNode(t: AdminCourseTree, nodeId: string): AdminCourseTree {
+  return {
+    sections: t.sections
+      .filter((section) => section.id !== nodeId)
+      .map((section) => ({
+        ...section,
+        lessons: section.lessons.filter((lesson) => lesson.id !== nodeId),
+      })),
+  };
+}
+
+// T3 — D3: optimistic-create patch helpers. New rows are inserted with a
+// temp id up front (see nextTempId above); the caller marks that id pending
+// in `pendingNodes` in the same tick, so no action can ever fire against a
+// temp id before it's reconciled to (or reverted from) a real one.
+function patchAddSection(
+  t: AdminCourseTree,
+  tempId: string,
+  title: string,
+): AdminCourseTree {
+  const nextOrder =
+    t.sections.length > 0 ? Math.max(...t.sections.map((s) => s.order)) + 1 : 1;
+  return {
+    sections: [...t.sections, { id: tempId, title, order: nextOrder, lessons: [] }],
+  };
+}
+
+function patchAddLesson(
+  t: AdminCourseTree,
+  sectionId: string,
+  tempId: string,
+  title: string,
+): AdminCourseTree {
+  return {
+    sections: t.sections.map((section) => {
+      if (section.id !== sectionId) return section;
+      const nextOrder =
+        section.lessons.length > 0
+          ? Math.max(...section.lessons.map((l) => l.order)) + 1
+          : 1;
+      return {
+        ...section,
+        lessons: [
+          ...section.lessons,
+          { id: tempId, title, order: nextOrder, bunnyVideoId: null, bunnyStatus: null },
+        ],
+      };
+    }),
+  };
+}
+
+// T3 — D3: swap a temp id for the real server-assigned id once create
+// resolves. Searches sections AND lessons, since a temp id may be either.
+function patchReconcileId(
+  t: AdminCourseTree,
+  tempId: string,
+  realId: string,
+): AdminCourseTree {
+  return {
+    sections: t.sections.map((section) =>
+      section.id === tempId
+        ? { ...section, id: realId }
+        : {
+            ...section,
+            lessons: section.lessons.map((lesson) =>
+              lesson.id === tempId ? { ...lesson, id: realId } : lesson,
+            ),
+          },
+    ),
+  };
+}
+
+// T4 — optimistic reorder swap. Moves `nodeId` one slot in `direction`
+// within its OWN sibling array (sections at top level, lessons inside their
+// section). Position-only: it swaps array slots and does NOT renumber the
+// `order` fields — the server owns order via swap-only semantics, and the
+// mirror only needs the right visual position. Boundary (already first/last)
+// returns `t` unchanged. Immutable throughout.
+function swapInArray<T>(arr: T[], i: number, direction: "up" | "down"): T[] | null {
+  const j = direction === "up" ? i - 1 : i + 1;
+  if (j < 0 || j >= arr.length) return null;
+  const next = [...arr];
+  [next[i], next[j]] = [next[j], next[i]];
+  return next;
+}
+
+function patchSwapNode(
+  t: AdminCourseTree,
+  nodeId: string,
+  direction: "up" | "down",
+): AdminCourseTree {
+  const sectionIndex = t.sections.findIndex((s) => s.id === nodeId);
+  if (sectionIndex !== -1) {
+    const swapped = swapInArray(t.sections, sectionIndex, direction);
+    return swapped ? { sections: swapped } : t;
+  }
+  return {
+    sections: t.sections.map((section) => {
+      const lessonIndex = section.lessons.findIndex((l) => l.id === nodeId);
+      if (lessonIndex === -1) return section;
+      const swapped = swapInArray(section.lessons, lessonIndex, direction);
+      return swapped ? { ...section, lessons: swapped } : section;
+    }),
+  };
+}
+
 export function CourseTreeEditor({
   courseId,
-  tree,
+  tree: treeProp,
 }: {
   courseId: string;
   tree: AdminCourseTree;
 }) {
   const router = useRouter();
+  // T1 — local tree mirror. Local state is now authoritative (D1 groundwork
+  // for optimistic UI in a later slice); deliberately `useState`, not
+  // `useOptimistic`. Behavior is unchanged in this slice — nothing besides
+  // the initial value writes to `tree` yet.
+  const [tree, setTree] = useState(treeProp);
+  // T2 — D2: resync the mirror whenever the server prop changes identity.
+  // Prop identity only changes after a `router.refresh()` re-fetches the
+  // page (the error/catch paths below, and the still-refresh-based
+  // create/upload paths). Normal optimistic edits never refresh, so they
+  // never hit this. Set-state-during-render is the documented React
+  // pattern for "adjust state when a prop changes" — deliberately not a
+  // useEffect, which would flash the stale mirror for a frame first.
+  const [serverTree, setServerTree] = useState(treeProp);
+  if (serverTree !== treeProp) {
+    setServerTree(treeProp);
+    setTree(treeProp);
+  }
   const [newSectionTitle, setNewSectionTitle] = useState("");
   const [lessonDrafts, setLessonDrafts] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+  // T1 — per-node pending map, replacing the old single global `pending`
+  // boolean. Keyed by node id for existing sections/lessons; the
+  // add-section form and each section's add-lesson form aren't tied to an
+  // existing node id, so they use dedicated sentinel keys (see
+  // ADD_SECTION_PENDING_KEY / the sectionId itself for add-lesson).
+  const [pendingNodes, setPendingNodes] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const [uploads, setUploads] = useState<Record<string, LessonUpload>>({});
+  // T4 — serialized reorder write-queue. Refs (not state) so the drain loop
+  // reads/writes them synchronously and free of stale closures, and so a
+  // re-render never resets an in-flight queue. Each ↑/↓ swaps the mirror
+  // instantly and enqueues one reorder write; the queue drains ONE AT A TIME
+  // (never fire the next reorderNodeAction until the previous resolves) so
+  // overlapping writes can't read stale DB order and corrupt the swap.
+  const reorderQueue = useRef<Array<{ nodeId: string; direction: "up" | "down" }>>([]);
+  const reorderDraining = useRef(false);
+  // Server order captured at the start of a drain batch; a mid-queue failure
+  // reverts the mirror to it, then refreshes to reconcile with real truth.
+  const reorderRevertSnapshot = useRef<AdminCourseTree | null>(null);
 
+  function setPendingNode(id: string) {
+    setPendingNodes((prev) => ({ ...prev, [id]: true }));
+  }
+
+  function clearPendingNode(id: string) {
+    setPendingNodes((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }
+
+  // T3 — D3: optimistic create. Insert a temp-id row into the mirror
+  // immediately (and clear the draft), mark it pending so its own controls
+  // stay disabled, then fire the action in the background. Success
+  // reconciles the temp id to the real one in place (no refresh — the
+  // mirror IS the new truth, same idiom as runMutation). Failure/throw
+  // reverts by removing the temp row, restores the typed title to the draft
+  // (so a refused add isn't retyped), and refreshes (D2 resync reseeds from
+  // the server), mirroring rename/delete's error path.
   async function handleAddSection(e: React.FormEvent) {
     e.preventDefault();
-    setPending(true);
+    const title = newSectionTitle;
+    const tempId = nextTempId();
     setError(null);
+    setNewSectionTitle("");
+    setTree((t) => patchAddSection(t, tempId, title));
+    setPendingNode(ADD_SECTION_PENDING_KEY);
+    setPendingNode(tempId);
     try {
-      const res = await createSectionAction({ courseId, title: newSectionTitle });
+      const res = await createSectionAction({ courseId, title });
       if (res.ok) {
-        setNewSectionTitle("");
-        router.refresh();
+        setTree((t) => patchReconcileId(t, tempId, res.nodeId));
       } else {
+        setTree((t) => patchRemoveNode(t, tempId));
+        setNewSectionTitle(title);
         setError(reasonText(res.reason));
+        router.refresh();
       }
     } catch {
+      setTree((t) => patchRemoveNode(t, tempId));
+      setNewSectionTitle(title);
       setError("Something went wrong. Refresh and try again.");
+      router.refresh();
     } finally {
-      setPending(false);
+      clearPendingNode(ADD_SECTION_PENDING_KEY);
+      clearPendingNode(tempId);
     }
   }
 
   async function handleAddLesson(e: React.FormEvent, sectionId: string) {
     e.preventDefault();
-    setPending(true);
+    const title = lessonDrafts[sectionId] ?? "";
+    const tempId = nextTempId();
     setError(null);
+    setLessonDrafts((prev) => ({ ...prev, [sectionId]: "" }));
+    setTree((t) => patchAddLesson(t, sectionId, tempId, title));
+    setPendingNode(sectionId);
+    setPendingNode(tempId);
     try {
-      const res = await createLessonAction({ sectionId, title: lessonDrafts[sectionId] ?? "" });
+      const res = await createLessonAction({ sectionId, title });
       if (res.ok) {
-        setLessonDrafts((prev) => ({ ...prev, [sectionId]: "" }));
-        router.refresh();
+        setTree((t) => patchReconcileId(t, tempId, res.nodeId));
       } else {
+        setTree((t) => patchRemoveNode(t, tempId));
+        setLessonDrafts((prev) => ({ ...prev, [sectionId]: title }));
         setError(reasonText(res.reason));
+        router.refresh();
       }
     } catch {
+      setTree((t) => patchRemoveNode(t, tempId));
+      setLessonDrafts((prev) => ({ ...prev, [sectionId]: title }));
       setError("Something went wrong. Refresh and try again.");
+      router.refresh();
     } finally {
-      setPending(false);
+      clearPendingNode(sectionId);
+      clearPendingNode(tempId);
     }
   }
 
@@ -129,47 +348,64 @@ export function CourseTreeEditor({
     setEditing({ id: node.id, title: node.title });
   }
 
+  // T2 — D4: shared optimistic-mutation runner for rename + delete. Applies
+  // the patch to the local mirror instantly, fires the action, and either
+  // commits (no refresh — the mirror IS the new truth) or reverts to the
+  // pre-edit snapshot and refreshes from the server (D2 resync picks the
+  // reverted tree back up to the real server state).
+  async function runMutation(opts: {
+    nodeKey: string;
+    optimistic: (t: AdminCourseTree) => AdminCourseTree;
+    action: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+    onOk?: () => void;
+  }) {
+    const snapshot = tree;
+    setError(null);
+    setTree(opts.optimistic(tree));
+    setPendingNode(opts.nodeKey);
+    try {
+      const res = await opts.action();
+      if (res.ok) {
+        opts.onOk?.();
+      } else {
+        setTree(snapshot);
+        setError(reasonText(res.reason));
+        router.refresh();
+      }
+    } catch {
+      setTree(snapshot);
+      setError("Something went wrong. Refresh and try again.");
+      router.refresh();
+    } finally {
+      clearPendingNode(opts.nodeKey);
+    }
+  }
+
   async function submitRename(e: React.FormEvent) {
     e.preventDefault();
     if (!editing) return;
-    setPending(true);
-    setError(null);
-    try {
-      const res = await renameNodeAction({ nodeId: editing.id, title: editing.title });
-      if (res.ok) {
-        setEditing(null);
-        router.refresh();
-      } else {
-        setError(reasonText(res.reason));
-      }
-    } catch {
-      setError("Something went wrong. Refresh and try again.");
-    } finally {
-      setPending(false);
-    }
+    const nodeId = editing.id;
+    const title = editing.title;
+    await runMutation({
+      nodeKey: nodeId,
+      optimistic: (t) => patchRenameTitle(t, nodeId, title),
+      action: () => renameNodeAction({ nodeId, title }),
+      onOk: () => setEditing(null),
+    });
   }
 
   async function handleDelete(nodeId: string) {
-    setPending(true);
-    setError(null);
-    try {
-      const res = await deleteNodeAction({ nodeId });
-      setConfirmDeleteId(null);
-      if (res.ok) {
-        router.refresh();
-      } else {
-        setError(reasonText(res.reason));
-      }
-    } catch {
-      setError("Something went wrong. Refresh and try again.");
-    } finally {
-      setPending(false);
-    }
+    await runMutation({
+      nodeKey: nodeId,
+      optimistic: (t) => patchRemoveNode(t, nodeId),
+      action: () => deleteNodeAction({ nodeId }),
+      onOk: () => setConfirmDeleteId(null),
+    });
   }
 
-  // T8 — per-lesson video upload. This intentionally never touches the
-  // global `pending` flag: the upload runs alongside the rest of the tree
-  // staying fully interactive.
+  // T8 — per-lesson video upload. This intentionally never touches
+  // `pendingNodes`: the upload runs alongside the rest of the tree staying
+  // fully interactive.
   async function handleVideoFile(lesson: AdminLessonRow, file: File) {
     setUploads((u) => ({ ...u, [lesson.id]: { phase: "creating", progress: 0 } }));
 
@@ -235,20 +471,52 @@ export function CourseTreeEditor({
     upload.start();
   }
 
-  async function handleReorder(nodeId: string, direction: "up" | "down") {
-    setPending(true);
+  // T4 — optimistic reorder. Swap the mirror immediately (so rapid ↑/↓ feels
+  // instant and never disables the node), then enqueue the server write. The
+  // node is deliberately NOT marked pending: dead buttons are exactly what we
+  // removed. Boundary disables update on their own as the swap moves the node.
+  function handleReorder(nodeId: string, direction: "up" | "down") {
     setError(null);
+    // Snapshot server order only when starting a fresh batch, before any
+    // optimistic swap in this batch is applied.
+    if (!reorderDraining.current && reorderQueue.current.length === 0) {
+      reorderRevertSnapshot.current = tree;
+    }
+    setTree((t) => patchSwapNode(t, nodeId, direction));
+    reorderQueue.current.push({ nodeId, direction });
+    void drainReorderQueue();
+  }
+
+  async function drainReorderQueue() {
+    if (reorderDraining.current) return;
+    reorderDraining.current = true;
     try {
-      const res = await reorderNodeAction({ nodeId, direction });
-      if (res.ok) {
-        router.refresh();
-      } else {
-        setError(reasonText(res.reason));
+      while (reorderQueue.current.length > 0) {
+        const item = reorderQueue.current.shift()!;
+        let res: { ok: true } | { ok: false; reason: string };
+        try {
+          res = await reorderNodeAction(item);
+        } catch {
+          reorderQueue.current = [];
+          if (reorderRevertSnapshot.current) setTree(reorderRevertSnapshot.current);
+          setError("Something went wrong. Refresh and try again.");
+          router.refresh();
+          break;
+        }
+        if (!res.ok) {
+          // Mid-queue refusal: halt, revert the whole batch to server order,
+          // and refresh so D2 reseeds the mirror from real DB truth.
+          reorderQueue.current = [];
+          if (reorderRevertSnapshot.current) setTree(reorderRevertSnapshot.current);
+          setError(reasonText(res.reason));
+          router.refresh();
+          break;
+        }
+        // Success: keep the optimistic order — no per-item refresh.
       }
-    } catch {
-      setError("Something went wrong. Refresh and try again.");
     } finally {
-      setPending(false);
+      reorderDraining.current = false;
+      reorderRevertSnapshot.current = null;
     }
   }
 
@@ -281,7 +549,11 @@ export function CourseTreeEditor({
                       value={editing.title}
                       onChange={(e) => setEditing({ id: section.id, title: e.target.value })}
                     />
-                    <Button type="submit" size="sm" disabled={pending || editing.title.trim() === ""}>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={!!pendingNodes[editing.id] || editing.title.trim() === ""}
+                    >
                       Save
                     </Button>
                     <Button type="button" variant="outline" size="sm" onClick={() => setEditing(null)}>
@@ -297,7 +569,7 @@ export function CourseTreeEditor({
                         variant="outline"
                         size="icon-sm"
                         aria-label={`Move section ${section.title} up`}
-                        disabled={pending || sectionIndex === 0}
+                        disabled={!!pendingNodes[section.id] || sectionIndex === 0}
                         onClick={() => void handleReorder(section.id, "up")}
                       >
                         ↑
@@ -307,7 +579,7 @@ export function CourseTreeEditor({
                         variant="outline"
                         size="icon-sm"
                         aria-label={`Move section ${section.title} down`}
-                        disabled={pending || sectionIndex === tree.sections.length - 1}
+                        disabled={!!pendingNodes[section.id] || sectionIndex === tree.sections.length - 1}
                         onClick={() => void handleReorder(section.id, "down")}
                       >
                         ↓
@@ -317,7 +589,7 @@ export function CourseTreeEditor({
                         variant="outline"
                         size="sm"
                         aria-label={`Rename section ${section.title}`}
-                        disabled={pending}
+                        disabled={!!pendingNodes[section.id]}
                         onClick={() => startEdit(section)}
                       >
                         Rename
@@ -327,7 +599,7 @@ export function CourseTreeEditor({
                         variant="destructive"
                         size="sm"
                         aria-label={`Delete section ${section.title}`}
-                        disabled={pending}
+                        disabled={!!pendingNodes[section.id]}
                         onClick={() => setConfirmDeleteId(section.id)}
                       >
                         Delete
@@ -348,7 +620,7 @@ export function CourseTreeEditor({
                       type="button"
                       variant="destructive"
                       size="sm"
-                      disabled={pending}
+                      disabled={!!pendingNodes[section.id]}
                       onClick={() => void handleDelete(section.id)}
                     >
                       Confirm delete
@@ -380,7 +652,7 @@ export function CourseTreeEditor({
                             <Button
                               type="submit"
                               size="sm"
-                              disabled={pending || editing.title.trim() === ""}
+                              disabled={!!pendingNodes[editing.id] || editing.title.trim() === ""}
                             >
                               Save
                             </Button>
@@ -402,7 +674,7 @@ export function CourseTreeEditor({
                                 variant="outline"
                                 size="icon-sm"
                                 aria-label={`Move lesson ${lesson.title} up`}
-                                disabled={pending || lessonIndex === 0}
+                                disabled={!!pendingNodes[lesson.id] || lessonIndex === 0}
                                 onClick={() => void handleReorder(lesson.id, "up")}
                               >
                                 ↑
@@ -412,7 +684,10 @@ export function CourseTreeEditor({
                                 variant="outline"
                                 size="icon-sm"
                                 aria-label={`Move lesson ${lesson.title} down`}
-                                disabled={pending || lessonIndex === section.lessons.length - 1}
+                                disabled={
+                                  !!pendingNodes[lesson.id] ||
+                                  lessonIndex === section.lessons.length - 1
+                                }
                                 onClick={() => void handleReorder(lesson.id, "down")}
                               >
                                 ↓
@@ -422,7 +697,7 @@ export function CourseTreeEditor({
                                 variant="outline"
                                 size="sm"
                                 aria-label={`Rename lesson ${lesson.title}`}
-                                disabled={pending}
+                                disabled={!!pendingNodes[lesson.id]}
                                 onClick={() => startEdit(lesson)}
                               >
                                 Rename
@@ -432,7 +707,7 @@ export function CourseTreeEditor({
                                 variant="destructive"
                                 size="sm"
                                 aria-label={`Delete lesson ${lesson.title}`}
-                                disabled={pending}
+                                disabled={!!pendingNodes[lesson.id]}
                                 onClick={() => setConfirmDeleteId(lesson.id)}
                               >
                                 Delete
@@ -452,7 +727,7 @@ export function CourseTreeEditor({
                               type="button"
                               variant="destructive"
                               size="sm"
-                              disabled={pending}
+                              disabled={!!pendingNodes[lesson.id]}
                               onClick={() => void handleDelete(lesson.id)}
                             >
                               Confirm delete
@@ -564,7 +839,7 @@ export function CourseTreeEditor({
                 <Button
                   type="submit"
                   size="sm"
-                  disabled={pending || (lessonDrafts[section.id] ?? "").trim() === ""}
+                  disabled={!!pendingNodes[section.id] || (lessonDrafts[section.id] ?? "").trim() === ""}
                 >
                   Add lesson
                 </Button>
@@ -581,7 +856,10 @@ export function CourseTreeEditor({
           value={newSectionTitle}
           onChange={(e) => setNewSectionTitle(e.target.value)}
         />
-        <Button type="submit" disabled={pending || newSectionTitle.trim() === ""}>
+        <Button
+          type="submit"
+          disabled={!!pendingNodes[ADD_SECTION_PENDING_KEY] || newSectionTitle.trim() === ""}
+        >
           Add section
         </Button>
       </form>
