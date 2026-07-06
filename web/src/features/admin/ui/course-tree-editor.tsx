@@ -76,6 +76,39 @@ interface EditTarget {
 // Chosen so they cannot collide with real node ids (which come from the DB).
 const ADD_SECTION_PENDING_KEY = "__addSection__";
 
+// T2 — D4: pure optimistic-patch helpers. A node id may be either a section
+// or a lesson nested inside a section, so both patches search both levels.
+// Immutable throughout (map/filter) — never mutate `t` or its nested arrays.
+function patchRenameTitle(
+  t: AdminCourseTree,
+  nodeId: string,
+  title: string,
+): AdminCourseTree {
+  return {
+    sections: t.sections.map((section) =>
+      section.id === nodeId
+        ? { ...section, title }
+        : {
+            ...section,
+            lessons: section.lessons.map((lesson) =>
+              lesson.id === nodeId ? { ...lesson, title } : lesson,
+            ),
+          },
+    ),
+  };
+}
+
+function patchRemoveNode(t: AdminCourseTree, nodeId: string): AdminCourseTree {
+  return {
+    sections: t.sections
+      .filter((section) => section.id !== nodeId)
+      .map((section) => ({
+        ...section,
+        lessons: section.lessons.filter((lesson) => lesson.id !== nodeId),
+      })),
+  };
+}
+
 export function CourseTreeEditor({
   courseId,
   tree: treeProp,
@@ -89,6 +122,18 @@ export function CourseTreeEditor({
   // `useOptimistic`. Behavior is unchanged in this slice — nothing besides
   // the initial value writes to `tree` yet.
   const [tree, setTree] = useState(treeProp);
+  // T2 — D2: resync the mirror whenever the server prop changes identity.
+  // Prop identity only changes after a `router.refresh()` re-fetches the
+  // page (the error/catch paths below, and the still-refresh-based
+  // create/upload paths). Normal optimistic edits never refresh, so they
+  // never hit this. Set-state-during-render is the documented React
+  // pattern for "adjust state when a prop changes" — deliberately not a
+  // useEffect, which would flash the stale mirror for a frame first.
+  const [serverTree, setServerTree] = useState(treeProp);
+  if (serverTree !== treeProp) {
+    setServerTree(treeProp);
+    setTree(treeProp);
+  }
   const [newSectionTitle, setNewSectionTitle] = useState("");
   const [lessonDrafts, setLessonDrafts] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<EditTarget | null>(null);
@@ -157,43 +202,59 @@ export function CourseTreeEditor({
     setEditing({ id: node.id, title: node.title });
   }
 
+  // T2 — D4: shared optimistic-mutation runner for rename + delete. Applies
+  // the patch to the local mirror instantly, fires the action, and either
+  // commits (no refresh — the mirror IS the new truth) or reverts to the
+  // pre-edit snapshot and refreshes from the server (D2 resync picks the
+  // reverted tree back up to the real server state).
+  async function runMutation(opts: {
+    nodeKey: string;
+    optimistic: (t: AdminCourseTree) => AdminCourseTree;
+    action: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+    onOk?: () => void;
+  }) {
+    const snapshot = tree;
+    setError(null);
+    setTree(opts.optimistic(tree));
+    setPendingNode(opts.nodeKey);
+    try {
+      const res = await opts.action();
+      if (res.ok) {
+        opts.onOk?.();
+      } else {
+        setTree(snapshot);
+        setError(reasonText(res.reason));
+        router.refresh();
+      }
+    } catch {
+      setTree(snapshot);
+      setError("Something went wrong. Refresh and try again.");
+      router.refresh();
+    } finally {
+      clearPendingNode(opts.nodeKey);
+    }
+  }
+
   async function submitRename(e: React.FormEvent) {
     e.preventDefault();
     if (!editing) return;
     const nodeId = editing.id;
-    setPendingNode(nodeId);
-    setError(null);
-    try {
-      const res = await renameNodeAction({ nodeId, title: editing.title });
-      if (res.ok) {
-        setEditing(null);
-        router.refresh();
-      } else {
-        setError(reasonText(res.reason));
-      }
-    } catch {
-      setError("Something went wrong. Refresh and try again.");
-    } finally {
-      clearPendingNode(nodeId);
-    }
+    const title = editing.title;
+    await runMutation({
+      nodeKey: nodeId,
+      optimistic: (t) => patchRenameTitle(t, nodeId, title),
+      action: () => renameNodeAction({ nodeId, title }),
+      onOk: () => setEditing(null),
+    });
   }
 
   async function handleDelete(nodeId: string) {
-    setPendingNode(nodeId);
-    setError(null);
-    try {
-      const res = await deleteNodeAction({ nodeId });
-      setConfirmDeleteId(null);
-      if (res.ok) {
-        router.refresh();
-      } else {
-        setError(reasonText(res.reason));
-      }
-    } catch {
-      setError("Something went wrong. Refresh and try again.");
-    } finally {
-      clearPendingNode(nodeId);
-    }
+    await runMutation({
+      nodeKey: nodeId,
+      optimistic: (t) => patchRemoveNode(t, nodeId),
+      action: () => deleteNodeAction({ nodeId }),
+      onOk: () => setConfirmDeleteId(null),
+    });
   }
 
   // T8 — per-lesson video upload. This intentionally never touches

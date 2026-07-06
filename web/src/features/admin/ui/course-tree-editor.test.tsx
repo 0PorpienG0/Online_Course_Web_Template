@@ -175,7 +175,7 @@ describe("CourseTreeEditor", () => {
     await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalled());
   });
 
-  it("renames a node via the inline form", async () => {
+  it("renames a node via the inline form (optimistic — no refresh)", async () => {
     mockRename.mockResolvedValue({ ok: true });
     render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
 
@@ -187,10 +187,60 @@ describe("CourseTreeEditor", () => {
     await waitFor(() =>
       expect(mockRename).toHaveBeenCalledWith({ nodeId: "sec-1", title: "Section One Renamed" }),
     );
-    await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Section One Renamed" })).toBeInTheDocument(),
+    );
+    expect(mockRouterRefresh).not.toHaveBeenCalled();
   });
 
-  it("deletes a node only after the confirm click", async () => {
+  it("reverts the title and refreshes when rename is refused", async () => {
+    mockRename.mockResolvedValue({ ok: false, reason: "not_owner" });
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /rename section section one/i }));
+    const input = screen.getByLabelText(/rename section section one/i);
+    fireEvent.change(input, { target: { value: "Section One Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent(/courses you teach/i);
+    expect(mockRouterRefresh).toHaveBeenCalled();
+
+    // The inline edit form stays open on error (onOk, which would close it,
+    // never fires); closing it reveals the underlying tree, which reverted.
+    fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+    expect(screen.getByRole("heading", { name: "Section One" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Section One Renamed" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a different node's rename button enabled while one rename is in flight", async () => {
+    let resolveRename!: (value: { ok: true }) => void;
+    mockRename.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRename = resolve;
+      }),
+    );
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /rename section section one/i }));
+    const input = screen.getByLabelText(/rename section section one/i);
+    fireEvent.change(input, { target: { value: "Section One Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+
+    await waitFor(() => expect(mockRename).toHaveBeenCalled());
+
+    // A different node's rename button (section two) stays enabled while
+    // section one's rename is in flight — pending is per-node, not global.
+    expect(
+      screen.getByRole("button", { name: /rename section section two/i }),
+    ).toBeEnabled();
+
+    await act(async () => {
+      resolveRename({ ok: true });
+    });
+  });
+
+  it("deletes a node only after the confirm click (optimistic — no refresh)", async () => {
     mockDelete.mockResolvedValue({ ok: true });
     render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
 
@@ -200,7 +250,20 @@ describe("CourseTreeEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: /confirm delete/i }));
 
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith({ nodeId: "les-1" }));
-    await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Lesson A")).not.toBeInTheDocument());
+    expect(mockRouterRefresh).not.toHaveBeenCalled();
+  });
+
+  it("reverts a delete and refreshes when the delete action is refused", async () => {
+    mockDelete.mockResolvedValue({ ok: false, reason: "not_owner" });
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /delete lesson lesson a/i }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm delete/i }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(screen.getByText("Lesson A")).toBeInTheDocument();
+    expect(mockRouterRefresh).toHaveBeenCalled();
   });
 
   it("cancels a pending delete confirm without calling the action", () => {
