@@ -18,7 +18,7 @@
 // below. This is optimistic-UI groundwork (later slices); behavior here is
 // otherwise unchanged from the original single-flag `pending` model.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import * as tus from "tus-js-client";
 
@@ -180,6 +180,40 @@ function patchReconcileId(
   };
 }
 
+// T4 — optimistic reorder swap. Moves `nodeId` one slot in `direction`
+// within its OWN sibling array (sections at top level, lessons inside their
+// section). Position-only: it swaps array slots and does NOT renumber the
+// `order` fields — the server owns order via swap-only semantics, and the
+// mirror only needs the right visual position. Boundary (already first/last)
+// returns `t` unchanged. Immutable throughout.
+function swapInArray<T>(arr: T[], i: number, direction: "up" | "down"): T[] | null {
+  const j = direction === "up" ? i - 1 : i + 1;
+  if (j < 0 || j >= arr.length) return null;
+  const next = [...arr];
+  [next[i], next[j]] = [next[j], next[i]];
+  return next;
+}
+
+function patchSwapNode(
+  t: AdminCourseTree,
+  nodeId: string,
+  direction: "up" | "down",
+): AdminCourseTree {
+  const sectionIndex = t.sections.findIndex((s) => s.id === nodeId);
+  if (sectionIndex !== -1) {
+    const swapped = swapInArray(t.sections, sectionIndex, direction);
+    return swapped ? { sections: swapped } : t;
+  }
+  return {
+    sections: t.sections.map((section) => {
+      const lessonIndex = section.lessons.findIndex((l) => l.id === nodeId);
+      if (lessonIndex === -1) return section;
+      const swapped = swapInArray(section.lessons, lessonIndex, direction);
+      return swapped ? { ...section, lessons: swapped } : section;
+    }),
+  };
+}
+
 export function CourseTreeEditor({
   courseId,
   tree: treeProp,
@@ -217,6 +251,17 @@ export function CourseTreeEditor({
   const [pendingNodes, setPendingNodes] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const [uploads, setUploads] = useState<Record<string, LessonUpload>>({});
+  // T4 — serialized reorder write-queue. Refs (not state) so the drain loop
+  // reads/writes them synchronously and free of stale closures, and so a
+  // re-render never resets an in-flight queue. Each ↑/↓ swaps the mirror
+  // instantly and enqueues one reorder write; the queue drains ONE AT A TIME
+  // (never fire the next reorderNodeAction until the previous resolves) so
+  // overlapping writes can't read stale DB order and corrupt the swap.
+  const reorderQueue = useRef<Array<{ nodeId: string; direction: "up" | "down" }>>([]);
+  const reorderDraining = useRef(false);
+  // Server order captured at the start of a drain batch; a mid-queue failure
+  // reverts the mirror to it, then refreshes to reconcile with real truth.
+  const reorderRevertSnapshot = useRef<AdminCourseTree | null>(null);
 
   function setPendingNode(id: string) {
     setPendingNodes((prev) => ({ ...prev, [id]: true }));
@@ -421,20 +466,52 @@ export function CourseTreeEditor({
     upload.start();
   }
 
-  async function handleReorder(nodeId: string, direction: "up" | "down") {
-    setPendingNode(nodeId);
+  // T4 — optimistic reorder. Swap the mirror immediately (so rapid ↑/↓ feels
+  // instant and never disables the node), then enqueue the server write. The
+  // node is deliberately NOT marked pending: dead buttons are exactly what we
+  // removed. Boundary disables update on their own as the swap moves the node.
+  function handleReorder(nodeId: string, direction: "up" | "down") {
     setError(null);
+    // Snapshot server order only when starting a fresh batch, before any
+    // optimistic swap in this batch is applied.
+    if (!reorderDraining.current && reorderQueue.current.length === 0) {
+      reorderRevertSnapshot.current = tree;
+    }
+    setTree((t) => patchSwapNode(t, nodeId, direction));
+    reorderQueue.current.push({ nodeId, direction });
+    void drainReorderQueue();
+  }
+
+  async function drainReorderQueue() {
+    if (reorderDraining.current) return;
+    reorderDraining.current = true;
     try {
-      const res = await reorderNodeAction({ nodeId, direction });
-      if (res.ok) {
-        router.refresh();
-      } else {
-        setError(reasonText(res.reason));
+      while (reorderQueue.current.length > 0) {
+        const item = reorderQueue.current.shift()!;
+        let res: { ok: true } | { ok: false; reason: string };
+        try {
+          res = await reorderNodeAction(item);
+        } catch {
+          reorderQueue.current = [];
+          if (reorderRevertSnapshot.current) setTree(reorderRevertSnapshot.current);
+          setError("Something went wrong. Refresh and try again.");
+          router.refresh();
+          break;
+        }
+        if (!res.ok) {
+          // Mid-queue refusal: halt, revert the whole batch to server order,
+          // and refresh so D2 reseeds the mirror from real DB truth.
+          reorderQueue.current = [];
+          if (reorderRevertSnapshot.current) setTree(reorderRevertSnapshot.current);
+          setError(reasonText(res.reason));
+          router.refresh();
+          break;
+        }
+        // Success: keep the optimistic order — no per-item refresh.
       }
-    } catch {
-      setError("Something went wrong. Refresh and try again.");
     } finally {
-      clearPendingNode(nodeId);
+      reorderDraining.current = false;
+      reorderRevertSnapshot.current = null;
     }
   }
 

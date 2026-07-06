@@ -72,7 +72,7 @@ import {
 } from "@/features/admin/content-nodes";
 import { createVideoAction, refreshStatusAction } from "@/features/admin/content-video";
 import { CourseTreeEditor } from "./course-tree-editor";
-import type { AdminCourseTree } from "@/features/admin/content-node-core";
+import type { AdminCourseTree, NodeMutationResult } from "@/features/admin/content-node-core";
 
 const mockCreateSection = vi.mocked(createSectionAction);
 const mockCreateLesson = vi.mocked(createLessonAction);
@@ -105,6 +105,16 @@ const TWO_SECTION_TREE: AdminCourseTree = {
 };
 
 const EMPTY_TREE: AdminCourseTree = { sections: [] };
+
+// T4 — three top-level sections so a rapid ↓↓ on the first section has room
+// to move twice (index 0 → 1 → 2) without hitting a boundary mid-sequence.
+const THREE_SECTION_TREE: AdminCourseTree = {
+  sections: [
+    { id: "sec-1", title: "Section One", order: 1, lessons: [] },
+    { id: "sec-2", title: "Section Two", order: 2, lessons: [] },
+    { id: "sec-3", title: "Section Three", order: 3, lessons: [] },
+  ],
+};
 
 function makeFile(name = "clip.mp4") {
   return new File(["fake-bytes"], name, { type: "video/mp4" });
@@ -324,7 +334,13 @@ describe("CourseTreeEditor", () => {
     expect(screen.queryByRole("button", { name: /confirm delete/i })).not.toBeInTheDocument();
   });
 
-  it("reorders a node with the correct direction", async () => {
+  // Reads the top-level section titles in DOM order (h3 = section heading;
+  // h2 is the "Course content" title, so level 3 isolates sections).
+  function sectionOrder(): string[] {
+    return screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent ?? "");
+  }
+
+  it("reorders a node optimistically with the correct direction (no refresh)", async () => {
     mockReorder.mockResolvedValue({ ok: true });
     render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
 
@@ -333,7 +349,64 @@ describe("CourseTreeEditor", () => {
     await waitFor(() =>
       expect(mockReorder).toHaveBeenCalledWith({ nodeId: "les-2", direction: "up" }),
     );
-    await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalled());
+    // Success keeps the optimistic order — it does NOT pay a second round-trip.
+    expect(mockRouterRefresh).not.toHaveBeenCalled();
+  });
+
+  it("drains rapid reorders one at a time, in order", async () => {
+    // Deferred mock: resolve each reorder call by hand so we can prove the
+    // 2nd write never fires before the 1st resolves.
+    const deferreds: Array<(v: { ok: true }) => void> = [];
+    mockReorder.mockImplementation(
+      () => new Promise<{ ok: true }>((resolve) => deferreds.push(resolve)),
+    );
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={THREE_SECTION_TREE} />);
+
+    // Two rapid ↓ on Section One (index 0 → 1 → 2), both before any resolve.
+    fireEvent.click(screen.getByRole("button", { name: /move section section one down/i }));
+    fireEvent.click(screen.getByRole("button", { name: /move section section one down/i }));
+
+    // Optimistic: both swaps already applied to the mirror.
+    expect(sectionOrder()).toEqual(["Section Two", "Section Three", "Section One"]);
+    // But only the FIRST write has fired — the 2nd is queued behind it.
+    expect(mockReorder).toHaveBeenCalledTimes(1);
+    expect(mockReorder).toHaveBeenNthCalledWith(1, { nodeId: "sec-1", direction: "down" });
+
+    // Resolve the 1st write → the 2nd now fires.
+    await act(async () => {
+      deferreds[0]({ ok: true });
+    });
+    expect(mockReorder).toHaveBeenCalledTimes(2);
+    expect(mockReorder).toHaveBeenNthCalledWith(2, { nodeId: "sec-1", direction: "down" });
+
+    await act(async () => {
+      deferreds[1]({ ok: true });
+    });
+    expect(mockRouterRefresh).not.toHaveBeenCalled();
+  });
+
+  it("halts the queue and reverts to server order when a mid-queue reorder is refused", async () => {
+    const deferreds: Array<(v: NodeMutationResult) => void> = [];
+    mockReorder.mockImplementation(
+      () => new Promise<NodeMutationResult>((resolve) => deferreds.push(resolve)),
+    );
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={THREE_SECTION_TREE} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /move section section one down/i }));
+    fireEvent.click(screen.getByRole("button", { name: /move section section one down/i }));
+
+    expect(mockReorder).toHaveBeenCalledTimes(1);
+
+    // The 1st write is refused → the queue halts (2nd never fires), the mirror
+    // reverts to the original server order, and a refresh reconciles truth.
+    await act(async () => {
+      deferreds[0]({ ok: false, reason: "not_owner" });
+    });
+
+    expect(mockReorder).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(/courses you teach/i);
+    expect(sectionOrder()).toEqual(["Section One", "Section Two", "Section Three"]);
+    expect(mockRouterRefresh).toHaveBeenCalled();
   });
 
   it("disables up on the first sibling and down on the last sibling", () => {
