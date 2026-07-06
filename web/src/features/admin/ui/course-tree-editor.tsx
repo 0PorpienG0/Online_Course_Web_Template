@@ -280,7 +280,8 @@ export function CourseTreeEditor({
   // stay disabled, then fire the action in the background. Success
   // reconciles the temp id to the real one in place (no refresh — the
   // mirror IS the new truth, same idiom as runMutation). Failure/throw
-  // reverts by removing the temp row and refreshes (D2 resync reseeds from
+  // reverts by removing the temp row, restores the typed title to the draft
+  // (so a refused add isn't retyped), and refreshes (D2 resync reseeds from
   // the server), mirroring rename/delete's error path.
   async function handleAddSection(e: React.FormEvent) {
     e.preventDefault();
@@ -297,11 +298,13 @@ export function CourseTreeEditor({
         setTree((t) => patchReconcileId(t, tempId, res.nodeId));
       } else {
         setTree((t) => patchRemoveNode(t, tempId));
+        setNewSectionTitle(title);
         setError(reasonText(res.reason));
         router.refresh();
       }
     } catch {
       setTree((t) => patchRemoveNode(t, tempId));
+      setNewSectionTitle(title);
       setError("Something went wrong. Refresh and try again.");
       router.refresh();
     } finally {
@@ -325,11 +328,13 @@ export function CourseTreeEditor({
         setTree((t) => patchReconcileId(t, tempId, res.nodeId));
       } else {
         setTree((t) => patchRemoveNode(t, tempId));
+        setLessonDrafts((prev) => ({ ...prev, [sectionId]: title }));
         setError(reasonText(res.reason));
         router.refresh();
       }
     } catch {
       setTree((t) => patchRemoveNode(t, tempId));
+      setLessonDrafts((prev) => ({ ...prev, [sectionId]: title }));
       setError("Something went wrong. Refresh and try again.");
       router.refresh();
     } finally {

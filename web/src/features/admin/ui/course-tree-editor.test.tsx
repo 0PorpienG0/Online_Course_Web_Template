@@ -230,6 +230,8 @@ describe("CourseTreeEditor", () => {
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     expect(screen.queryByText("Intro")).not.toBeInTheDocument();
+    // The typed title is restored to the input so a failed add isn't retyped.
+    expect(screen.getByLabelText(/new section title/i)).toHaveValue("Intro");
     expect(mockRouterRefresh).toHaveBeenCalled();
   });
 
