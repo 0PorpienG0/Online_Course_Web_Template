@@ -76,6 +76,16 @@ interface EditTarget {
 // Chosen so they cannot collide with real node ids (which come from the DB).
 const ADD_SECTION_PENDING_KEY = "__addSection__";
 
+// T3 — temp-id generator for optimistic create. A module-level counter
+// (rather than crypto.randomUUID) keeps this deterministic and dependency-
+// free across every runtime (browser, jsdom tests, edge). The `__tmp_`
+// prefix can't collide with real DB ids or ADD_SECTION_PENDING_KEY.
+let tempIdCounter = 0;
+function nextTempId(): string {
+  tempIdCounter += 1;
+  return `__tmp_${tempIdCounter}`;
+}
+
 // T2 — D4: pure optimistic-patch helpers. A node id may be either a section
 // or a lesson nested inside a section, so both patches search both levels.
 // Immutable throughout (map/filter) — never mutate `t` or its nested arrays.
@@ -106,6 +116,67 @@ function patchRemoveNode(t: AdminCourseTree, nodeId: string): AdminCourseTree {
         ...section,
         lessons: section.lessons.filter((lesson) => lesson.id !== nodeId),
       })),
+  };
+}
+
+// T3 — D3: optimistic-create patch helpers. New rows are inserted with a
+// temp id up front (see nextTempId above); the caller marks that id pending
+// in `pendingNodes` in the same tick, so no action can ever fire against a
+// temp id before it's reconciled to (or reverted from) a real one.
+function patchAddSection(
+  t: AdminCourseTree,
+  tempId: string,
+  title: string,
+): AdminCourseTree {
+  const nextOrder =
+    t.sections.length > 0 ? Math.max(...t.sections.map((s) => s.order)) + 1 : 1;
+  return {
+    sections: [...t.sections, { id: tempId, title, order: nextOrder, lessons: [] }],
+  };
+}
+
+function patchAddLesson(
+  t: AdminCourseTree,
+  sectionId: string,
+  tempId: string,
+  title: string,
+): AdminCourseTree {
+  return {
+    sections: t.sections.map((section) => {
+      if (section.id !== sectionId) return section;
+      const nextOrder =
+        section.lessons.length > 0
+          ? Math.max(...section.lessons.map((l) => l.order)) + 1
+          : 1;
+      return {
+        ...section,
+        lessons: [
+          ...section.lessons,
+          { id: tempId, title, order: nextOrder, bunnyVideoId: null, bunnyStatus: null },
+        ],
+      };
+    }),
+  };
+}
+
+// T3 — D3: swap a temp id for the real server-assigned id once create
+// resolves. Searches sections AND lessons, since a temp id may be either.
+function patchReconcileId(
+  t: AdminCourseTree,
+  tempId: string,
+  realId: string,
+): AdminCourseTree {
+  return {
+    sections: t.sections.map((section) =>
+      section.id === tempId
+        ? { ...section, id: realId }
+        : {
+            ...section,
+            lessons: section.lessons.map((lesson) =>
+              lesson.id === tempId ? { ...lesson, id: realId } : lesson,
+            ),
+          },
+    ),
   };
 }
 
@@ -159,41 +230,66 @@ export function CourseTreeEditor({
     });
   }
 
+  // T3 — D3: optimistic create. Insert a temp-id row into the mirror
+  // immediately (and clear the draft), mark it pending so its own controls
+  // stay disabled, then fire the action in the background. Success
+  // reconciles the temp id to the real one in place (no refresh — the
+  // mirror IS the new truth, same idiom as runMutation). Failure/throw
+  // reverts by removing the temp row and refreshes (D2 resync reseeds from
+  // the server), mirroring rename/delete's error path.
   async function handleAddSection(e: React.FormEvent) {
     e.preventDefault();
-    setPendingNode(ADD_SECTION_PENDING_KEY);
+    const title = newSectionTitle;
+    const tempId = nextTempId();
     setError(null);
+    setNewSectionTitle("");
+    setTree((t) => patchAddSection(t, tempId, title));
+    setPendingNode(ADD_SECTION_PENDING_KEY);
+    setPendingNode(tempId);
     try {
-      const res = await createSectionAction({ courseId, title: newSectionTitle });
+      const res = await createSectionAction({ courseId, title });
       if (res.ok) {
-        setNewSectionTitle("");
-        router.refresh();
+        setTree((t) => patchReconcileId(t, tempId, res.nodeId));
       } else {
+        setTree((t) => patchRemoveNode(t, tempId));
         setError(reasonText(res.reason));
+        router.refresh();
       }
     } catch {
+      setTree((t) => patchRemoveNode(t, tempId));
       setError("Something went wrong. Refresh and try again.");
+      router.refresh();
     } finally {
       clearPendingNode(ADD_SECTION_PENDING_KEY);
+      clearPendingNode(tempId);
     }
   }
 
   async function handleAddLesson(e: React.FormEvent, sectionId: string) {
     e.preventDefault();
-    setPendingNode(sectionId);
+    const title = lessonDrafts[sectionId] ?? "";
+    const tempId = nextTempId();
     setError(null);
+    setLessonDrafts((prev) => ({ ...prev, [sectionId]: "" }));
+    setTree((t) => patchAddLesson(t, sectionId, tempId, title));
+    setPendingNode(sectionId);
+    setPendingNode(tempId);
     try {
-      const res = await createLessonAction({ sectionId, title: lessonDrafts[sectionId] ?? "" });
+      const res = await createLessonAction({ sectionId, title });
       if (res.ok) {
-        setLessonDrafts((prev) => ({ ...prev, [sectionId]: "" }));
-        router.refresh();
+        setTree((t) => patchReconcileId(t, tempId, res.nodeId));
       } else {
+        setTree((t) => patchRemoveNode(t, tempId));
         setError(reasonText(res.reason));
+        router.refresh();
       }
     } catch {
+      setTree((t) => patchRemoveNode(t, tempId));
       setError("Something went wrong. Refresh and try again.");
+      router.refresh();
     } finally {
       clearPendingNode(sectionId);
+      clearPendingNode(tempId);
     }
   }
 

@@ -144,7 +144,7 @@ describe("CourseTreeEditor", () => {
     expect(screen.getByText(/no sections yet/i)).toBeInTheDocument();
   });
 
-  it("adds a section with the right args and refreshes on success", async () => {
+  it("optimistically adds a section with the right args and does not refresh on success", async () => {
     mockCreateSection.mockResolvedValue({ ok: true, nodeId: "new-sec" });
     render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} />);
 
@@ -156,10 +156,13 @@ describe("CourseTreeEditor", () => {
     await waitFor(() =>
       expect(mockCreateSection).toHaveBeenCalledWith({ courseId: COURSE_ID, title: "Intro" }),
     );
-    await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Intro" })).toBeInTheDocument(),
+    );
+    expect(mockRouterRefresh).not.toHaveBeenCalled();
   });
 
-  it("adds a lesson under the right section and refreshes on success", async () => {
+  it("optimistically adds a lesson under the right section and does not refresh on success", async () => {
     mockCreateLesson.mockResolvedValue({ ok: true, nodeId: "new-les" });
     render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
 
@@ -172,7 +175,52 @@ describe("CourseTreeEditor", () => {
     await waitFor(() =>
       expect(mockCreateLesson).toHaveBeenCalledWith({ sectionId: "sec-1", title: "Lesson C" }),
     );
-    await waitFor(() => expect(mockRouterRefresh).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText("Lesson C")).toBeInTheDocument());
+    expect(mockRouterRefresh).not.toHaveBeenCalled();
+  });
+
+  it("shows the new section optimistically and disables it until the create reconciles", async () => {
+    let resolveCreate!: (value: { ok: true; nodeId: string }) => void;
+    mockCreateSection.mockReturnValue(
+      new Promise((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} />);
+
+    fireEvent.change(screen.getByLabelText(/new section title/i), {
+      target: { value: "Intro" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /add section/i }));
+
+    await waitFor(() => expect(mockCreateSection).toHaveBeenCalled());
+
+    // Optimistic: the row is already visible, but pending on its temp id
+    // until reconciled — its own Rename control stays disabled.
+    expect(screen.getByRole("heading", { name: "Intro" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /rename section intro/i })).toBeDisabled();
+
+    await act(async () => {
+      resolveCreate({ ok: true, nodeId: "sec-new" });
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /rename section intro/i })).toBeEnabled(),
+    );
+  });
+
+  it("removes the optimistic section and refreshes when create is refused", async () => {
+    mockCreateSection.mockResolvedValue({ ok: false, reason: "not_owner" });
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} />);
+
+    fireEvent.change(screen.getByLabelText(/new section title/i), {
+      target: { value: "Intro" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /add section/i }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(screen.queryByText("Intro")).not.toBeInTheDocument();
+    expect(mockRouterRefresh).toHaveBeenCalled();
   });
 
   it("renames a node via the inline form (optimistic — no refresh)", async () => {
@@ -312,7 +360,9 @@ describe("CourseTreeEditor", () => {
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     expect(screen.getByRole("alert")).toHaveTextContent(/courses you teach/i);
-    expect(mockRouterRefresh).not.toHaveBeenCalled();
+    // The optimistic row is reverted and, per D2, a refresh resyncs the
+    // mirror from the server.
+    expect(mockRouterRefresh).toHaveBeenCalled();
   });
 
   it("surfaces a fallback error when an action throws (does not hang pending)", async () => {
@@ -326,8 +376,15 @@ describe("CourseTreeEditor", () => {
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     expect(screen.getByRole("alert")).toHaveTextContent(/something went wrong/i);
+    expect(screen.queryByText("Intro")).not.toBeInTheDocument();
+
+    // Not stuck pending forever: the draft was cleared optimistically on
+    // submit, so typing a fresh title re-enables the button.
+    fireEvent.change(screen.getByLabelText(/new section title/i), {
+      target: { value: "Retry" },
+    });
     expect(screen.getByRole("button", { name: /add section/i })).toBeEnabled();
-    expect(mockRouterRefresh).not.toHaveBeenCalled();
+    expect(mockRouterRefresh).toHaveBeenCalled();
   });
 
   it("keeps the delete confirm open when the delete action throws", async () => {
