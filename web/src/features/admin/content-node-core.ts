@@ -298,6 +298,8 @@ export interface AdminLessonRow {
   id: string;
   title: string;
   order: number;
+  bunnyVideoId: string | null;
+  bunnyStatus: string | null;
 }
 
 export interface AdminSectionRow {

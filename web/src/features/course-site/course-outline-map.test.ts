@@ -16,6 +16,7 @@ function makeNode(overrides: Partial<OutlineNodeRow> = {}): OutlineNodeRow {
     durationSeconds: null,
     isPreview: false,
     bunnyVideoId: "bunny-demo",
+    bunnyStatus: "finished",
     lessonProgress: [],
     ...overrides,
   };
@@ -220,7 +221,7 @@ describe("mapRowsToOutline", () => {
     });
   });
 
-  it("sets hasVideo=true when bunnyVideoId is set, false when null (T6)", () => {
+  it("sets hasVideo=true when bunnyVideoId is set and bunnyStatus is 'finished', false when bunnyVideoId is null (T6)", () => {
     const course = makeCourse({
       contentNodes: [
         makeNode({ id: "c1", type: "container", order: 0 }),
@@ -230,6 +231,7 @@ describe("mapRowsToOutline", () => {
           parentId: "c1",
           order: 0,
           bunnyVideoId: "bunny-abc",
+          bunnyStatus: "finished",
         }),
         makeNode({
           id: "l2",
@@ -237,6 +239,7 @@ describe("mapRowsToOutline", () => {
           parentId: "c1",
           order: 1,
           bunnyVideoId: null,
+          bunnyStatus: null,
         }),
       ],
     });
@@ -266,6 +269,94 @@ describe("mapRowsToOutline", () => {
     const [lesson1] = outline.chapters[0].lessons;
 
     expect(lesson1.hasVideo).toBe(false);
+  });
+
+  // PR-3A regression: bunnyVideoId is assigned the moment upload STARTS, well
+  // before transcoding finishes. hasVideo must gate on bunnyStatus, not just
+  // guid presence — otherwise the outline row (and downstream watch page)
+  // would treat an in-flight upload as playable.
+  it("sets hasVideo=false when bunnyVideoId is set but bunnyStatus is 'uploading' (PR-3A regression)", () => {
+    const course = makeCourse({
+      contentNodes: [
+        makeNode({ id: "c1", type: "container", order: 0 }),
+        makeNode({
+          id: "l1",
+          type: "lesson",
+          parentId: "c1",
+          order: 0,
+          bunnyVideoId: "bunny-abc",
+          bunnyStatus: "uploading",
+        }),
+      ],
+    });
+
+    const outline = mapRowsToOutline(course);
+    const [lesson1] = outline.chapters[0].lessons;
+
+    expect(lesson1.hasVideo).toBe(false);
+  });
+
+  it("sets hasVideo=false when bunnyVideoId is set but bunnyStatus is 'processing'", () => {
+    const course = makeCourse({
+      contentNodes: [
+        makeNode({ id: "c1", type: "container", order: 0 }),
+        makeNode({
+          id: "l1",
+          type: "lesson",
+          parentId: "c1",
+          order: 0,
+          bunnyVideoId: "bunny-abc",
+          bunnyStatus: "processing",
+        }),
+      ],
+    });
+
+    const outline = mapRowsToOutline(course);
+    const [lesson1] = outline.chapters[0].lessons;
+
+    expect(lesson1.hasVideo).toBe(false);
+  });
+
+  it("sets hasVideo=false when bunnyVideoId is set but bunnyStatus is 'errored'", () => {
+    const course = makeCourse({
+      contentNodes: [
+        makeNode({ id: "c1", type: "container", order: 0 }),
+        makeNode({
+          id: "l1",
+          type: "lesson",
+          parentId: "c1",
+          order: 0,
+          bunnyVideoId: "bunny-abc",
+          bunnyStatus: "errored",
+        }),
+      ],
+    });
+
+    const outline = mapRowsToOutline(course);
+    const [lesson1] = outline.chapters[0].lessons;
+
+    expect(lesson1.hasVideo).toBe(false);
+  });
+
+  it("sets hasVideo=true only when bunnyStatus is exactly 'finished'", () => {
+    const course = makeCourse({
+      contentNodes: [
+        makeNode({ id: "c1", type: "container", order: 0 }),
+        makeNode({
+          id: "l1",
+          type: "lesson",
+          parentId: "c1",
+          order: 0,
+          bunnyVideoId: "bunny-abc",
+          bunnyStatus: "finished",
+        }),
+      ],
+    });
+
+    const outline = mapRowsToOutline(course);
+    const [lesson1] = outline.chapters[0].lessons;
+
+    expect(lesson1.hasVideo).toBe(true);
   });
 
   it("gives a container with no lessons an empty lessons array", () => {

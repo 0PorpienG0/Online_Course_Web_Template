@@ -1,0 +1,183 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// content-video.ts is a "use server" file: sessionGuard() runs first, and
+// when it fails every action must short-circuit to { ok: false, reason:
+// "unauthorized" } WITHOUT touching any store, the Bunny gateway, or the
+// pure core (attachVideo/resolveStatus). video-attach-core.test.ts never
+// exercises this branch (the core itself never returns "unauthorized" —
+// only this wrapper's sessionGuard check does), so this file is the sole
+// proof of that invariant.
+vi.mock("server-only", () => ({}));
+
+const {
+  sessionGuardMock,
+  getUserRole,
+  isCourseTaughtBy,
+  findNode,
+  listSiblings,
+  createNode,
+  renameNode,
+  deleteNode,
+  reorderSwap,
+  setBunnyGuid,
+  setBunnyStatus,
+  backfillDuration,
+  clearVideo,
+  getVideoRef,
+  createVideo,
+  getVideoStatus,
+  mintTusUpload,
+  attachVideo,
+  resolveStatus,
+} = vi.hoisted(() => ({
+  sessionGuardMock: vi.fn(),
+  getUserRole: vi.fn(),
+  isCourseTaughtBy: vi.fn(),
+  findNode: vi.fn(),
+  listSiblings: vi.fn(),
+  createNode: vi.fn(),
+  renameNode: vi.fn(),
+  deleteNode: vi.fn(),
+  reorderSwap: vi.fn(),
+  setBunnyGuid: vi.fn(),
+  setBunnyStatus: vi.fn(),
+  backfillDuration: vi.fn(),
+  clearVideo: vi.fn(),
+  getVideoRef: vi.fn(),
+  createVideo: vi.fn(),
+  getVideoStatus: vi.fn(),
+  mintTusUpload: vi.fn(),
+  attachVideo: vi.fn(),
+  resolveStatus: vi.fn(),
+}));
+
+vi.mock("@/features/auth/session-guard.server", () => ({
+  sessionGuard: sessionGuardMock,
+}));
+
+vi.mock("./stores", () => ({
+  roleStore: { getUserRole },
+  courseStore: { isCourseTaughtBy },
+  nodeStore: {
+    findNode,
+    listSiblings,
+    createNode,
+    renameNode,
+    deleteNode,
+    reorderSwap,
+    setBunnyGuid,
+    setBunnyStatus,
+    backfillDuration,
+    clearVideo,
+    getVideoRef,
+  },
+}));
+
+vi.mock("./bunny-stream", () => ({
+  createVideo,
+  getVideoStatus,
+  mintTusUpload,
+}));
+
+vi.mock("./video-attach-core", () => ({
+  attachVideo,
+  resolveStatus,
+}));
+
+import { createVideoAction, refreshStatusAction } from "./content-video";
+
+const storeAndGatewayMocks = [
+  getUserRole,
+  isCourseTaughtBy,
+  findNode,
+  listSiblings,
+  createNode,
+  renameNode,
+  deleteNode,
+  reorderSwap,
+  setBunnyGuid,
+  setBunnyStatus,
+  backfillDuration,
+  clearVideo,
+  getVideoRef,
+  createVideo,
+  getVideoStatus,
+  mintTusUpload,
+];
+
+function expectNoStoreOrGatewayCalls() {
+  for (const mock of storeAndGatewayMocks) {
+    expect(mock).not.toHaveBeenCalled();
+  }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  sessionGuardMock.mockResolvedValue({ ok: false, status: 401 });
+});
+
+describe("content-video actions — unauthorized branch", () => {
+  it("createVideoAction returns unauthorized and touches no store/bunny/core", async () => {
+    const result = await createVideoAction({ lessonId: "l1", title: "X" });
+
+    expect(result).toEqual({ ok: false, reason: "unauthorized" });
+    expect(attachVideo).not.toHaveBeenCalled();
+    expectNoStoreOrGatewayCalls();
+  });
+
+  it("refreshStatusAction returns unauthorized and touches no store/bunny/core", async () => {
+    const result = await refreshStatusAction({ lessonId: "l1" });
+
+    expect(result).toEqual({ ok: false, reason: "unauthorized" });
+    expect(resolveStatus).not.toHaveBeenCalled();
+    expectNoStoreOrGatewayCalls();
+  });
+});
+
+describe("content-video actions — authorized wiring", () => {
+  it("createVideoAction passes guard.user.id as actorUserId and wires attachVideo + mintTusUpload", async () => {
+    sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "user-1" } });
+    attachVideo.mockResolvedValue({ ok: true, guid: "g1" });
+    mintTusUpload.mockReturnValue({
+      ok: true,
+      endpoint: "https://video.bunnycdn.com/tusupload",
+      libraryId: "lib1",
+      guid: "g1",
+      signature: "sig",
+      expiration: 123,
+    });
+
+    const result = await createVideoAction({ lessonId: "l1", title: "X" });
+
+    expect(attachVideo).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ actorUserId: "user-1", lessonId: "l1", title: "X" }),
+    );
+    expect(mintTusUpload).toHaveBeenCalledWith("g1");
+    expect(result).toEqual({
+      ok: true,
+      guid: "g1",
+      upload: {
+        ok: true,
+        endpoint: "https://video.bunnycdn.com/tusupload",
+        libraryId: "lib1",
+        guid: "g1",
+        signature: "sig",
+        expiration: 123,
+      },
+    });
+  });
+
+  it("refreshStatusAction passes guard.user.id as actorUserId to resolveStatus", async () => {
+    sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "user-1" } });
+    resolveStatus.mockResolvedValue({ ok: true, status: "finished", durationSeconds: 42 });
+
+    const result = await refreshStatusAction({ lessonId: "l1" });
+
+    expect(resolveStatus).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ actorUserId: "user-1", lessonId: "l1" }),
+    );
+    expect(result).toEqual({ ok: true, status: "finished", durationSeconds: 42 });
+  });
+});

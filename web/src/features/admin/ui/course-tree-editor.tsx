@@ -18,6 +18,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import * as tus from "tus-js-client";
 
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
@@ -28,7 +29,8 @@ import {
   deleteNodeAction,
   reorderNodeAction,
 } from "@/features/admin/content-nodes";
-import type { AdminCourseTree } from "@/features/admin/content-node-core";
+import { createVideoAction, refreshStatusAction } from "@/features/admin/content-video";
+import type { AdminCourseTree, AdminLessonRow } from "@/features/admin/content-node-core";
 import { authzReasonCopy } from "./authz-reason-copy";
 
 const REASON_COPY: Record<string, string> = {
@@ -38,7 +40,26 @@ const REASON_COPY: Record<string, string> = {
   invalid_input: "Enter a title before saving.",
   not_found: "That item no longer exists — refresh and try again.",
   invalid_parent: "That section no longer exists — refresh and try again.",
+  misconfigured: "Video service is not configured — contact an admin.",
+  bunny_error: "Couldn't reach the video service. Try again.",
 };
+
+// T8 — per-lesson upload progress. Deliberately SEPARATE from the global
+// `pending` boolean above: a multi-minute TUS upload for one lesson must
+// never disable the rest of the tree (other lessons, other sections, the
+// add-section form). Keyed by lesson id; a lesson with no entry has no
+// in-flight upload this session.
+type LessonUpload =
+  | { phase: "creating"; progress: number }
+  | { phase: "uploading"; progress: number }
+  | { phase: "error"; progress: number; message: string };
+
+function statusBadgeText(status: string | null): string {
+  if (status === "finished") return "Video ready";
+  if (status === "uploading" || status === "processing") return "Processing…";
+  if (status === "errored") return "Upload failed";
+  return "Video attached";
+}
 
 function reasonText(reason: string): string {
   return REASON_COPY[reason] ?? "Something went wrong.";
@@ -63,6 +84,7 @@ export function CourseTreeEditor({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [uploads, setUploads] = useState<Record<string, LessonUpload>>({});
 
   async function handleAddSection(e: React.FormEvent) {
     e.preventDefault();
@@ -143,6 +165,74 @@ export function CourseTreeEditor({
     } finally {
       setPending(false);
     }
+  }
+
+  // T8 — per-lesson video upload. This intentionally never touches the
+  // global `pending` flag: the upload runs alongside the rest of the tree
+  // staying fully interactive.
+  async function handleVideoFile(lesson: AdminLessonRow, file: File) {
+    setUploads((u) => ({ ...u, [lesson.id]: { phase: "creating", progress: 0 } }));
+
+    let res;
+    try {
+      res = await createVideoAction({ lessonId: lesson.id, title: lesson.title });
+    } catch {
+      setUploads((u) => ({
+        ...u,
+        [lesson.id]: { phase: "error", progress: 0, message: "Something went wrong." },
+      }));
+      return;
+    }
+
+    if (!res.ok) {
+      setUploads((u) => ({
+        ...u,
+        [lesson.id]: { phase: "error", progress: 0, message: reasonText(res.reason) },
+      }));
+      return;
+    }
+
+    const { endpoint, libraryId, guid, signature, expiration } = res.upload;
+    const upload = new tus.Upload(file, {
+      endpoint,
+      retryDelays: [0, 3000, 5000, 10000, 20000],
+      headers: {
+        AuthorizationSignature: signature,
+        AuthorizationExpire: String(expiration),
+        LibraryId: libraryId,
+        VideoId: guid,
+      },
+      metadata: { filetype: file.type, title: lesson.title },
+      onError: () => {
+        setUploads((u) => ({
+          ...u,
+          [lesson.id]: { phase: "error", progress: 0, message: "Upload failed. Retry." },
+        }));
+      },
+      onProgress: (sent, total) => {
+        setUploads((u) => ({
+          ...u,
+          [lesson.id]: {
+            phase: "uploading",
+            progress: total > 0 ? Math.round((sent / total) * 100) : 0,
+          },
+        }));
+      },
+      onSuccess: async () => {
+        try {
+          await refreshStatusAction({ lessonId: lesson.id });
+        } catch {
+          // Best-effort status refresh — 3B owns poll/reconcile if this fails.
+        }
+        setUploads((u) => {
+          const next = { ...u };
+          delete next[lesson.id];
+          return next;
+        });
+        router.refresh();
+      },
+    });
+    upload.start();
   }
 
   async function handleReorder(nodeId: string, direction: "up" | "down") {
@@ -378,6 +468,82 @@ export function CourseTreeEditor({
                           </div>
                         </div>
                       )}
+
+                      {(() => {
+                        const upload = uploads[lesson.id];
+
+                        if (upload && upload.phase === "error") {
+                          return (
+                            <div className="space-y-1">
+                              <p role="alert" className="text-sm text-destructive">
+                                {upload.message}
+                              </p>
+                              <label className="inline-flex cursor-pointer items-center text-sm underline">
+                                Retry
+                                <input
+                                  type="file"
+                                  accept="video/*"
+                                  className="sr-only"
+                                  aria-label={`Upload video for ${lesson.title}`}
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = "";
+                                    if (file) void handleVideoFile(lesson, file);
+                                  }}
+                                />
+                              </label>
+                            </div>
+                          );
+                        }
+
+                        if (upload && upload.phase === "creating") {
+                          return <p className="text-sm text-muted-foreground">Preparing…</p>;
+                        }
+
+                        if (upload && upload.phase === "uploading") {
+                          return (
+                            <div className="space-y-1">
+                              <progress
+                                role="progressbar"
+                                aria-valuenow={upload.progress}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                value={upload.progress}
+                                max={100}
+                                className="w-full"
+                              />
+                              <p className="text-sm text-muted-foreground">
+                                Uploading {upload.progress}%
+                              </p>
+                            </div>
+                          );
+                        }
+
+                        if (lesson.bunnyVideoId !== null) {
+                          return (
+                            <p className="text-sm text-muted-foreground">
+                              {statusBadgeText(lesson.bunnyStatus)}
+                            </p>
+                          );
+                        }
+
+                        return (
+                          <label className="inline-flex cursor-pointer items-center text-sm underline">
+                            Add video
+                            <input
+                              type="file"
+                              accept="video/*"
+                              className="sr-only"
+                              aria-label={`Upload video for ${lesson.title}`}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = "";
+                                if (file) void handleVideoFile(lesson, file);
+                              }}
+                            />
+                          </label>
+                        );
+                      })()}
                     </li>
                   ))}
                 </ul>
