@@ -14,14 +14,25 @@ import {
 // PR-3A/T10 — proves the OUTCOME states a Bunny upload can leave a lesson in
 // (finished / uploading / not-started) drive both the admin editor UI and the
 // watch-page playability gate, end to end against a real DB.
+// Extended for PR-3B/T5 (duration surfaced on a finished lesson row) and
+// PR-3B/T2 (errored lesson surfaces "Upload failed" + a re-upload affordance).
 //
-// What this spec deliberately does NOT cover: the real browser -> Bunny TUS
-// byte-upload. That round trip (createVideoAction + tus-js-client actually
-// streaming bytes to Bunny's storage endpoint) needs live Bunny credentials
-// and a reachable Bunny API — it cannot run in CI. It's covered manually via
-// `/verify` with live creds. This spec instead seeds the three outcomes an
-// upload can produce directly and asserts the UI/gate react correctly to
-// each — the CI-runnable slice of T8 (editor affordances) + T6 (watch gate).
+// What this spec deliberately does NOT cover:
+// - The real browser -> Bunny TUS byte-upload. That round trip
+//   (createVideoAction + tus-js-client actually streaming bytes to Bunny's
+//   storage endpoint) needs live Bunny credentials and a reachable Bunny API
+//   — it cannot run in CI. It's covered manually via `/verify` with live
+//   creds. This spec instead seeds the outcomes an upload can produce
+//   directly and asserts the UI/gate react correctly to each — the
+//   CI-runnable slice of T8 (editor affordances) + T6 (watch gate).
+// - PR-3B's recurring poll -> "finished" flip (refreshStatusAction ->
+//   resolveStatus -> getVideoStatus against live Bunny) — the status
+//   transition itself needs a live/mocked Bunny API and cannot run in CI.
+//   Covered manually via `/verify` with live BUNNY_STREAM_* creds.
+// - PR-3B's best-effort `deleteVideo` cleanup on lesson/course delete — also
+//   needs a live/mocked Bunny API to observe the outbound call succeeding or
+//   being swallowed. Covered manually via `/verify` with live
+//   BUNNY_STREAM_* creds.
 //
 // Two actors, serial (mirrors watch-not-recorded.spec.ts / admin-course-tree.spec.ts):
 //   1. An admin viewing the editor — asserts the three lesson rows render
@@ -71,12 +82,21 @@ test("admin editor: the three lessons render their correct video affordance", as
 
   await expect(page.getByText("Finished Lesson")).toBeVisible();
   await expect(page.getByText("Video ready")).toBeVisible();
+  // PR-3B/T5 — duration surfaces on a finished lesson row: seeded
+  // durationSeconds: 120 -> formatLessonDuration(120) -> "2 min".
+  await expect(page.getByText("2 min")).toBeVisible();
 
   await expect(page.getByText("Uploading Lesson")).toBeVisible();
   await expect(page.getByText("Processing…")).toBeVisible();
 
   await expect(page.getByText("Title Only Lesson")).toBeVisible();
   await expect(page.getByLabel(/Upload video for Title Only Lesson/)).toBeAttached();
+
+  // PR-3B/T2 — an errored lesson surfaces a role="alert" failure message and
+  // a re-upload affordance (not just the plain upload-prompt above).
+  await expect(page.getByText("Errored Lesson")).toBeVisible();
+  await expect(page.getByText("Upload failed")).toBeVisible();
+  await expect(page.getByLabel(/Re-upload video for Errored Lesson/)).toBeAttached();
 });
 
 test("enrolled student: finished lesson plays, uploading lesson still gates to coming-soon", async ({

@@ -29,15 +29,17 @@ import { PrismaClient } from "../src/generated/prisma/client";
 //                              PR2/T6 "watch page shows coming-soon, no
 //                              player" fixture.
 //   seed-video-course <courseId> <slug> <sectionId> <finishedLessonId>
-//                     <uploadingLessonId> <titleOnlyLessonId>
-//                              upsert a course with ONE section + THREE
+//                     <uploadingLessonId> <titleOnlyLessonId> <erroredLessonId>
+//                              upsert a course with ONE section + FOUR
 //                              lessons: one bunnyStatus:"finished" (playable),
 //                              one bunnyStatus:"uploading" (still gated
-//                              coming-soon per T6), and one title-only
-//                              (bunnyVideoId null) — PR-3A/T10 admin editor +
-//                              watch-gate e2e fixture. The real byte-upload
-//                              round trip needs live Bunny creds and is
-//                              covered by manual /verify, not this fixture.
+//                              coming-soon per T6), one title-only
+//                              (bunnyVideoId null), and one bunnyStatus:"errored"
+//                              (re-upload affordance, PR-3B/T2) — PR-3A/T10 +
+//                              PR-3B/T2 admin editor + watch-gate e2e fixture.
+//                              The real byte-upload round trip needs live
+//                              Bunny creds and is covered by manual /verify,
+//                              not this fixture.
 //   mkcourse <courseId> <slug> <title> <teacherEmail>
 //                              upsert a bare course (no content nodes) owned by
 //                              the given (already signed-up) teacher — T3
@@ -129,8 +131,15 @@ async function main() {
       );
     }
 
-    const [courseId, slug, sectionId, finishedLessonId, uploadingLessonId, titleOnlyLessonId] =
-      args;
+    const [
+      courseId,
+      slug,
+      sectionId,
+      finishedLessonId,
+      uploadingLessonId,
+      titleOnlyLessonId,
+      erroredLessonId,
+    ] = args;
     await prisma.course.upsert({
       where: { id: courseId },
       update: { title: "E2E Video Course", slug },
@@ -206,6 +215,25 @@ async function main() {
         type: "lesson",
         title: "Title Only Lesson",
         order: 2,
+      },
+    });
+    await prisma.contentNode.upsert({
+      where: { id: erroredLessonId },
+      update: {
+        title: "Errored Lesson",
+        parentId: sectionId,
+        bunnyVideoId: "e2e-video-errored",
+        bunnyStatus: "errored",
+      },
+      create: {
+        id: erroredLessonId,
+        courseId,
+        parentId: sectionId,
+        type: "lesson",
+        title: "Errored Lesson",
+        order: 3,
+        bunnyVideoId: "e2e-video-errored",
+        bunnyStatus: "errored",
       },
     });
     return;

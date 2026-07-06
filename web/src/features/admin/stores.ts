@@ -34,6 +34,7 @@ import type {
   LessonVideoStore,
   LessonVideoStatus,
   LessonVideoRef,
+  VideoCleanupStore,
 } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -412,7 +413,41 @@ export const nodeStore = {
     });
     return row as LessonVideoRef | null;
   },
-} satisfies ContentNodeStore & LessonVideoStore;
+
+  // -------------------------------------------------------------------------
+  // T3 (PR-3B) — VideoCleanupStore: enumerate the Bunny guid(s) a node-delete
+  // should also clean up. The tree is one level deep (sections have
+  // parentId:null, lessons have parentId = section.id), so a single query
+  // covers both "delete a lesson directly" (id === nodeId) and "delete a
+  // section" (parentId === nodeId, its child lessons).
+  // -------------------------------------------------------------------------
+
+  async listDescendantVideoGuids(nodeId: string): Promise<string[]> {
+    const rows = await prisma.contentNode.findMany({
+      where: { OR: [{ id: nodeId }, { parentId: nodeId }], bunnyVideoId: { not: null } },
+      select: { bunnyVideoId: true },
+    });
+    return rows
+      .map((r: { bunnyVideoId: string | null }) => r.bunnyVideoId)
+      .filter((g: string | null): g is string => g !== null);
+  },
+
+  // -------------------------------------------------------------------------
+  // T4 (PR-3B) — VideoCleanupStore: enumerate every Bunny guid under a whole
+  // course, for best-effort cleanup before a course delete cascades away its
+  // content nodes.
+  // -------------------------------------------------------------------------
+
+  async listCourseVideoGuids(courseId: string): Promise<string[]> {
+    const rows = await prisma.contentNode.findMany({
+      where: { courseId, bunnyVideoId: { not: null } },
+      select: { bunnyVideoId: true },
+    });
+    return rows
+      .map((r: { bunnyVideoId: string | null }) => r.bunnyVideoId)
+      .filter((g: string | null): g is string => g !== null);
+  },
+} satisfies ContentNodeStore & LessonVideoStore & VideoCleanupStore;
 
 export const userProvisionStore = {
   async createStudent({ email, name, password }): Promise<CreateStudentResult> {

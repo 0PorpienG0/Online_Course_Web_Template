@@ -40,6 +40,9 @@ export const VIDEO_SECTION_ID = "e2e-video-section";
 export const VIDEO_LESSON_FINISHED_ID = "e2e-video-lesson-finished";
 export const VIDEO_LESSON_UPLOADING_ID = "e2e-video-lesson-uploading";
 export const VIDEO_LESSON_TITLE_ONLY_ID = "e2e-video-lesson-title-only";
+// PR-3B/T2 — a fourth lesson carrying bunnyStatus:"errored", for the
+// re-upload affordance fixture (admin editor "Upload failed" + re-upload input).
+export const VIDEO_LESSON_ERRORED_ID = "e2e-video-lesson-errored";
 
 function run(...args: string[]): void {
   // shell: true needed on Windows where npx resolves to npx.cmd (a batch
@@ -97,9 +100,10 @@ export function seedUnrecordedCourse(): void {
   );
 }
 
-// Upsert a course with ONE section + THREE lessons covering the outcomes an
+// Upsert a course with ONE section + FOUR lessons covering the outcomes an
 // upload can leave behind: finished (playable), uploading (still gated
-// coming-soon per T6), and title-only (no video yet) — PR-3A/T10 fixture.
+// coming-soon per T6), title-only (no video yet), and errored (re-upload
+// affordance) — PR-3A/T10 + PR-3B/T2 fixture.
 export function seedVideoCourse(): void {
   run(
     "seed-video-course",
@@ -109,6 +113,7 @@ export function seedVideoCourse(): void {
     VIDEO_LESSON_FINISHED_ID,
     VIDEO_LESSON_UPLOADING_ID,
     VIDEO_LESSON_TITLE_ONLY_ID,
+    VIDEO_LESSON_ERRORED_ID,
   );
 }
 

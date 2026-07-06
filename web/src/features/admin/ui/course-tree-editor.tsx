@@ -18,7 +18,7 @@
 // below. This is optimistic-UI groundwork (later slices); behavior here is
 // otherwise unchanged from the original single-flag `pending` model.
 
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import * as tus from "tus-js-client";
 
@@ -33,6 +33,7 @@ import {
 } from "@/features/admin/content-nodes";
 import { createVideoAction, refreshStatusAction } from "@/features/admin/content-video";
 import type { AdminCourseTree, AdminLessonRow } from "@/features/admin/content-node-core";
+import { formatLessonDuration } from "@/features/player/outline-core";
 import { authzReasonCopy } from "./authz-reason-copy";
 
 const REASON_COPY: Record<string, string> = {
@@ -152,7 +153,14 @@ function patchAddLesson(
         ...section,
         lessons: [
           ...section.lessons,
-          { id: tempId, title, order: nextOrder, bunnyVideoId: null, bunnyStatus: null },
+          {
+            id: tempId,
+            title,
+            order: nextOrder,
+            bunnyVideoId: null,
+            bunnyStatus: null,
+            durationSeconds: null,
+          },
         ],
       };
     }),
@@ -192,6 +200,29 @@ function swapInArray<T>(arr: T[], i: number, direction: "up" | "down"): T[] | nu
   const next = [...arr];
   [next[i], next[j]] = [next[j], next[i]];
   return next;
+}
+
+// T1 (PR-3B) — pure patch for the recurring status poll: updates only the
+// matching lesson's `bunnyStatus`, leaving everything else untouched.
+// Returns `t` unchanged when the status already matches, so a no-op tick
+// (the common case — Bunny hasn't moved on) doesn't even create a new tree
+// object (helps, though the effect's re-run is already gated on `pendingKey`
+// below, not on tree identity).
+function patchLessonStatus(
+  t: AdminCourseTree,
+  lessonId: string,
+  status: string,
+): AdminCourseTree {
+  let changed = false;
+  const sections = t.sections.map((section) => {
+    const lessons = section.lessons.map((lesson) => {
+      if (lesson.id !== lessonId || lesson.bunnyStatus === status) return lesson;
+      changed = true;
+      return { ...lesson, bunnyStatus: status };
+    });
+    return lessons === section.lessons ? section : { ...section, lessons };
+  });
+  return changed ? { sections } : t;
 }
 
 function patchSwapNode(
@@ -262,6 +293,50 @@ export function CourseTreeEditor({
   // Server order captured at the start of a drain batch; a mid-queue failure
   // reverts the mirror to it, then refreshes to reconcile with real truth.
   const reorderRevertSnapshot = useRef<AdminCourseTree | null>(null);
+
+  // T1 (PR-3B) — recurring status poll. Any lesson still non-terminal
+  // (uploading/processing) is polled every 5s until it reaches a terminal
+  // status (finished/errored) or the component unmounts. Derived entirely
+  // from the mirror, so it engages both on mount (already-pending lessons)
+  // and after an upload (onSuccess → router.refresh reseeds the mirror via
+  // the D2 resync above, which re-triggers this). Best-effort: a rejected or
+  // {ok:false} refresh is swallowed and retried on the next tick.
+  //
+  // The effect deps are a STABLE serialization of the pending-lesson id set
+  // (pendingKey), NOT the tree/array identity: every setTree makes a new tree
+  // object, so keying on identity would tear down + recreate the interval on
+  // every unchanged-status tick, resetting the 5s timer so the poll would
+  // never fire twice. Keying on the sorted-id string means the interval
+  // survives unchanged ticks and only re-subscribes when the pending set
+  // actually shrinks (a lesson went terminal) or empties.
+  const pendingLessonIds = useMemo(
+    () =>
+      tree.sections.flatMap((section) =>
+        section.lessons
+          .filter(
+            (lesson) =>
+              lesson.bunnyVideoId !== null &&
+              (lesson.bunnyStatus === "uploading" || lesson.bunnyStatus === "processing"),
+          )
+          .map((lesson) => lesson.id),
+      ),
+    [tree],
+  );
+  const pendingKey = [...pendingLessonIds].sort().join(",");
+  useEffect(() => {
+    if (pendingLessonIds.length === 0) return;
+    const interval = setInterval(() => {
+      for (const lessonId of pendingLessonIds) {
+        refreshStatusAction({ lessonId })
+          .then((res) => {
+            if (res.ok) setTree((t) => patchLessonStatus(t, lessonId, res.status));
+          })
+          .catch(() => {});
+      }
+    }, 5000);
+    return () => clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingKey]);
 
   function setPendingNode(id: string) {
     setPendingNodes((prev) => ({ ...prev, [id]: true }));
@@ -667,7 +742,14 @@ export function CourseTreeEditor({
                           </form>
                         ) : (
                           <>
-                            <span className="text-sm">{lesson.title}</span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm">{lesson.title}</span>
+                              {formatLessonDuration(lesson.durationSeconds) && (
+                                <span className="text-xs text-muted-foreground">
+                                  {formatLessonDuration(lesson.durationSeconds)}
+                                </span>
+                              )}
+                            </div>
                             <div className="flex items-center gap-1">
                               <Button
                                 type="button"
@@ -795,6 +877,34 @@ export function CourseTreeEditor({
                         }
 
                         if (lesson.bunnyVideoId !== null) {
+                          // T2 (PR-3B) — an errored lesson (no in-flight
+                          // upload entry — e.g. discovered on load/poll) gets
+                          // the same destructive alert + recovery affordance
+                          // as the in-flight upload.phase === "error" branch
+                          // above, so a failed video isn't a dead end.
+                          if (lesson.bunnyStatus === "errored") {
+                            return (
+                              <div className="space-y-1">
+                                <p role="alert" className="text-sm text-destructive">
+                                  {statusBadgeText(lesson.bunnyStatus)}
+                                </p>
+                                <label className="inline-flex cursor-pointer items-center text-sm underline">
+                                  Re-upload
+                                  <input
+                                    type="file"
+                                    accept="video/*"
+                                    className="sr-only"
+                                    aria-label={`Re-upload video for ${lesson.title}`}
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      e.target.value = "";
+                                      if (file) void handleVideoFile(lesson, file);
+                                    }}
+                                  />
+                                </label>
+                              </div>
+                            );
+                          }
                           return (
                             <p className="text-sm text-muted-foreground">
                               {statusBadgeText(lesson.bunnyStatus)}

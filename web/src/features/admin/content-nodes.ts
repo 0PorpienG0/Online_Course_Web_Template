@@ -18,6 +18,7 @@
 
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import { roleStore, courseStore, nodeStore } from "./stores";
+import { deleteVideo } from "./bunny-stream";
 import {
   createSection,
   createLesson,
@@ -86,10 +87,27 @@ export async function deleteNodeAction(input: {
     return { ok: false, reason: "unauthorized" };
   }
 
-  return deleteNode(stores, {
+  // Enumerate BEFORE the core delete — the DB cascade wipes the rows, so the
+  // guids must be read while they still exist. This read is unauthenticated
+  // against the core's authorization, but its result is discarded below if
+  // the core refuses the delete (no Bunny calls happen in that case).
+  const guids = await nodeStore.listDescendantVideoGuids(input.nodeId);
+
+  const result = await deleteNode(stores, {
     actorUserId: guard.user.id,
     nodeId: input.nodeId,
   });
+
+  // Best-effort Bunny cleanup, ONLY after the core has authorized + deleted
+  // the node. SECURITY: a non-owner/unauthorized caller gets
+  // result.ok === false here → zero Bunny calls. A rejected/failed
+  // deleteVideo is swallowed — the DB delete already happened, so the action
+  // still reports the core's success.
+  if (result.ok) {
+    await Promise.all(guids.map((guid) => deleteVideo(guid).catch(() => {})));
+  }
+
+  return result;
 }
 
 export async function reorderNodeAction(input: {
