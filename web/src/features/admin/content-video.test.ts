@@ -24,6 +24,7 @@ const {
   backfillDuration,
   clearVideo,
   getVideoRef,
+  setUploadDeadline,
   createVideo,
   getVideoStatus,
   mintTusUpload,
@@ -44,6 +45,7 @@ const {
   backfillDuration: vi.fn(),
   clearVideo: vi.fn(),
   getVideoRef: vi.fn(),
+  setUploadDeadline: vi.fn(),
   createVideo: vi.fn(),
   getVideoStatus: vi.fn(),
   mintTusUpload: vi.fn(),
@@ -70,6 +72,7 @@ vi.mock("./stores", () => ({
     backfillDuration,
     clearVideo,
     getVideoRef,
+    setUploadDeadline,
   },
 }));
 
@@ -100,6 +103,7 @@ const storeAndGatewayMocks = [
   backfillDuration,
   clearVideo,
   getVideoRef,
+  setUploadDeadline,
   createVideo,
   getVideoStatus,
   mintTusUpload,
@@ -154,6 +158,7 @@ describe("content-video actions — authorized wiring", () => {
       expect.objectContaining({ actorUserId: "user-1", lessonId: "l1", title: "X" }),
     );
     expect(mintTusUpload).toHaveBeenCalledWith("g1");
+    expect(setUploadDeadline).toHaveBeenCalledWith("l1", new Date(123 * 1000));
     expect(result).toEqual({
       ok: true,
       guid: "g1",
@@ -168,6 +173,17 @@ describe("content-video actions — authorized wiring", () => {
     });
   });
 
+  it("createVideoAction returns misconfigured and does not record an upload deadline when mintTusUpload fails", async () => {
+    sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "user-1" } });
+    attachVideo.mockResolvedValue({ ok: true, guid: "g1" });
+    mintTusUpload.mockReturnValue({ ok: false, reason: "misconfigured" });
+
+    const result = await createVideoAction({ lessonId: "l1", title: "X" });
+
+    expect(result).toEqual({ ok: false, reason: "misconfigured" });
+    expect(setUploadDeadline).not.toHaveBeenCalled();
+  });
+
   it("refreshStatusAction passes guard.user.id as actorUserId to resolveStatus", async () => {
     sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "user-1" } });
     resolveStatus.mockResolvedValue({ ok: true, status: "finished", durationSeconds: 42 });
@@ -176,7 +192,7 @@ describe("content-video actions — authorized wiring", () => {
 
     expect(resolveStatus).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ actorUserId: "user-1", lessonId: "l1" }),
+      expect.objectContaining({ actorUserId: "user-1", lessonId: "l1", now: expect.any(Date) }),
     );
     expect(result).toEqual({ ok: true, status: "finished", durationSeconds: 42 });
   });

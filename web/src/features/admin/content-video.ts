@@ -59,6 +59,13 @@ export async function createVideoAction(input: {
     return { ok: false, reason: "misconfigured" };
   }
 
+  // Record the TUS signature deadline so the on-load/poll expiry floor can
+  // later flip a provably-interrupted upload (never reached Bunny) to
+  // errored, instead of leaving it stuck in "pending" forever. Called on the
+  // concrete nodeStore (not the pure-core `stores` object) since this is
+  // purely a side effect, not part of VideoAttachStores' typed contract.
+  await nodeStore.setUploadDeadline(input.lessonId, new Date(upload.expiration * 1000));
+
   return { ok: true, guid: result.guid, upload };
 }
 
@@ -73,5 +80,6 @@ export async function refreshStatusAction(input: {
   return resolveStatus(stores, {
     actorUserId: guard.user.id,
     lessonId: input.lessonId,
+    now: new Date(),
   });
 }

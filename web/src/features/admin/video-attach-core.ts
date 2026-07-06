@@ -25,6 +25,37 @@
 import { authorizeAdminAction, type AdminAuthzReason } from "./capabilities";
 import type { ContentNodeStore, CourseOwnershipStore, LessonVideoStore, LessonVideoStatus, RoleStore } from "./types";
 
+/**
+ * Floors a freshly-polled Bunny status against the upload's signature
+ * deadline. Rationale: right after a TUS transfer completes, Bunny can sit
+ * at code 0/1 — which `mapBunnyStatus` reports as "uploading" — for a few
+ * seconds while it starts ingesting. That means "uploading" is ambiguous: it
+ * could be a live, still-in-flight upload, OR a transfer that died mid-way
+ * and will never progress. The ONLY provably-terminal signal we have that an
+ * upload is dead is `now > expiresAt` — once the signature window used to
+ * authorize the TUS upload has expired, no further bytes can legally arrive,
+ * so a status still stuck on "uploading" past that point is conclusively an
+ * interrupted upload, not a slow one. A row that actually reached "finished"
+ * is reported as "finished" directly by Bunny and is kept as finished even
+ * past its deadline — the floor only ever demotes "uploading", never
+ * "finished" or "processing". `storedStatus === "errored"` is sticky: once a
+ * row has been marked errored, it never gets resurrected back to
+ * "uploading" by a stale/racing Bunny poll.
+ */
+export function applyExpiryFloor(args: {
+  bunnyStatus: LessonVideoStatus;
+  storedStatus: string | null;
+  expiresAt: Date | null;
+  now: Date;
+}): LessonVideoStatus {
+  const { bunnyStatus, storedStatus, expiresAt, now } = args;
+  if (bunnyStatus === "uploading") {
+    if (storedStatus === "errored") return "errored"; // sticky: never resurrect a failed row
+    if (expiresAt !== null && now > expiresAt) return "errored"; // provably interrupted: past the signature deadline
+  }
+  return bunnyStatus; // processing/finished/errored pass straight through
+}
+
 export interface BunnyVideoGateway {
   createVideo(
     title: string,
@@ -110,6 +141,7 @@ export async function attachVideo(
 export interface ResolveStatusInput {
   actorUserId: string;
   lessonId: string;
+  now: Date;
 }
 
 export type ResolveStatusResult =
@@ -155,10 +187,17 @@ export async function resolveStatus(
     return { ok: false, reason: "bunny_error" };
   }
 
-  await stores.nodeStore.setBunnyStatus(lessonId, status.status);
+  const resolved = applyExpiryFloor({
+    bunnyStatus: status.status,
+    storedStatus: ref.bunnyStatus,
+    expiresAt: ref.bunnyUploadExpiresAt ?? null,
+    now: input.now,
+  });
+
+  await stores.nodeStore.setBunnyStatus(lessonId, resolved);
   if (status.status === "finished" && status.durationSeconds !== null) {
     await stores.nodeStore.backfillDuration(lessonId, status.durationSeconds);
   }
 
-  return { ok: true, status: status.status, durationSeconds: status.durationSeconds };
+  return { ok: true, status: resolved, durationSeconds: status.durationSeconds };
 }

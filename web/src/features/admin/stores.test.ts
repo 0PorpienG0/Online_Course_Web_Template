@@ -601,7 +601,13 @@ describe("nodeStore.getVideoRef", () => {
     expect(contentNode.findUnique).toHaveBeenCalledTimes(1);
     expect(contentNode.findUnique).toHaveBeenCalledWith({
       where: { id: "node-1" },
-      select: { courseId: true, type: true, bunnyVideoId: true, bunnyStatus: true },
+      select: {
+        courseId: true,
+        type: true,
+        bunnyVideoId: true,
+        bunnyStatus: true,
+        bunnyUploadExpiresAt: true,
+      },
     });
     expect(ref).toEqual({
       courseId: "course-1",
@@ -620,5 +626,29 @@ describe("nodeStore.getVideoRef", () => {
     const ref = await nodeStore.getVideoRef("ghost");
 
     expect(ref).toBeNull();
+  });
+});
+
+describe("nodeStore.setUploadDeadline", () => {
+  beforeEach(() => {
+    (prisma as unknown as { contentNode: unknown }).contentNode = {
+      update: vi.fn(),
+    };
+  });
+
+  it("issues a single update scoped by id, setting bunnyUploadExpiresAt", async () => {
+    const { contentNode } = prisma as unknown as {
+      contentNode: { update: ReturnType<typeof vi.fn> };
+    };
+    contentNode.update.mockResolvedValueOnce({});
+    const deadline = new Date("2026-07-07T00:00:00.000Z");
+
+    await nodeStore.setUploadDeadline("node-1", deadline);
+
+    expect(contentNode.update).toHaveBeenCalledTimes(1);
+    expect(contentNode.update).toHaveBeenCalledWith({
+      where: { id: "node-1" },
+      data: { bunnyUploadExpiresAt: deadline },
+    });
   });
 });

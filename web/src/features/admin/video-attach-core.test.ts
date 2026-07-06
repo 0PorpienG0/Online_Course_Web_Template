@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { attachVideo, resolveStatus } from "./video-attach-core";
+import { attachVideo, resolveStatus, applyExpiryFloor } from "./video-attach-core";
 import type { VideoAttachStores, BunnyVideoGateway } from "./video-attach-core";
 import type { NodeRow, LessonVideoRef, Role, LessonVideoStatus } from "./types";
 
@@ -60,6 +60,9 @@ function makeStores(opts: {
       async backfillDuration(nodeId: string, durationSeconds: number) {
         backfillDurationCalls.push({ nodeId, durationSeconds });
       },
+      async setUploadDeadline() {
+        // unused by video-attach-core
+      },
       async clearVideo() {
         // unused by video-attach-core
       },
@@ -89,6 +92,10 @@ function makeStores(opts: {
 
 const lesson1: NodeRow = { id: "lesson-1", courseId: "course-1", parentId: "section-1", type: "lesson" };
 const container1: NodeRow = { id: "section-1", courseId: "course-1", parentId: null, type: "container" };
+
+// Fixed "now" for resolveStatus regression tests below — none of these cases
+// care about the expiry floor, so any stable Date works.
+const FIXED_NOW = new Date("2026-01-01T00:00:00.000Z");
 
 describe("attachVideo", () => {
   it("admin -> ok:true, createVideo called once, guid+status persisted", async () => {
@@ -264,7 +271,7 @@ describe("resolveStatus", () => {
       getVideoStatusResult: { ok: true, status: "finished", durationSeconds: 342 },
     });
 
-    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1" });
+    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1", now: FIXED_NOW });
 
     expect(result).toEqual({ ok: true, status: "finished", durationSeconds: 342 });
     expect(getVideoStatusCalls).toEqual(["bunny-guid-1"]);
@@ -281,7 +288,7 @@ describe("resolveStatus", () => {
       getVideoStatusResult: { ok: true, status: "processing", durationSeconds: null },
     });
 
-    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1" });
+    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1", now: FIXED_NOW });
 
     expect(result).toEqual({ ok: true, status: "processing", durationSeconds: null });
     expect(setBunnyStatusCalls).toEqual([{ nodeId: "lesson-1", bunnyStatus: "processing" }]);
@@ -297,7 +304,7 @@ describe("resolveStatus", () => {
       },
     });
 
-    const result = await resolveStatus(stores, { actorUserId: "teacher-1", lessonId: "lesson-1" });
+    const result = await resolveStatus(stores, { actorUserId: "teacher-1", lessonId: "lesson-1", now: FIXED_NOW });
 
     expect(result.ok).toBe(true);
   });
@@ -311,7 +318,7 @@ describe("resolveStatus", () => {
       },
     });
 
-    const result = await resolveStatus(stores, { actorUserId: "teacher-1", lessonId: "lesson-1" });
+    const result = await resolveStatus(stores, { actorUserId: "teacher-1", lessonId: "lesson-1", now: FIXED_NOW });
 
     expect(result).toEqual({ ok: false, reason: "not_owner" });
     expect(getVideoStatusCalls).toHaveLength(0);
@@ -327,7 +334,7 @@ describe("resolveStatus", () => {
       },
     });
 
-    const result = await resolveStatus(stores, { actorUserId: "student-1", lessonId: "lesson-1" });
+    const result = await resolveStatus(stores, { actorUserId: "student-1", lessonId: "lesson-1", now: FIXED_NOW });
 
     expect(result).toEqual({ ok: false, reason: "not_staff" });
     expect(getVideoStatusCalls).toHaveLength(0);
@@ -336,7 +343,7 @@ describe("resolveStatus", () => {
   it("getVideoRef null -> not_found, zero bunny calls", async () => {
     const { stores, getVideoStatusCalls } = makeStores({ role: "admin", videoRefs: {} });
 
-    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "ghost" });
+    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "ghost", now: FIXED_NOW });
 
     expect(result).toEqual({ ok: false, reason: "not_found" });
     expect(getVideoStatusCalls).toHaveLength(0);
@@ -350,7 +357,7 @@ describe("resolveStatus", () => {
       },
     });
 
-    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "section-1" });
+    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "section-1", now: FIXED_NOW });
 
     expect(result).toEqual({ ok: false, reason: "not_found" });
     expect(getVideoStatusCalls).toHaveLength(0);
@@ -364,7 +371,7 @@ describe("resolveStatus", () => {
       },
     });
 
-    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1" });
+    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1", now: FIXED_NOW });
 
     expect(result).toEqual({ ok: false, reason: "not_found" });
     expect(getVideoStatusCalls).toHaveLength(0);
@@ -379,7 +386,7 @@ describe("resolveStatus", () => {
       getVideoStatusResult: { ok: false, reason: "bunny_error", status: 500 },
     });
 
-    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1" });
+    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1", now: FIXED_NOW });
 
     expect(result).toEqual({ ok: false, reason: "bunny_error" });
     expect(setBunnyStatusCalls).toHaveLength(0);
@@ -389,10 +396,139 @@ describe("resolveStatus", () => {
   it("empty lessonId -> invalid_input, getUserRole NOT called", async () => {
     const { stores, roleCalls, getVideoStatusCalls } = makeStores({ role: "admin" });
 
-    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "   " });
+    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "   ", now: FIXED_NOW });
 
     expect(result).toEqual({ ok: false, reason: "invalid_input" });
     expect(roleCalls.count).toBe(0);
     expect(getVideoStatusCalls).toHaveLength(0);
+  });
+
+  it("uploading + expiresAt in the past -> floored to errored, persisted + returned", async () => {
+    const past = new Date("2020-01-01T00:00:00.000Z");
+    const now = new Date("2026-01-01T00:00:00.000Z");
+    const { stores, setBunnyStatusCalls } = makeStores({
+      role: "admin",
+      videoRefs: {
+        "lesson-1": {
+          courseId: "course-1",
+          type: "lesson",
+          bunnyVideoId: "bunny-guid-1",
+          bunnyStatus: "uploading",
+          bunnyUploadExpiresAt: past,
+        },
+      },
+      getVideoStatusResult: { ok: true, status: "uploading", durationSeconds: null },
+    });
+
+    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1", now });
+
+    expect(result).toEqual({ ok: true, status: "errored", durationSeconds: null });
+    expect(setBunnyStatusCalls).toEqual([{ nodeId: "lesson-1", bunnyStatus: "errored" }]);
+  });
+
+  it("uploading + expiresAt in the future -> stays uploading, persisted + returned", async () => {
+    const future = new Date("2099-01-01T00:00:00.000Z");
+    const now = new Date("2026-01-01T00:00:00.000Z");
+    const { stores, setBunnyStatusCalls } = makeStores({
+      role: "admin",
+      videoRefs: {
+        "lesson-1": {
+          courseId: "course-1",
+          type: "lesson",
+          bunnyVideoId: "bunny-guid-1",
+          bunnyStatus: "uploading",
+          bunnyUploadExpiresAt: future,
+        },
+      },
+      getVideoStatusResult: { ok: true, status: "uploading", durationSeconds: null },
+    });
+
+    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1", now });
+
+    expect(result).toEqual({ ok: true, status: "uploading", durationSeconds: null });
+    expect(setBunnyStatusCalls).toEqual([{ nodeId: "lesson-1", bunnyStatus: "uploading" }]);
+  });
+});
+
+describe("applyExpiryFloor", () => {
+  const past = new Date("2020-01-01T00:00:00.000Z");
+  const future = new Date("2099-01-01T00:00:00.000Z");
+  const now = new Date("2026-01-01T00:00:00.000Z");
+
+  it("uploading + expiresAt in the past + storedStatus not errored -> errored", () => {
+    const result = applyExpiryFloor({
+      bunnyStatus: "uploading",
+      storedStatus: "uploading",
+      expiresAt: past,
+      now,
+    });
+
+    expect(result).toBe("errored");
+  });
+
+  it("uploading + expiresAt in the future -> uploading", () => {
+    const result = applyExpiryFloor({
+      bunnyStatus: "uploading",
+      storedStatus: "uploading",
+      expiresAt: future,
+      now,
+    });
+
+    expect(result).toBe("uploading");
+  });
+
+  it("uploading + expiresAt null -> uploading", () => {
+    const result = applyExpiryFloor({
+      bunnyStatus: "uploading",
+      storedStatus: "uploading",
+      expiresAt: null,
+      now,
+    });
+
+    expect(result).toBe("uploading");
+  });
+
+  it("uploading + storedStatus errored (sticky) + expiresAt in the future -> errored", () => {
+    const result = applyExpiryFloor({
+      bunnyStatus: "uploading",
+      storedStatus: "errored",
+      expiresAt: future,
+      now,
+    });
+
+    expect(result).toBe("errored");
+  });
+
+  it("processing -> processing (pass-through, even past deadline)", () => {
+    const result = applyExpiryFloor({
+      bunnyStatus: "processing",
+      storedStatus: "uploading",
+      expiresAt: past,
+      now,
+    });
+
+    expect(result).toBe("processing");
+  });
+
+  it("finished + expiresAt in the past -> finished (kept, slow-but-completed upload)", () => {
+    const result = applyExpiryFloor({
+      bunnyStatus: "finished",
+      storedStatus: "uploading",
+      expiresAt: past,
+      now,
+    });
+
+    expect(result).toBe("finished");
+  });
+
+  it("errored -> errored", () => {
+    const result = applyExpiryFloor({
+      bunnyStatus: "errored",
+      storedStatus: "uploading",
+      expiresAt: past,
+      now,
+    });
+
+    expect(result).toBe("errored");
   });
 });

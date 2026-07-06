@@ -286,6 +286,10 @@ export interface LessonVideoRef {
   type: ContentNodeType;
   bunnyVideoId: string | null;
   bunnyStatus: string | null;
+  /** TUS signature expiry (interrupted-upload recovery). OPTIONAL so existing
+   * in-memory fakes/fixtures compile without widening; the real getVideoRef
+   * selects it. `null` = never minted / legacy row. */
+  bunnyUploadExpiresAt?: Date | null;
 }
 
 /** Read+write seam for attaching/updating a lesson node's Bunny video fields
@@ -300,6 +304,9 @@ export interface LessonVideoStore {
   setBunnyStatus(nodeId: string, bunnyStatus: LessonVideoStatus): Promise<void>;
   /** Backfill the video duration once Bunny reports it (finished). */
   backfillDuration(nodeId: string, durationSeconds: number): Promise<void>;
+  /** Record the TUS upload signature expiry (set on every mint). Enables the
+   * expiry floor to flip a provably-interrupted "uploading" row to "errored". */
+  setUploadDeadline(nodeId: string, expiresAt: Date): Promise<void>;
   /** Clear video linkage (abandon/reconcile) — null guid + null status. */
   clearVideo(nodeId: string): Promise<void>;
   /** Read a lesson's courseId/type/bunnyVideoId/bunnyStatus (resolveStatus). */
