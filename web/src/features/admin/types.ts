@@ -305,3 +305,18 @@ export interface LessonVideoStore {
   /** Read a lesson's courseId/type/bunnyVideoId/bunnyStatus (resolveStatus). */
   getVideoRef(nodeId: string): Promise<LessonVideoRef | null>;
 }
+
+// ---------------------------------------------------------------------------
+// T3 (PR-3B) — best-effort Bunny cleanup on node delete.
+// ---------------------------------------------------------------------------
+
+/** Read-only seam for enumerating the Bunny video guid(s) a node-delete
+ * should also clean up. Kept separate from LessonVideoStore/ContentNodeStore
+ * (same reason CourseWriteStore is separate from CourseStore): existing
+ * exact-literal fakes must not gain new required members. The real
+ * `nodeStore` in stores.ts implements this too. */
+export interface VideoCleanupStore {
+  /** Bunny guids to delete when this node is removed: a lesson node → its own
+   *  bunnyVideoId (if any); a section node → its child lessons' bunnyVideoIds. */
+  listDescendantVideoGuids(nodeId: string): Promise<string[]>;
+}
