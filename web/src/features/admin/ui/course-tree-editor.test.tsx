@@ -580,6 +580,59 @@ describe("CourseTreeEditor", () => {
     });
   });
 
+  // T2 (PR-3B) — an `errored` lesson (a video was attached but Bunny/the
+  // upload ultimately failed, with no in-flight `uploads[lesson.id]` entry —
+  // e.g. after a page reload past the failed session) must be surfaced
+  // distinctly from the plain processing/finished cases, AND offer a way to
+  // recover without deleting + re-adding the lesson. Mirrors the existing
+  // upload.phase === "error" branch's role="alert" + Retry-label shape.
+  describe("errored video status surfacing (T2, PR-3B)", () => {
+    function treeWithStatus(bunnyStatus: string | null): AdminCourseTree {
+      return {
+        sections: [
+          {
+            id: "sec-1",
+            title: "Section One",
+            order: 1,
+            lessons: [
+              { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId: "guid-1", bunnyStatus },
+            ],
+          },
+        ],
+      };
+    }
+
+    it("shows the failure message as an alert for an errored lesson, unlike a processing lesson's plain status", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("errored")} />);
+      expect(screen.getByRole("alert")).toHaveTextContent(/upload failed/i);
+
+      cleanup();
+
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("processing")} />);
+      expect(screen.getByText(/processing…/i)).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("wires the re-upload input on an errored lesson to createVideoAction", async () => {
+      mockCreateVideo.mockResolvedValue({ ok: false, reason: "bunny_error" });
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("errored")} />);
+
+      const input = screen.getByLabelText(/re-upload video for lesson a/i);
+      fireEvent.change(input, { target: { files: [makeFile()] } });
+
+      await waitFor(() =>
+        expect(mockCreateVideo).toHaveBeenCalledWith({ lessonId: "les-1", title: "Lesson A" }),
+      );
+    });
+
+    it("does not surface an alert or re-upload input for a finished lesson", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("finished")} />);
+      expect(screen.getByText(/video ready/i)).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/re-upload video for lesson a/i)).not.toBeInTheDocument();
+    });
+  });
+
   // T1 (PR-3B) — recurring auto-poll for non-terminal (uploading/processing)
   // lessons. Uses fake timers scoped to this describe block only — the rest
   // of the file relies on userEvent/real timers, so we deliberately avoid

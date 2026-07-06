@@ -862,6 +862,34 @@ export function CourseTreeEditor({
                         }
 
                         if (lesson.bunnyVideoId !== null) {
+                          // T2 (PR-3B) — an errored lesson (no in-flight
+                          // upload entry — e.g. discovered on load/poll) gets
+                          // the same destructive alert + recovery affordance
+                          // as the in-flight upload.phase === "error" branch
+                          // above, so a failed video isn't a dead end.
+                          if (lesson.bunnyStatus === "errored") {
+                            return (
+                              <div className="space-y-1">
+                                <p role="alert" className="text-sm text-destructive">
+                                  {statusBadgeText(lesson.bunnyStatus)}
+                                </p>
+                                <label className="inline-flex cursor-pointer items-center text-sm underline">
+                                  Re-upload
+                                  <input
+                                    type="file"
+                                    accept="video/*"
+                                    className="sr-only"
+                                    aria-label={`Re-upload video for ${lesson.title}`}
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      e.target.value = "";
+                                      if (file) void handleVideoFile(lesson, file);
+                                    }}
+                                  />
+                                </label>
+                              </div>
+                            );
+                          }
                           return (
                             <p className="text-sm text-muted-foreground">
                               {statusBadgeText(lesson.bunnyStatus)}
