@@ -12,9 +12,11 @@
 //
 // Delete uses a light inline confirm (D13: sections/lessons delete freely —
 // this is NOT the heavy type-to-confirm reserved for whole-course delete in
-// course-delete-section.tsx). Only one action runs at a time (`pending`) —
-// simpler than per-node busy tracking, and fine for a low-frequency admin
-// authoring surface.
+// course-delete-section.tsx). T1 — busy-tracking is per-node (`pendingNodes`),
+// keyed by node id (plus sentinel keys for the add-section/add-lesson forms,
+// which aren't tied to an existing node id) — see the state declarations
+// below. This is optimistic-UI groundwork (later slices); behavior here is
+// otherwise unchanged from the original single-flag `pending` model.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -44,11 +46,11 @@ const REASON_COPY: Record<string, string> = {
   bunny_error: "Couldn't reach the video service. Try again.",
 };
 
-// T8 — per-lesson upload progress. Deliberately SEPARATE from the global
-// `pending` boolean above: a multi-minute TUS upload for one lesson must
-// never disable the rest of the tree (other lessons, other sections, the
-// add-section form). Keyed by lesson id; a lesson with no entry has no
-// in-flight upload this session.
+// T8 — per-lesson upload progress. Deliberately SEPARATE from `pendingNodes`
+// below: a multi-minute TUS upload for one lesson must never disable the
+// rest of the tree (other lessons, other sections, the add-section form).
+// Keyed by lesson id; a lesson with no entry has no in-flight upload this
+// session.
 type LessonUpload =
   | { phase: "creating"; progress: number }
   | { phase: "uploading"; progress: number }
@@ -70,25 +72,51 @@ interface EditTarget {
   title: string;
 }
 
+// T1 — sentinel pending-map keys for forms not tied to an existing node id.
+// Chosen so they cannot collide with real node ids (which come from the DB).
+const ADD_SECTION_PENDING_KEY = "__addSection__";
+
 export function CourseTreeEditor({
   courseId,
-  tree,
+  tree: treeProp,
 }: {
   courseId: string;
   tree: AdminCourseTree;
 }) {
   const router = useRouter();
+  // T1 — local tree mirror. Local state is now authoritative (D1 groundwork
+  // for optimistic UI in a later slice); deliberately `useState`, not
+  // `useOptimistic`. Behavior is unchanged in this slice — nothing besides
+  // the initial value writes to `tree` yet.
+  const [tree, setTree] = useState(treeProp);
   const [newSectionTitle, setNewSectionTitle] = useState("");
   const [lessonDrafts, setLessonDrafts] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+  // T1 — per-node pending map, replacing the old single global `pending`
+  // boolean. Keyed by node id for existing sections/lessons; the
+  // add-section form and each section's add-lesson form aren't tied to an
+  // existing node id, so they use dedicated sentinel keys (see
+  // ADD_SECTION_PENDING_KEY / the sectionId itself for add-lesson).
+  const [pendingNodes, setPendingNodes] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const [uploads, setUploads] = useState<Record<string, LessonUpload>>({});
 
+  function setPendingNode(id: string) {
+    setPendingNodes((prev) => ({ ...prev, [id]: true }));
+  }
+
+  function clearPendingNode(id: string) {
+    setPendingNodes((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }
+
   async function handleAddSection(e: React.FormEvent) {
     e.preventDefault();
-    setPending(true);
+    setPendingNode(ADD_SECTION_PENDING_KEY);
     setError(null);
     try {
       const res = await createSectionAction({ courseId, title: newSectionTitle });
@@ -101,13 +129,13 @@ export function CourseTreeEditor({
     } catch {
       setError("Something went wrong. Refresh and try again.");
     } finally {
-      setPending(false);
+      clearPendingNode(ADD_SECTION_PENDING_KEY);
     }
   }
 
   async function handleAddLesson(e: React.FormEvent, sectionId: string) {
     e.preventDefault();
-    setPending(true);
+    setPendingNode(sectionId);
     setError(null);
     try {
       const res = await createLessonAction({ sectionId, title: lessonDrafts[sectionId] ?? "" });
@@ -120,7 +148,7 @@ export function CourseTreeEditor({
     } catch {
       setError("Something went wrong. Refresh and try again.");
     } finally {
-      setPending(false);
+      clearPendingNode(sectionId);
     }
   }
 
@@ -132,10 +160,11 @@ export function CourseTreeEditor({
   async function submitRename(e: React.FormEvent) {
     e.preventDefault();
     if (!editing) return;
-    setPending(true);
+    const nodeId = editing.id;
+    setPendingNode(nodeId);
     setError(null);
     try {
-      const res = await renameNodeAction({ nodeId: editing.id, title: editing.title });
+      const res = await renameNodeAction({ nodeId, title: editing.title });
       if (res.ok) {
         setEditing(null);
         router.refresh();
@@ -145,12 +174,12 @@ export function CourseTreeEditor({
     } catch {
       setError("Something went wrong. Refresh and try again.");
     } finally {
-      setPending(false);
+      clearPendingNode(nodeId);
     }
   }
 
   async function handleDelete(nodeId: string) {
-    setPending(true);
+    setPendingNode(nodeId);
     setError(null);
     try {
       const res = await deleteNodeAction({ nodeId });
@@ -163,13 +192,13 @@ export function CourseTreeEditor({
     } catch {
       setError("Something went wrong. Refresh and try again.");
     } finally {
-      setPending(false);
+      clearPendingNode(nodeId);
     }
   }
 
-  // T8 — per-lesson video upload. This intentionally never touches the
-  // global `pending` flag: the upload runs alongside the rest of the tree
-  // staying fully interactive.
+  // T8 — per-lesson video upload. This intentionally never touches
+  // `pendingNodes`: the upload runs alongside the rest of the tree staying
+  // fully interactive.
   async function handleVideoFile(lesson: AdminLessonRow, file: File) {
     setUploads((u) => ({ ...u, [lesson.id]: { phase: "creating", progress: 0 } }));
 
@@ -236,7 +265,7 @@ export function CourseTreeEditor({
   }
 
   async function handleReorder(nodeId: string, direction: "up" | "down") {
-    setPending(true);
+    setPendingNode(nodeId);
     setError(null);
     try {
       const res = await reorderNodeAction({ nodeId, direction });
@@ -248,7 +277,7 @@ export function CourseTreeEditor({
     } catch {
       setError("Something went wrong. Refresh and try again.");
     } finally {
-      setPending(false);
+      clearPendingNode(nodeId);
     }
   }
 
@@ -281,7 +310,11 @@ export function CourseTreeEditor({
                       value={editing.title}
                       onChange={(e) => setEditing({ id: section.id, title: e.target.value })}
                     />
-                    <Button type="submit" size="sm" disabled={pending || editing.title.trim() === ""}>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={!!pendingNodes[editing.id] || editing.title.trim() === ""}
+                    >
                       Save
                     </Button>
                     <Button type="button" variant="outline" size="sm" onClick={() => setEditing(null)}>
@@ -297,7 +330,7 @@ export function CourseTreeEditor({
                         variant="outline"
                         size="icon-sm"
                         aria-label={`Move section ${section.title} up`}
-                        disabled={pending || sectionIndex === 0}
+                        disabled={!!pendingNodes[section.id] || sectionIndex === 0}
                         onClick={() => void handleReorder(section.id, "up")}
                       >
                         ↑
@@ -307,7 +340,7 @@ export function CourseTreeEditor({
                         variant="outline"
                         size="icon-sm"
                         aria-label={`Move section ${section.title} down`}
-                        disabled={pending || sectionIndex === tree.sections.length - 1}
+                        disabled={!!pendingNodes[section.id] || sectionIndex === tree.sections.length - 1}
                         onClick={() => void handleReorder(section.id, "down")}
                       >
                         ↓
@@ -317,7 +350,7 @@ export function CourseTreeEditor({
                         variant="outline"
                         size="sm"
                         aria-label={`Rename section ${section.title}`}
-                        disabled={pending}
+                        disabled={!!pendingNodes[section.id]}
                         onClick={() => startEdit(section)}
                       >
                         Rename
@@ -327,7 +360,7 @@ export function CourseTreeEditor({
                         variant="destructive"
                         size="sm"
                         aria-label={`Delete section ${section.title}`}
-                        disabled={pending}
+                        disabled={!!pendingNodes[section.id]}
                         onClick={() => setConfirmDeleteId(section.id)}
                       >
                         Delete
@@ -348,7 +381,7 @@ export function CourseTreeEditor({
                       type="button"
                       variant="destructive"
                       size="sm"
-                      disabled={pending}
+                      disabled={!!pendingNodes[section.id]}
                       onClick={() => void handleDelete(section.id)}
                     >
                       Confirm delete
@@ -380,7 +413,7 @@ export function CourseTreeEditor({
                             <Button
                               type="submit"
                               size="sm"
-                              disabled={pending || editing.title.trim() === ""}
+                              disabled={!!pendingNodes[editing.id] || editing.title.trim() === ""}
                             >
                               Save
                             </Button>
@@ -402,7 +435,7 @@ export function CourseTreeEditor({
                                 variant="outline"
                                 size="icon-sm"
                                 aria-label={`Move lesson ${lesson.title} up`}
-                                disabled={pending || lessonIndex === 0}
+                                disabled={!!pendingNodes[lesson.id] || lessonIndex === 0}
                                 onClick={() => void handleReorder(lesson.id, "up")}
                               >
                                 ↑
@@ -412,7 +445,10 @@ export function CourseTreeEditor({
                                 variant="outline"
                                 size="icon-sm"
                                 aria-label={`Move lesson ${lesson.title} down`}
-                                disabled={pending || lessonIndex === section.lessons.length - 1}
+                                disabled={
+                                  !!pendingNodes[lesson.id] ||
+                                  lessonIndex === section.lessons.length - 1
+                                }
                                 onClick={() => void handleReorder(lesson.id, "down")}
                               >
                                 ↓
@@ -422,7 +458,7 @@ export function CourseTreeEditor({
                                 variant="outline"
                                 size="sm"
                                 aria-label={`Rename lesson ${lesson.title}`}
-                                disabled={pending}
+                                disabled={!!pendingNodes[lesson.id]}
                                 onClick={() => startEdit(lesson)}
                               >
                                 Rename
@@ -432,7 +468,7 @@ export function CourseTreeEditor({
                                 variant="destructive"
                                 size="sm"
                                 aria-label={`Delete lesson ${lesson.title}`}
-                                disabled={pending}
+                                disabled={!!pendingNodes[lesson.id]}
                                 onClick={() => setConfirmDeleteId(lesson.id)}
                               >
                                 Delete
@@ -452,7 +488,7 @@ export function CourseTreeEditor({
                               type="button"
                               variant="destructive"
                               size="sm"
-                              disabled={pending}
+                              disabled={!!pendingNodes[lesson.id]}
                               onClick={() => void handleDelete(lesson.id)}
                             >
                               Confirm delete
@@ -564,7 +600,7 @@ export function CourseTreeEditor({
                 <Button
                   type="submit"
                   size="sm"
-                  disabled={pending || (lessonDrafts[section.id] ?? "").trim() === ""}
+                  disabled={!!pendingNodes[section.id] || (lessonDrafts[section.id] ?? "").trim() === ""}
                 >
                   Add lesson
                 </Button>
@@ -581,7 +617,10 @@ export function CourseTreeEditor({
           value={newSectionTitle}
           onChange={(e) => setNewSectionTitle(e.target.value)}
         />
-        <Button type="submit" disabled={pending || newSectionTitle.trim() === ""}>
+        <Button
+          type="submit"
+          disabled={!!pendingNodes[ADD_SECTION_PENDING_KEY] || newSectionTitle.trim() === ""}
+        >
           Add section
         </Button>
       </form>
