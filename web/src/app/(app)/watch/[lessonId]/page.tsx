@@ -171,6 +171,7 @@ export default async function WatchPage({
       initialPositionSeconds={initialPositionSeconds}
       nextLessonId={nextLessonId}
       chapters={dbChaptersToProps(lesson.chapters)}
+      title={lesson.title}
     />
   );
 

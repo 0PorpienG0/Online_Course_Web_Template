@@ -103,6 +103,12 @@ export interface CoursePlayerProps {
    * no "continue" button.
    */
   nextLessonId?: string | null;
+  /**
+   * Lesson title shown as a top-of-frame overlay inside the player
+   * (YouTube-style). Rides the same `barVisible` auto-hide signal as the
+   * control bar. Omit/empty → no overlay. Non-interactive (label only).
+   */
+  title?: string;
 }
 
 // Mint API response shapes.
@@ -455,6 +461,7 @@ export function CoursePlayer({
   initialPositionSeconds,
   chapters,
   nextLessonId,
+  title,
 }: CoursePlayerProps) {
   // A4: navigate away from the takenover terminal dialog's OK button.
   const router = useRouter();
@@ -1696,6 +1703,27 @@ export function CoursePlayer({
             onError={handleOverlayError}
           />
         </WatermarkErrorBoundary>
+
+        {/* Lesson-title overlay — z-15, pointer-events-none so it never steals the
+            center click-to-toggle. Top-down gradient scrim mirrors the control bar's
+            bottom-up gradient. Rides barVisible (same 300ms fade as the bar).
+            In pseudo-fullscreen the exit-X sits top-right at z-30; widen the right
+            padding (pr-14 > right-3 + size-9) so a truncated long title's ellipsis
+            clears the button instead of sliding underneath it. Split pl-/pr- rather
+            than px-3 so only ONE padding-right class is ever emitted (avoids the
+            Tailwind px-3/pr-14 same-property collision, whose winner is
+            stylesheet-order, not source-order). */}
+        {title ? (
+          <div
+            data-testid="lesson-title-overlay"
+            data-visible={barVisible ? "true" : "false"}
+            className={`pointer-events-none absolute inset-x-0 top-0 z-[15] bg-gradient-to-b from-black/[0.78] via-black/40 to-transparent pl-3 pb-6 pt-2 transition-opacity duration-300 ${
+              isPseudoFullscreen ? "pr-14" : "pr-3"
+            } ${barVisible ? "opacity-100" : "opacity-0"}`}
+          >
+            <p className="truncate text-[15px] font-medium text-white">{title}</p>
+          </div>
+        ) : null}
 
         {/* Center click-layer — z-15 (between watermark z-10 and control bar
             z-20). Owns click-to-toggle, the persistent center play button, the
