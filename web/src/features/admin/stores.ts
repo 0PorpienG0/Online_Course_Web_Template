@@ -431,6 +431,22 @@ export const nodeStore = {
       .map((r: { bunnyVideoId: string | null }) => r.bunnyVideoId)
       .filter((g: string | null): g is string => g !== null);
   },
+
+  // -------------------------------------------------------------------------
+  // T4 (PR-3B) — VideoCleanupStore: enumerate every Bunny guid under a whole
+  // course, for best-effort cleanup before a course delete cascades away its
+  // content nodes.
+  // -------------------------------------------------------------------------
+
+  async listCourseVideoGuids(courseId: string): Promise<string[]> {
+    const rows = await prisma.contentNode.findMany({
+      where: { courseId, bunnyVideoId: { not: null } },
+      select: { bunnyVideoId: true },
+    });
+    return rows
+      .map((r: { bunnyVideoId: string | null }) => r.bunnyVideoId)
+      .filter((g: string | null): g is string => g !== null);
+  },
 } satisfies ContentNodeStore & LessonVideoStore & VideoCleanupStore;
 
 export const userProvisionStore = {

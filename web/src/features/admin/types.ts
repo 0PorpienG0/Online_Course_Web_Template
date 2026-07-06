@@ -319,4 +319,7 @@ export interface VideoCleanupStore {
   /** Bunny guids to delete when this node is removed: a lesson node → its own
    *  bunnyVideoId (if any); a section node → its child lessons' bunnyVideoIds. */
   listDescendantVideoGuids(nodeId: string): Promise<string[]>;
+  /** All Bunny video guids under a course, to clean up before a whole-course
+   *  delete cascades away its content nodes. */
+  listCourseVideoGuids(courseId: string): Promise<string[]>;
 }
