@@ -579,4 +579,100 @@ describe("CourseTreeEditor", () => {
       expect(screen.queryByLabelText(/upload video for lesson b/i)).not.toBeInTheDocument();
     });
   });
+
+  // T1 (PR-3B) — recurring auto-poll for non-terminal (uploading/processing)
+  // lessons. Uses fake timers scoped to this describe block only — the rest
+  // of the file relies on userEvent/real timers, so we deliberately avoid
+  // userEvent here and drive everything with fireEvent + direct render, per
+  // the task brief. Each test flushes the async refreshStatusAction .then
+  // via `vi.advanceTimersByTimeAsync` wrapped in `act` so the resulting
+  // setTree has landed before assertions run.
+  describe("video status auto-poll (PR-3B T1)", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function treeWithLesson(bunnyStatus: string | null, bunnyVideoId: string | null = "guid-1"): AdminCourseTree {
+      return {
+        sections: [
+          {
+            id: "sec-1",
+            title: "Section One",
+            order: 1,
+            lessons: [{ id: "les-1", title: "Lesson A", order: 1, bunnyVideoId, bunnyStatus }],
+          },
+        ],
+      };
+    }
+
+    it("polls refreshStatusAction on a ~5s interval while a lesson is processing", async () => {
+      mockRefreshStatus.mockResolvedValue({ ok: true, status: "processing", durationSeconds: null });
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLesson("processing")} />);
+
+      expect(mockRefreshStatus).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+
+      expect(mockRefreshStatus).toHaveBeenCalledWith({ lessonId: "les-1" });
+    });
+
+    it("stops polling once the lesson reaches a terminal status", async () => {
+      mockRefreshStatus.mockResolvedValue({ ok: true, status: "processing", durationSeconds: null });
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLesson("processing")} />);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(mockRefreshStatus).toHaveBeenCalledTimes(1);
+
+      // Flip the mock to terminal and let the next tick apply it.
+      mockRefreshStatus.mockResolvedValue({ ok: true, status: "finished", durationSeconds: 12 });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(mockRefreshStatus).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(/video ready/i)).toBeInTheDocument();
+
+      // One more interval — no further calls, since the lesson is now terminal.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(mockRefreshStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it("never polls when every videoed lesson is already terminal on mount", async () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLesson("finished")} />);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000);
+      });
+
+      expect(mockRefreshStatus).not.toHaveBeenCalled();
+    });
+
+    it("clears the interval on unmount so no further calls fire", async () => {
+      mockRefreshStatus.mockResolvedValue({ ok: true, status: "processing", durationSeconds: null });
+      const { unmount } = render(
+        <CourseTreeEditor courseId={COURSE_ID} tree={treeWithLesson("processing")} />,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(mockRefreshStatus).toHaveBeenCalledTimes(1);
+
+      unmount();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20000);
+      });
+      expect(mockRefreshStatus).toHaveBeenCalledTimes(1);
+    });
+  });
 });
