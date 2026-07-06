@@ -24,6 +24,13 @@ export const CHAPTERLESS_COURSE_ID = "e2e-chapterless-course";
 export const CHAPTERLESS_COURSE_SLUG = "e2e-chapterless-course";
 export const CHAPTERLESS_LESSON_ID = "e2e-chapterless-lesson";
 
+// T6 — a title-only lesson (bunnyVideoId still null) fixture for the
+// watch-page "coming soon" branch.
+export const UNRECORDED_COURSE_ID = "e2e-unrecorded-course";
+export const UNRECORDED_COURSE_SLUG = "e2e-unrecorded-course-slug";
+export const UNRECORDED_CHAPTER_ID = "e2e-unrecorded-chapter";
+export const UNRECORDED_LESSON_ID = "e2e-unrecorded-lesson";
+
 function run(...args: string[]): void {
   // shell: true needed on Windows where npx resolves to npx.cmd (a batch
   // file — Windows can't CreateProcess a .cmd directly without cmd.exe).
@@ -66,6 +73,18 @@ export function seedSoloCourse(): void {
 // the comment in db-cli.ts for why a true null outline isn't reachable here).
 export function seedChapterlessCourse(): void {
   run("seed-chapterless-course", CHAPTERLESS_COURSE_ID, CHAPTERLESS_COURSE_SLUG, CHAPTERLESS_LESSON_ID);
+}
+
+// Upsert a course with ONE chapter + ONE title-only lesson (bunnyVideoId left
+// null) — the "watch page shows coming-soon, no player" fixture (PR2/T6).
+export function seedUnrecordedCourse(): void {
+  run(
+    "seed-unrecorded-course",
+    UNRECORDED_COURSE_ID,
+    UNRECORDED_COURSE_SLUG,
+    UNRECORDED_CHAPTER_ID,
+    UNRECORDED_LESSON_ID,
+  );
 }
 
 // Promote a user to a staff role (teacher/admin). The role is read fresh from

@@ -26,6 +26,7 @@ export async function getMyCourses(userId: string): Promise<EnrolledCourse[]> {
           title: true,
           durationSeconds: true,
           isPreview: true,
+          bunnyVideoId: true, // T6 — feeds OutlineLesson.hasVideo
           lessonProgress: {
             // A lesson belongs to exactly one course, and an enrollment is
             // unique per (userId, courseId), so filtering by the enrollment's

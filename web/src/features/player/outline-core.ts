@@ -19,6 +19,10 @@ export interface OutlineLesson {
   order: number;
   durationSeconds: number | null; // null = unknown (never render "0 min")
   isPreview: boolean;
+  // T6 — false when bunnyVideoId is still null (title-only lesson, PR-3
+  // hasn't recorded a video yet). Drives the "coming soon" watch-page branch
+  // and the outline row's not-ready marker.
+  hasVideo: boolean;
   progress: OutlineLessonProgress;
 }
 

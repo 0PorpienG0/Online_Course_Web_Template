@@ -35,6 +35,7 @@ const outline: CourseOutlineData = {
           order: 0,
           durationSeconds: 720,
           isPreview: false,
+          hasVideo: true,
           progress: { positionSeconds: 720, completed: true, updatedAt: new Date("2026-01-01") },
         },
         {
@@ -43,6 +44,7 @@ const outline: CourseOutlineData = {
           order: 1,
           durationSeconds: 300,
           isPreview: true,
+          hasVideo: true,
           progress: { positionSeconds: 50, completed: false, updatedAt: new Date("2026-01-02") },
         },
         {
@@ -51,6 +53,7 @@ const outline: CourseOutlineData = {
           order: 2,
           durationSeconds: null,
           isPreview: false,
+          hasVideo: true,
           progress: { positionSeconds: 0, completed: false, updatedAt: null },
         },
       ],
@@ -66,6 +69,7 @@ const outline: CourseOutlineData = {
           order: 0,
           durationSeconds: 600,
           isPreview: false,
+          hasVideo: true,
           progress: { positionSeconds: 600, completed: true, updatedAt: new Date("2026-01-03") },
         },
       ],
@@ -215,6 +219,38 @@ describe("CourseOutline", () => {
       expect(within(completedRow).getByText("Rewatch")).toBeInTheDocument();
       expect(completedRow).not.toHaveAttribute("aria-current");
       expect(screen.queryByText("Now playing")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("hasVideo (T6 — title-only lesson not yet recorded)", () => {
+    it("shows a 'coming soon' marker and hides the action label when hasVideo is false", () => {
+      const notRecordedOutline: CourseOutlineData = {
+        ...outline,
+        chapters: [
+          {
+            ...outline.chapters[0],
+            lessons: [
+              { ...outline.chapters[0].lessons[0], hasVideo: false },
+            ],
+          },
+        ],
+      };
+
+      render(<CourseOutline outline={notRecordedOutline} />);
+
+      const row = screen.getByRole("link", { name: /Completed Lesson/ });
+      expect(within(row).getByText("Coming soon")).toBeInTheDocument();
+      expect(within(row).getByText("Not recorded yet")).toBeInTheDocument();
+      expect(within(row).queryByText("Rewatch")).not.toBeInTheDocument();
+    });
+
+    it("shows no marker and the normal action label when hasVideo is true (unchanged)", () => {
+      render(<CourseOutline outline={outline} />);
+
+      const row = screen.getByRole("link", { name: /Completed Lesson/ });
+      expect(within(row).queryByText("Coming soon")).not.toBeInTheDocument();
+      expect(within(row).queryByText("Not recorded yet")).not.toBeInTheDocument();
+      expect(within(row).getByText("Rewatch")).toBeInTheDocument();
     });
   });
 });

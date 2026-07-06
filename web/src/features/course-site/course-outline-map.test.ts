@@ -15,6 +15,7 @@ function makeNode(overrides: Partial<OutlineNodeRow> = {}): OutlineNodeRow {
     title: "Node",
     durationSeconds: null,
     isPreview: false,
+    bunnyVideoId: "bunny-demo",
     lessonProgress: [],
     ...overrides,
   };
@@ -217,6 +218,54 @@ describe("mapRowsToOutline", () => {
       completed: false,
       updatedAt: null,
     });
+  });
+
+  it("sets hasVideo=true when bunnyVideoId is set, false when null (T6)", () => {
+    const course = makeCourse({
+      contentNodes: [
+        makeNode({ id: "c1", type: "container", order: 0 }),
+        makeNode({
+          id: "l1",
+          type: "lesson",
+          parentId: "c1",
+          order: 0,
+          bunnyVideoId: "bunny-abc",
+        }),
+        makeNode({
+          id: "l2",
+          type: "lesson",
+          parentId: "c1",
+          order: 1,
+          bunnyVideoId: null,
+        }),
+      ],
+    });
+
+    const outline = mapRowsToOutline(course);
+    const [lesson1, lesson2] = outline.chapters[0].lessons;
+
+    expect(lesson1.hasVideo).toBe(true);
+    expect(lesson2.hasVideo).toBe(false);
+  });
+
+  it("sets hasVideo=false when bunnyVideoId is an empty string (F4)", () => {
+    const course = makeCourse({
+      contentNodes: [
+        makeNode({ id: "c1", type: "container", order: 0 }),
+        makeNode({
+          id: "l1",
+          type: "lesson",
+          parentId: "c1",
+          order: 0,
+          bunnyVideoId: "",
+        }),
+      ],
+    });
+
+    const outline = mapRowsToOutline(course);
+    const [lesson1] = outline.chapters[0].lessons;
+
+    expect(lesson1.hasVideo).toBe(false);
   });
 
   it("gives a container with no lessons an empty lessons array", () => {

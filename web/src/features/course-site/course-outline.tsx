@@ -55,6 +55,9 @@ function LessonRow({
   const label = actionLabel(lesson);
   const completed = lesson.progress.completed;
   const inProgress = !completed && lesson.progress.positionSeconds > 0;
+  // T6 — a title-only lesson (no bunnyVideoId yet) has nothing to play, so
+  // suppress the Start/Resume/Rewatch CTA in favor of a muted "not ready" hint.
+  const notReady = !lesson.hasVideo;
 
   return (
     <Link
@@ -87,10 +90,17 @@ function LessonRow({
             Preview
           </span>
         )}
+        {notReady && (
+          <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+            Coming soon
+          </span>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-3">
         {duration && <span className="text-xs text-muted-foreground">{duration}</span>}
-        {isCurrent ? (
+        {notReady ? (
+          <span className="text-xs text-muted-foreground">Not recorded yet</span>
+        ) : isCurrent ? (
           <span className="flex items-center gap-1 text-xs font-medium text-primary">Now playing</span>
         ) : (
           <span className="flex items-center gap-1 text-xs font-medium text-primary">

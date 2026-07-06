@@ -214,3 +214,57 @@ export interface EnrollmentListStore {
   /** A user's enrollments only in courses taught by `teacherId` (teacher scope; SQL owner filter). */
   listOwnedForUser(userId: string, teacherId: string): Promise<EnrolledCourseRow[]>;
 }
+
+// ---------------------------------------------------------------------------
+// T5 — admin course-tree authoring (sections + lessons). 2-level tree only:
+// sections are type:"container" with parentId:null; lessons are
+// type:"lesson" with parentId:<a container's id>. Mirrors the local
+// string-union convention (Role, CourseAccessType) for the Prisma
+// ContentNodeType enum.
+// ---------------------------------------------------------------------------
+
+export type ContentNodeType = "container" | "lesson";
+
+/** Minimal node row for ownership + invariant resolution (findNode). */
+export interface NodeRow {
+  id: string;
+  courseId: string;
+  parentId: string | null;
+  type: ContentNodeType;
+}
+
+/** A sibling's id + order, for nextOrder/swap (reorder-core.ts). */
+export interface SiblingRow {
+  id: string;
+  order: number;
+}
+
+/** Insert shape for a new ContentNode row (createSection/createLesson). */
+export interface CreateNodeData {
+  courseId: string;
+  parentId: string | null;
+  type: ContentNodeType;
+  title: string;
+  order: number;
+  bunnyVideoId?: string | null;
+}
+
+/** Course-tree node write/lookup seam for admin course authoring (T5). */
+export interface ContentNodeStore {
+  findNode(nodeId: string): Promise<NodeRow | null>;
+  listSiblings(courseId: string, parentId: string | null): Promise<SiblingRow[]>;
+  createNode(data: CreateNodeData): Promise<{ id: string }>;
+  renameNode(nodeId: string, title: string): Promise<void>;
+  deleteNode(nodeId: string): Promise<void>;
+  /** Exchange two siblings' `order` values inside a single prisma.$transaction
+   * (CQ2) so a mid-swap failure can never leave both rows with the same order. */
+  reorderSwap(a: { id: string; order: number }, b: { id: string; order: number }): Promise<void>;
+}
+
+/** Course-ownership check needed by content-node-core.ts. A narrower seam
+ * than the full CourseStore so a fake only needs to implement one method —
+ * the real courseStore in stores.ts already satisfies this via structural
+ * typing (it has isCourseTaughtBy). */
+export interface CourseOwnershipStore {
+  isCourseTaughtBy(courseId: string, userId: string): Promise<boolean>;
+}

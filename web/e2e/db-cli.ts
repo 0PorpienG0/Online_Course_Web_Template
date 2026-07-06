@@ -23,6 +23,11 @@ import { PrismaClient } from "../src/generated/prisma/client";
 //                              row exists too) — this is the closest reachable
 //                              analog to "no chapters/lessons at all" (PR2/T4
 //                              gap G4 "rail absent — outline null" fixture).
+//   seed-unrecorded-course <courseId> <slug> <chapterId> <lessonId>
+//                              upsert a course with ONE chapter + ONE
+//                              title-only lesson (bunnyVideoId left null) —
+//                              PR2/T6 "watch page shows coming-soon, no
+//                              player" fixture.
 //   mkcourse <courseId> <slug> <title> <teacherEmail>
 //                              upsert a bare course (no content nodes) owned by
 //                              the given (already signed-up) teacher — T3
@@ -48,6 +53,58 @@ async function main() {
       where: { userId_courseId: { userId: user.id, courseId } },
       update: { watchCapSeconds: null, expiresAt: null, watchSecondsUsed: 0 },
       create: { userId: user.id, courseId, watchCapSeconds: null },
+    });
+    return;
+  }
+  if (cmd === "seed-unrecorded-course") {
+    const golden = await prisma.course.findUnique({
+      where: { id: "seed-course" },
+      select: { teacherId: true },
+    });
+    if (!golden) {
+      throw new Error(
+        `${cmd}: base seed course "seed-course" not found — run the Prisma seed first`,
+      );
+    }
+
+    const [courseId, slug, chapterId, lessonId] = args;
+    await prisma.course.upsert({
+      where: { id: courseId },
+      update: { title: "E2E Unrecorded Lesson Course", slug },
+      create: {
+        id: courseId,
+        title: "E2E Unrecorded Lesson Course",
+        slug,
+        description: "Title-only lesson fixture for e2e watch-page tests (T6).",
+        teacherId: golden.teacherId,
+        accessType: "lifetime",
+      },
+    });
+    await prisma.contentNode.upsert({
+      where: { id: chapterId },
+      update: { title: "Section 1" },
+      create: {
+        id: chapterId,
+        courseId,
+        type: "container",
+        title: "Section 1",
+        order: 0,
+      },
+    });
+    await prisma.contentNode.upsert({
+      where: { id: lessonId },
+      // bunnyVideoId deliberately left null (never set on create OR update) —
+      // that's the whole point of the fixture: a title-only lesson PR-3
+      // hasn't recorded a video for yet.
+      update: { title: "Not Recorded Yet", parentId: chapterId, bunnyVideoId: null },
+      create: {
+        id: lessonId,
+        courseId,
+        parentId: chapterId,
+        type: "lesson",
+        title: "Not Recorded Yet",
+        order: 0,
+      },
     });
     return;
   }

@@ -26,6 +26,7 @@ export async function getCourseOutline(
           title: true,
           durationSeconds: true,
           isPreview: true,
+          bunnyVideoId: true, // T6 — feeds OutlineLesson.hasVideo
           lessonProgress: {
             where: { enrollment: { is: { userId, courseId } } },
             select: {
