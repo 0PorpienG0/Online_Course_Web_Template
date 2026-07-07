@@ -19,8 +19,11 @@ import {
   attachVideo,
   resolveStatus,
   markUploadInterrupted,
+  extendUploadDeadline,
+  GRACE_MS,
   type ResolveStatusResult,
   type MarkUploadInterruptedResult,
+  type ExtendUploadDeadlineResult,
   type VideoAttachReason,
 } from "./video-attach-core";
 
@@ -53,6 +56,8 @@ export async function createVideoAction(input: {
     return result;
   }
 
+  const now = new Date();
+
   const upload = mintTusUpload(result.guid);
   if (!upload.ok) {
     // The video row now has a guid but we couldn't sign the upload — that's
@@ -61,12 +66,14 @@ export async function createVideoAction(input: {
     return { ok: false, reason: "misconfigured" };
   }
 
-  // Record the TUS signature deadline so the on-load/poll expiry floor can
-  // later flip a provably-interrupted upload (never reached Bunny) to
-  // errored, instead of leaving it stuck in "pending" forever. Called on the
+  // Seed the liveness deadline (NOT the tus signature expiry — that no
+  // longer drives failure detection). While the client actively uploads it
+  // extends this deadline every ~30s via heartbeatUploadAction; a dead
+  // client stops beating and the deadline lapses ~GRACE_MS after the last
+  // beat, letting the expiry floor flip the row to errored. Called on the
   // concrete nodeStore (not the pure-core `stores` object) since this is
   // purely a side effect, not part of VideoAttachStores' typed contract.
-  await nodeStore.setUploadDeadline(input.lessonId, new Date(upload.expiration * 1000));
+  await nodeStore.setUploadDeadline(input.lessonId, new Date(now.getTime() + GRACE_MS));
 
   return { ok: true, guid: result.guid, upload };
 }
@@ -95,6 +102,21 @@ export async function markUploadInterruptedAction(input: {
   }
 
   return markUploadInterrupted(stores, {
+    actorUserId: guard.user.id,
+    lessonId: input.lessonId,
+    now: new Date(),
+  });
+}
+
+export async function heartbeatUploadAction(input: {
+  lessonId: string;
+}): Promise<ExtendUploadDeadlineResult> {
+  const guard = await sessionGuard();
+  if (!guard.ok) {
+    return { ok: false, reason: "unauthorized" };
+  }
+
+  return extendUploadDeadline(stores, {
     actorUserId: guard.user.id,
     lessonId: input.lessonId,
     now: new Date(),

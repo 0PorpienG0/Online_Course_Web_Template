@@ -31,6 +31,7 @@ const {
   attachVideo,
   resolveStatus,
   markUploadInterrupted,
+  extendUploadDeadline,
 } = vi.hoisted(() => ({
   sessionGuardMock: vi.fn(),
   getUserRole: vi.fn(),
@@ -53,6 +54,7 @@ const {
   attachVideo: vi.fn(),
   resolveStatus: vi.fn(),
   markUploadInterrupted: vi.fn(),
+  extendUploadDeadline: vi.fn(),
 }));
 
 vi.mock("@/features/auth/session-guard.server", () => ({
@@ -84,13 +86,24 @@ vi.mock("./bunny-stream", () => ({
   mintTusUpload,
 }));
 
-vi.mock("./video-attach-core", () => ({
-  attachVideo,
-  resolveStatus,
-  markUploadInterrupted,
-}));
+vi.mock("./video-attach-core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./video-attach-core")>();
+  return {
+    ...actual,
+    attachVideo,
+    resolveStatus,
+    markUploadInterrupted,
+    extendUploadDeadline,
+  };
+});
 
-import { createVideoAction, refreshStatusAction, markUploadInterruptedAction } from "./content-video";
+import { GRACE_MS } from "./video-attach-core";
+import {
+  createVideoAction,
+  refreshStatusAction,
+  markUploadInterruptedAction,
+  heartbeatUploadAction,
+} from "./content-video";
 
 const storeAndGatewayMocks = [
   getUserRole,
@@ -147,6 +160,14 @@ describe("content-video actions — unauthorized branch", () => {
     expect(markUploadInterrupted).not.toHaveBeenCalled();
     expectNoStoreOrGatewayCalls();
   });
+
+  it("heartbeatUploadAction returns unauthorized and touches no store/bunny/core", async () => {
+    const result = await heartbeatUploadAction({ lessonId: "l1" });
+
+    expect(result).toEqual({ ok: false, reason: "unauthorized" });
+    expect(extendUploadDeadline).not.toHaveBeenCalled();
+    expectNoStoreOrGatewayCalls();
+  });
 });
 
 describe("content-video actions — authorized wiring", () => {
@@ -162,14 +183,21 @@ describe("content-video actions — authorized wiring", () => {
       expiration: 123,
     });
 
+    const before = Date.now();
     const result = await createVideoAction({ lessonId: "l1", title: "X" });
+    const after = Date.now();
 
     expect(attachVideo).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ actorUserId: "user-1", lessonId: "l1", title: "X" }),
     );
     expect(mintTusUpload).toHaveBeenCalledWith("g1");
-    expect(setUploadDeadline).toHaveBeenCalledWith("l1", new Date(123 * 1000));
+    expect(setUploadDeadline).toHaveBeenCalledTimes(1);
+    const [deadlineLessonId, deadlineDate] = setUploadDeadline.mock.calls[0];
+    expect(deadlineLessonId).toBe("l1");
+    expect(deadlineDate.getTime()).not.toBe(123 * 1000);
+    expect(deadlineDate.getTime()).toBeGreaterThanOrEqual(before + GRACE_MS);
+    expect(deadlineDate.getTime()).toBeLessThanOrEqual(after + GRACE_MS);
     expect(result).toEqual({
       ok: true,
       guid: "g1",
@@ -215,6 +243,19 @@ describe("content-video actions — authorized wiring", () => {
     const result = await markUploadInterruptedAction({ lessonId: "l1" });
 
     expect(markUploadInterrupted).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ actorUserId: "user-1", lessonId: "l1", now: expect.any(Date) }),
+    );
+    expect(result).toEqual({ ok: true });
+  });
+
+  it("heartbeatUploadAction passes guard.user.id as actorUserId to extendUploadDeadline", async () => {
+    sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "user-1" } });
+    extendUploadDeadline.mockResolvedValue({ ok: true });
+
+    const result = await heartbeatUploadAction({ lessonId: "l1" });
+
+    expect(extendUploadDeadline).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ actorUserId: "user-1", lessonId: "l1", now: expect.any(Date) }),
     );
