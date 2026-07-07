@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { attachVideo, resolveStatus, applyExpiryFloor, markUploadInterrupted } from "./video-attach-core";
+import {
+  attachVideo,
+  resolveStatus,
+  applyExpiryFloor,
+  markUploadInterrupted,
+  extendUploadDeadline,
+  GRACE_MS,
+} from "./video-attach-core";
 import type { VideoAttachStores, BunnyVideoGateway } from "./video-attach-core";
 import type { NodeRow, LessonVideoRef, Role, LessonVideoStatus } from "./types";
 
@@ -760,5 +767,189 @@ describe("markUploadInterrupted + resolveStatus composition (safety-critical reg
     const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1", now: T_LATER });
 
     expect(result).toEqual({ ok: true, status: "errored", durationSeconds: null });
+  });
+});
+
+describe("extendUploadDeadline", () => {
+  it("admin -> ok:true, setUploadDeadline called once with now+GRACE_MS", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({
+      role: "admin",
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await extendUploadDeadline(stores, {
+      actorUserId: "admin-1",
+      lessonId: "lesson-1",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setUploadDeadlineCalls).toEqual([
+      { nodeId: "lesson-1", expiresAt: new Date(FIXED_NOW.getTime() + GRACE_MS) },
+    ]);
+  });
+
+  it("owner teacher -> ok:true, one setUploadDeadline call", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({
+      role: "teacher",
+      ownedCourseIds: ["course-1"],
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await extendUploadDeadline(stores, {
+      actorUserId: "teacher-1",
+      lessonId: "lesson-1",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setUploadDeadlineCalls).toHaveLength(1);
+  });
+
+  it("non-owner teacher -> not_owner, setUploadDeadline NOT called", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({
+      role: "teacher",
+      ownedCourseIds: [],
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await extendUploadDeadline(stores, {
+      actorUserId: "teacher-1",
+      lessonId: "lesson-1",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_owner" });
+    expect(setUploadDeadlineCalls).toHaveLength(0);
+  });
+
+  it("student -> not_staff, zero setUploadDeadline calls", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({
+      role: "student",
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await extendUploadDeadline(stores, {
+      actorUserId: "student-1",
+      lessonId: "lesson-1",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_staff" });
+    expect(setUploadDeadlineCalls).toHaveLength(0);
+  });
+
+  it("null role -> not_staff, zero setUploadDeadline calls", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({
+      role: null,
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await extendUploadDeadline(stores, {
+      actorUserId: "ghost",
+      lessonId: "lesson-1",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_staff" });
+    expect(setUploadDeadlineCalls).toHaveLength(0);
+  });
+
+  it("findNode null -> not_found, setUploadDeadline NOT called", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({ role: "admin", nodes: {} });
+
+    const result = await extendUploadDeadline(stores, {
+      actorUserId: "admin-1",
+      lessonId: "ghost",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_found" });
+    expect(setUploadDeadlineCalls).toHaveLength(0);
+  });
+
+  it("node.type is container, not lesson -> not_found, setUploadDeadline NOT called", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({
+      role: "admin",
+      nodes: { "section-1": container1 },
+    });
+
+    const result = await extendUploadDeadline(stores, {
+      actorUserId: "admin-1",
+      lessonId: "section-1",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_found" });
+    expect(setUploadDeadlineCalls).toHaveLength(0);
+  });
+
+  it("empty lessonId -> invalid_input, getUserRole NOT called, setUploadDeadline NOT called", async () => {
+    const { stores, roleCalls, setUploadDeadlineCalls } = makeStores({ role: "admin" });
+
+    const result = await extendUploadDeadline(stores, {
+      actorUserId: "admin-1",
+      lessonId: "   ",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "invalid_input" });
+    expect(roleCalls.count).toBe(0);
+    expect(setUploadDeadlineCalls).toHaveLength(0);
+  });
+});
+
+describe("extendUploadDeadline + applyExpiryFloor composition", () => {
+  // Proves the liveness semantics end-to-end: extending sets the deadline to
+  // now+GRACE_MS. A poll before that deadline lapses with a live "uploading"
+  // read passes through untouched; a poll after it lapses floors to
+  // "errored". A live "finished"/"processing" always passes straight through
+  // regardless of the deadline or a stale stored "errored" — completed
+  // uploads can never be resurrected into a false failure.
+  const now = new Date("2026-01-01T00:00:00.000Z");
+  const deadline = new Date(now.getTime() + GRACE_MS);
+
+  it("poll before lapse (now <= deadline) + live uploading -> stays uploading", () => {
+    const result = applyExpiryFloor({
+      bunnyStatus: "uploading",
+      storedStatus: "uploading",
+      expiresAt: deadline,
+      now: deadline,
+    });
+
+    expect(result).toBe("uploading");
+  });
+
+  it("poll after lapse (now > deadline) + live uploading -> flips to errored", () => {
+    const result = applyExpiryFloor({
+      bunnyStatus: "uploading",
+      storedStatus: "uploading",
+      expiresAt: deadline,
+      now: new Date(deadline.getTime() + 1),
+    });
+
+    expect(result).toBe("errored");
+  });
+
+  it("live finished past the deadline, even over stored errored -> passes through as finished", () => {
+    const result = applyExpiryFloor({
+      bunnyStatus: "finished",
+      storedStatus: "errored",
+      expiresAt: deadline,
+      now: new Date(deadline.getTime() + 1),
+    });
+
+    expect(result).toBe("finished");
+  });
+
+  it("live processing past the deadline, even over stored errored -> passes through as processing", () => {
+    const result = applyExpiryFloor({
+      bunnyStatus: "processing",
+      storedStatus: "errored",
+      expiresAt: deadline,
+      now: new Date(deadline.getTime() + 1),
+    });
+
+    expect(result).toBe("processing");
   });
 });
