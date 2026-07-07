@@ -64,6 +64,20 @@ export async function createVideoAction(input: {
     return result;
   }
 
+  // Seed the liveness deadline (NOT the tus signature expiry — that no longer
+  // drives failure detection) BEFORE the deleteVideo/mint below. attachVideo
+  // just set bunnyStatus="uploading" but left any prior (past) deadline in
+  // place; on a re-upload over an errored lesson that stale past deadline
+  // would let a concurrent reconcile floor the row straight back to "errored"
+  // during the deleteVideo network window. Writing a fresh now+GRACE_MS
+  // deadline here closes that race so "uploading" never coexists with a past
+  // deadline. While the client actively uploads it extends this every ~30s via
+  // heartbeatUploadAction; a dead client stops beating and the deadline lapses
+  // ~GRACE_MS after the last beat, letting the expiry floor flip to errored.
+  // Called on the concrete nodeStore (not the pure-core `stores` object) since
+  // this is purely a side effect, not part of VideoAttachStores' typed contract.
+  await nodeStore.setUploadDeadline(input.lessonId, new Date(Date.now() + GRACE_MS));
+
   // Best-effort Bunny cleanup of the prior upload being replaced (e.g. an
   // interrupted/errored one). attachVideo has already pointed the lesson at
   // the new guid, so the prior guid now references nothing — delete it even if
@@ -77,24 +91,15 @@ export async function createVideoAction(input: {
     await deleteVideo(priorGuid).catch(() => {});
   }
 
-  const now = new Date();
-
   const upload = mintTusUpload(result.guid);
   if (!upload.ok) {
     // The video row now has a guid but we couldn't sign the upload — that's
-    // a config error surfaced to the caller. Reconciling/cleaning up the
+    // a config error surfaced to the caller. The deadline was already seeded
+    // above, and the client's !res.ok path calls markUploadInterruptedAction
+    // (tighten to now) so recovery still fires. Reconciling/cleaning up the
     // orphaned guid is 3B's job (poll/reconcile/cleanup), out of scope here.
     return { ok: false, reason: "misconfigured" };
   }
-
-  // Seed the liveness deadline (NOT the tus signature expiry — that no
-  // longer drives failure detection). While the client actively uploads it
-  // extends this deadline every ~30s via heartbeatUploadAction; a dead
-  // client stops beating and the deadline lapses ~GRACE_MS after the last
-  // beat, letting the expiry floor flip the row to errored. Called on the
-  // concrete nodeStore (not the pure-core `stores` object) since this is
-  // purely a side effect, not part of VideoAttachStores' typed contract.
-  await nodeStore.setUploadDeadline(input.lessonId, new Date(now.getTime() + GRACE_MS));
 
   return { ok: true, guid: result.guid, upload };
 }

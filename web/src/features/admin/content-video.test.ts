@@ -216,15 +216,25 @@ describe("content-video actions — authorized wiring", () => {
     });
   });
 
-  it("createVideoAction returns misconfigured and does not record an upload deadline when mintTusUpload fails", async () => {
+  it("createVideoAction returns misconfigured but still seeds a future upload deadline before minting when mintTusUpload fails", async () => {
     sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "user-1" } });
     attachVideo.mockResolvedValue({ ok: true, guid: "g1" });
     mintTusUpload.mockReturnValue({ ok: false, reason: "misconfigured" });
 
+    const before = Date.now();
     const result = await createVideoAction({ lessonId: "l1", title: "X" });
+    const after = Date.now();
 
     expect(result).toEqual({ ok: false, reason: "misconfigured" });
-    expect(setUploadDeadline).not.toHaveBeenCalled();
+    // The deadline is seeded BEFORE the mint attempt (to close the re-upload
+    // race), so a mint failure no longer leaves bunnyUploadExpiresAt
+    // null-forever: the expiry floor can still fire ~GRACE_MS later even if
+    // the client's best-effort markUploadInterrupted call never lands.
+    expect(setUploadDeadline).toHaveBeenCalledTimes(1);
+    const [lessonId, deadlineDate] = setUploadDeadline.mock.calls[0];
+    expect(lessonId).toBe("l1");
+    expect(deadlineDate.getTime()).toBeGreaterThanOrEqual(before + GRACE_MS);
+    expect(deadlineDate.getTime()).toBeLessThanOrEqual(after + GRACE_MS);
   });
 
   it("createVideoAction best-effort deletes the prior orphaned guid when re-uploading over an existing video", async () => {
@@ -252,6 +262,12 @@ describe("content-video actions — authorized wiring", () => {
     expect(deleteVideo).toHaveBeenCalledTimes(1);
     expect(deleteVideo).toHaveBeenCalledWith("old-guid");
     expect(result.ok).toBe(true);
+    // Race guard: the fresh deadline must be written BEFORE deleteVideo so the
+    // row never sits at {uploading, stale-past-deadline} across the deleteVideo
+    // network window, where a concurrent reconcile would floor it to errored.
+    expect(setUploadDeadline.mock.invocationCallOrder[0]).toBeLessThan(
+      deleteVideo.mock.invocationCallOrder[0],
+    );
   });
 
   it("createVideoAction does not call deleteVideo when the lesson has no prior guid (fresh upload)", async () => {
