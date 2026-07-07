@@ -33,6 +33,17 @@ import {
 //   needs a live/mocked Bunny API to observe the outbound call succeeding or
 //   being swallowed. Covered manually via `/verify` with live
 //   BUNNY_STREAM_* creds.
+// - PR-3 (interrupted-upload recovery): the expiry-FLOOR flip of a stale
+//   "uploading" lesson to "errored" once its TUS signature deadline passes.
+//   The flip is deliberately gated on a LIVE Bunny read that STILL reports
+//   "uploading" past the deadline (a slow upload that actually reached
+//   "finished" is kept — see applyExpiryFloor / resolveStatus). CI seeds fake
+//   Bunny guids and has no live Bunny, so getVideoStatus errors and the
+//   on-load reconcile can't flip here — the flip is proven by the
+//   video-attach-core + course-tree unit tests, and exercised end to end
+//   manually via `/verify` with live creds (real interrupt → deadline passes →
+//   editor row flips to the "Upload failed" + Re-upload affordance already
+//   asserted below for the seeded Errored Lesson).
 //
 // Two actors, serial (mirrors watch-not-recorded.spec.ts / admin-course-tree.spec.ts):
 //   1. An admin viewing the editor — asserts the three lesson rows render

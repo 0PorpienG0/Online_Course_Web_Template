@@ -148,6 +148,7 @@ model ContentNode {
   title           String
   bunnyVideoId    String? // set on lesson nodes
   bunnyStatus     String? // PR-3A: Bunny transcode status ("uploading"|"processing"|"finished"|"errored"); null = no video. Playability gates on =="finished".
+  bunnyUploadExpiresAt DateTime? // PR-3 (interrupted-upload recovery): TUS signature expiry (upload.expiration). Past-deadline + still "uploading" == provably-interrupted → floored to "errored". null = never minted / legacy.
   durationSeconds Int? // seconds; null -> duration unknown, never rendered as "0 min"
   isPreview       Boolean         @default(false)
   createdAt       DateTime        @default(now())

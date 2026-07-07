@@ -31,7 +31,12 @@ import {
   deleteNodeAction,
   reorderNodeAction,
 } from "@/features/admin/content-nodes";
-import { createVideoAction, refreshStatusAction } from "@/features/admin/content-video";
+import {
+  createVideoAction,
+  refreshStatusAction,
+  markUploadInterruptedAction,
+  heartbeatUploadAction,
+} from "@/features/admin/content-video";
 import type { AdminCourseTree, AdminLessonRow } from "@/features/admin/content-node-core";
 import { formatLessonDuration } from "@/features/player/outline-core";
 import { authzReasonCopy } from "./authz-reason-copy";
@@ -59,7 +64,8 @@ type LessonUpload =
 
 function statusBadgeText(status: string | null): string {
   if (status === "finished") return "Video ready";
-  if (status === "uploading" || status === "processing") return "Processing…";
+  if (status === "uploading") return "Uploading…";
+  if (status === "processing") return "Processing…";
   if (status === "errored") return "Upload failed";
   return "Video attached";
 }
@@ -76,6 +82,12 @@ interface EditTarget {
 // T1 — sentinel pending-map keys for forms not tied to an existing node id.
 // Chosen so they cannot collide with real node ids (which come from the DB).
 const ADD_SECTION_PENDING_KEY = "__addSection__";
+
+// Layer 3 — client heartbeat cadence for the upload-liveness deadline. The
+// server's GRACE_MS is 90s (3 intervals), so a single dropped beat (a slow
+// tick, a backgrounded/throttled tab) is tolerated without the deadline
+// lapsing.
+const HEARTBEAT_INTERVAL_MS = 30_000;
 
 // T3 — temp-id generator for optimistic create. A module-level counter
 // (rather than crypto.randomUUID) keeps this deterministic and dependency-
@@ -338,6 +350,44 @@ export function CourseTreeEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingKey]);
 
+  // Layer 3 — upload-liveness heartbeat. Keeps the server's upload deadline
+  // (bunnyUploadExpiresAt, extended by GRACE_MS per beat — see
+  // heartbeatUploadAction) alive for as long as a tus transfer is actively
+  // running in THIS tab. A dead client (closed tab, crashed process, network
+  // black hole) simply stops calling; the deadline lapses in ~90s and the
+  // existing server-side expiry floor flips the row to "errored" on its own.
+  //
+  // SAFETY-CRITICAL: derived STRICTLY from the client-LOCAL `uploads` state
+  // (phase === "uploading"), never from the mirror's `lesson.bunnyStatus`. A
+  // second tab that's merely VIEWING a lesson another tab/session is
+  // uploading also sees `bunnyStatus === "uploading"` in its mirror but has
+  // no local `uploads[id]` entry — if this were keyed on the mirror, that
+  // viewing tab would keep beating a dead upload's deadline alive forever,
+  // permanently defeating the recovery floor. Only "uploading" counts (not
+  // "creating" — no tus transfer is running yet; the mint's now+90s deadline
+  // already covers that gap — and not "error", which is terminal).
+  //
+  // Started the instant a lesson's phase becomes "uploading" (via
+  // onProgress); torn down when it goes terminal (onSuccess/onError delete or
+  // replace the phase) or the component unmounts. Same stable-key idiom as
+  // the 5s poll above: `heartbeatKey` is a sorted-id string, not tree/array
+  // identity, so the interval survives unrelated re-renders and only
+  // re-subscribes when the actively-uploading set actually changes.
+  const uploadingLessonIds = Object.keys(uploads).filter(
+    (id) => uploads[id]?.phase === "uploading",
+  );
+  const heartbeatKey = [...uploadingLessonIds].sort().join(",");
+  useEffect(() => {
+    if (uploadingLessonIds.length === 0) return;
+    const interval = setInterval(() => {
+      for (const lessonId of uploadingLessonIds) {
+        void heartbeatUploadAction({ lessonId }).catch(() => {});
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+    return () => clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [heartbeatKey]);
+
   function setPendingNode(id: string) {
     setPendingNodes((prev) => ({ ...prev, [id]: true }));
   }
@@ -500,6 +550,12 @@ export function CourseTreeEditor({
         ...u,
         [lesson.id]: { phase: "error", progress: 0, message: reasonText(res.reason) },
       }));
+      // Best-effort: createVideoAction persisted a guid + "uploading" but
+      // minting failed (e.g. "misconfigured"), so the deadline was never set
+      // — bunnyUploadExpiresAt stays null and the expiry floor can NEVER
+      // fire, leaving the row stuck "uploading" forever (not even the 1h
+      // fallback applies). This sets a deadline so recovery can work.
+      void markUploadInterruptedAction({ lessonId: lesson.id }).catch(() => {});
       return;
     }
 
@@ -519,6 +575,11 @@ export function CourseTreeEditor({
           ...u,
           [lesson.id]: { phase: "error", progress: 0, message: "Upload failed. Retry." },
         }));
+        // Best-effort: persist the interrupted-upload knowledge by tightening
+        // the deadline. The server does a live Bunny read before flipping to
+        // errored, so a completed upload passes through untouched — this
+        // can't cause a false failure.
+        void markUploadInterruptedAction({ lessonId: lesson.id }).catch(() => {});
       },
       onProgress: (sent, total) => {
         setUploads((u) => ({

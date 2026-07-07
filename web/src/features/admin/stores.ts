@@ -399,6 +399,13 @@ export const nodeStore = {
     });
   },
 
+  async setUploadDeadline(nodeId: string, expiresAt: Date): Promise<void> {
+    await prisma.contentNode.update({
+      where: { id: nodeId },
+      data: { bunnyUploadExpiresAt: expiresAt },
+    });
+  },
+
   async clearVideo(nodeId: string): Promise<void> {
     await prisma.contentNode.update({
       where: { id: nodeId },
@@ -409,7 +416,13 @@ export const nodeStore = {
   async getVideoRef(nodeId: string): Promise<LessonVideoRef | null> {
     const row = await prisma.contentNode.findUnique({
       where: { id: nodeId },
-      select: { courseId: true, type: true, bunnyVideoId: true, bunnyStatus: true },
+      select: {
+        courseId: true,
+        type: true,
+        bunnyVideoId: true,
+        bunnyStatus: true,
+        bunnyUploadExpiresAt: true,
+      },
     });
     return row as LessonVideoRef | null;
   },

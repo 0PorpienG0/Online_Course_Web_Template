@@ -2,6 +2,7 @@ import "server-only";
 
 import { prisma } from "@/shared/db/client";
 import { getVideoStatus } from "./bunny-stream";
+import { applyExpiryFloor } from "./video-attach-core";
 import type { AdminCourseTree, AdminLessonRow } from "./content-node-core";
 
 // T5-ui — admin editor tree loader: structure only, no per-user progress
@@ -24,6 +25,7 @@ export async function getAdminCourseTree(courseId: string): Promise<AdminCourseT
       bunnyVideoId: true,
       bunnyStatus: true,
       durationSeconds: true,
+      bunnyUploadExpiresAt: true,
     },
     orderBy: { order: "asc" },
   });
@@ -46,7 +48,10 @@ export async function getAdminCourseTree(courseId: string): Promise<AdminCourseT
         })),
     }));
 
-  await reconcileNonTerminalLessons(sections);
+  const now = new Date();
+  const expiryById = new Map(nodes.map((n) => [n.id, n.bunnyUploadExpiresAt] as const));
+
+  await reconcileNonTerminalLessons(sections, { now, expiryById });
 
   return { sections };
 }
@@ -67,8 +72,20 @@ export async function getAdminCourseTree(courseId: string): Promise<AdminCourseT
 // never change on their own, so querying them would be a pure wasted
 // round-trip — skip them entirely. In the common case (nothing mid-upload)
 // this function issues zero Bunny calls and zero writes.
+//
+// T7e — the raw Bunny status is floored through applyExpiryFloor before it is
+// compared or persisted: a lesson still reported "uploading" by Bunny but
+// past its `bunnyUploadExpiresAt` signature deadline is provably interrupted
+// and gets floored to "errored". The skip-if-unchanged check below therefore
+// compares against this FLOOR-RESOLVED status, not the raw Bunny status —
+// comparing against the raw status would skip a still-"uploading" Bunny
+// response for a past-deadline lesson (identical to the stored "uploading")
+// and the lesson would never flip to "errored". Duration backfill stays
+// gated on the raw `result.status === "finished"` (flooring never demotes a
+// row that actually reached "finished").
 async function reconcileNonTerminalLessons(
   sections: Array<{ lessons: AdminLessonRow[] }>,
+  ctx: { now: Date; expiryById: Map<string, Date | null> },
 ): Promise<void> {
   const pending = sections.flatMap((section) =>
     section.lessons.filter(
@@ -95,15 +112,21 @@ async function reconcileNonTerminalLessons(
         return;
       }
 
-      if (result.status === lesson.bunnyStatus) {
-        // Unchanged — no write needed.
-        return;
+      const resolved = applyExpiryFloor({
+        bunnyStatus: result.status,
+        storedStatus: lesson.bunnyStatus,
+        expiresAt: ctx.expiryById.get(lesson.id) ?? null,
+        now: ctx.now,
+      });
+
+      if (resolved === lesson.bunnyStatus) {
+        return; // unchanged after flooring — no write
       }
 
       await prisma.contentNode.update({
         where: { id: lesson.id },
         data: {
-          bunnyStatus: result.status,
+          bunnyStatus: resolved,
           ...(result.status === "finished" && result.durationSeconds !== null
             ? { durationSeconds: result.durationSeconds }
             : {}),
@@ -112,7 +135,7 @@ async function reconcileNonTerminalLessons(
 
       // Reflect the fresh value in-memory so the caller's tree is accurate
       // without a second load.
-      lesson.bunnyStatus = result.status;
+      lesson.bunnyStatus = resolved;
     }),
   );
 }
