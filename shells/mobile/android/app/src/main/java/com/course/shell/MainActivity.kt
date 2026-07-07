@@ -1,0 +1,166 @@
+package com.course.shell
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.view.WindowManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import com.getcapacitor.BridgeActivity
+import com.getcapacitor.BridgeWebViewClient
+
+/**
+ * AM4 — FLAG_SECURE is set unconditionally, app-wide, once, for the whole
+ * app (catalog + admin + player). This blocks screenshots, screen recording,
+ * and the app-switcher thumbnail everywhere. There is NO per-screen toggle
+ * and NO user-facing message.
+ *
+ * Accepted, silent tradeoff: this also blacks out casting / external
+ * displays. This is preventive (S2) only — no capture-detection lives here;
+ * that is iOS's job later.
+ *
+ * T6 / AM8 — nav-lock + origin-gated shim injection.
+ *
+ * The `@JavascriptInterface`/plugin bridge (AttestPlugin) and the injected
+ * fetch-shim (assets/shim.js) are ambient to the whole WebView, so both must
+ * be confined to the baked S8 origin (`ShellConfig.remoteOrigin`):
+ *
+ *  1. `shouldOverrideUrlLoading` pins top-level navigation to the baked
+ *     origin. Any main-frame request that resolves to a different origin is
+ *     sent to the system browser via ACTION_VIEW and never loads in this
+ *     FLAG_SECURE/bridge-bearing WebView. Non-main-frame requests (XHR/
+ *     fetch, HLS segments, iframes, images, etc.) are always left to
+ *     Capacitor's own `BridgeWebViewClient` handling — they are never
+ *     redirected to the browser.
+ *  2. `onPageStarted` re-injects `assets/shim.js` via `evaluateJavascript`
+ *     as early as possible on every page load, but only when the loaded
+ *     page's origin equals the baked origin. The shim is idempotent
+ *     (`window.__shellShim` guard), so re-injecting it on SPA client-side
+ *     navigations inside the same origin is harmless.
+ */
+class MainActivity : BridgeActivity() {
+
+    /** Cached contents of assets/shim.js. Loaded lazily; empty on failure. */
+    private var cachedShimJs: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Capacitor 6 requires plugins to be registered before super.onCreate,
+        // otherwise the bridge will not pick them up.
+        registerPlugin(AttestPlugin::class.java)
+
+        super.onCreate(savedInstanceState)
+
+        // AM4: unconditional, app-wide FLAG_SECURE (see class doc above).
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE
+        )
+
+        // T6 / AM8: attach the nav-lock + shim-injection WebViewClient. This
+        // must run after super.onCreate() so `bridge`/`bridge.webView` exist.
+        // Subclassing BridgeWebViewClient (NOT a bare WebViewClient) keeps
+        // all of Capacitor's own request handling (asset/plugin URL
+        // interception, SSL pinning hooks, etc.) intact; we only override
+        // the two callbacks AM8 requires.
+        bridge.webView.webViewClient = object : BridgeWebViewClient(bridge) {
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest
+            ): Boolean {
+                // Only gate top-level (main-frame) navigation. Subresource
+                // loads (fetch/XHR, HLS segments, iframes, etc.) must never
+                // be hijacked to the browser -- defer those to Capacitor.
+                if (!request.isForMainFrame) {
+                    return super.shouldOverrideUrlLoading(view, request)
+                }
+
+                val url = request.url
+                return if (isSameOrigin(url)) {
+                    // Same-origin top-level nav: let the WebView load it
+                    // normally (Capacitor keeps handling it from here).
+                    false
+                } else {
+                    // Off-origin top-level nav: never load in this
+                    // FLAG_SECURE/bridge-bearing WebView. Hand off to the
+                    // system browser instead.
+                    openInSystemBrowser(url)
+                    true
+                }
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+
+                // AM8: inject the shim as early as possible, but ONLY when
+                // the loaded document's origin matches the baked origin.
+                // Foreign frames/origins never get the shim.
+                val pageUri = url?.let(Uri::parse)
+                if (pageUri != null && isSameOrigin(pageUri)) {
+                    val js = loadShimJs()
+                    if (js.isNotEmpty()) {
+                        view.evaluateJavascript(js, null)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Compares [uri]'s origin (scheme + host + port, with scheme-default
+     * ports normalized) against the baked S8 origin
+     * (`ShellConfig.remoteOrigin`). Null-safe: an unparseable/opaque URI (or
+     * an unparseable baked origin) is treated as NOT same-origin, which
+     * routes nav to the browser and skips shim injection -- the fail-safe
+     * direction for both call sites.
+     */
+    private fun isSameOrigin(uri: Uri): Boolean {
+        val candidate = originTriple(uri) ?: return false
+        val baked = originTriple(Uri.parse(ShellConfig.remoteOrigin)) ?: return false
+        return candidate == baked
+    }
+
+    /** Extracts a (scheme, host, port) triple with default ports filled in. */
+    private fun originTriple(uri: Uri): Triple<String, String, Int>? {
+        val scheme = uri.scheme?.lowercase() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        val port = if (uri.port != -1) uri.port else defaultPortFor(scheme)
+        return Triple(scheme, host, port)
+    }
+
+    private fun defaultPortFor(scheme: String): Int = when (scheme) {
+        "http" -> 80
+        "https" -> 443
+        else -> -1
+    }
+
+    /** Sends an off-origin top-level nav to the system browser via ACTION_VIEW. */
+    private fun openInSystemBrowser(url: Uri) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url))
+        } catch (_: Exception) {
+            // No activity can handle this URL (e.g. an exotic/malformed
+            // scheme) -- swallow. Returning true from
+            // shouldOverrideUrlLoading already stopped it from loading in
+            // this WebView, which is the security-relevant part.
+        }
+    }
+
+    /**
+     * Loads and caches assets/shim.js. Read failures are swallowed and
+     * yield an empty string so injection is silently skipped rather than
+     * crashing the app (fail-safe, matching AttestPlugin's fail-safe
+     * contract).
+     */
+    private fun loadShimJs(): String {
+        cachedShimJs?.let { return it }
+        val js = try {
+            assets.open("shim.js").bufferedReader().use { it.readText() }
+        } catch (_: Exception) {
+            ""
+        }
+        cachedShimJs = js
+        return js
+    }
+}
