@@ -19,7 +19,7 @@ export default async function AppLayout({
   const isStaff = await resolveIsStaff(user.id);
 
   return (
-    <div className="flex min-h-full flex-1">
+    <div className="flex min-h-full flex-1 flex-col sm:flex-row">
       <AppSidebar isStaff={isStaff} />
       <div className="flex min-h-full flex-1 flex-col">{children}</div>
     </div>
