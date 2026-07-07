@@ -677,13 +677,14 @@ export function CourseTreeEditor({
         <ul className="space-y-4">
           {tree.sections.map((section, sectionIndex) => (
             <li key={section.id} className="space-y-3 rounded-xl border border-border p-4">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 {editing?.id === section.id ? (
-                  <form onSubmit={submitRename} className="flex flex-1 items-center gap-2">
+                  <form onSubmit={submitRename} className="flex min-w-0 flex-1 items-center gap-2">
                     <Input
                       aria-label={`Rename section ${section.title}`}
                       value={editing.title}
                       onChange={(e) => setEditing({ id: section.id, title: e.target.value })}
+                      className="min-w-0"
                     />
                     <Button
                       type="submit"
@@ -698,8 +699,8 @@ export function CourseTreeEditor({
                   </form>
                 ) : (
                   <>
-                    <h3 className="font-medium">{section.title}</h3>
-                    <div className="flex items-center gap-1">
+                    <h3 className="min-w-0 break-words font-medium">{section.title}</h3>
+                    <div className="flex shrink-0 items-center gap-1">
                       <Button
                         type="button"
                         variant="outline"
@@ -777,13 +778,14 @@ export function CourseTreeEditor({
                       key={lesson.id}
                       className="space-y-2 rounded-lg border border-border/60 px-3 py-2"
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         {editing?.id === lesson.id ? (
-                          <form onSubmit={submitRename} className="flex flex-1 items-center gap-2">
+                          <form onSubmit={submitRename} className="flex min-w-0 flex-1 items-center gap-2">
                             <Input
                               aria-label={`Rename lesson ${lesson.title}`}
                               value={editing.title}
                               onChange={(e) => setEditing({ id: lesson.id, title: e.target.value })}
+                              className="min-w-0"
                             />
                             <Button
                               type="submit"
@@ -803,15 +805,15 @@ export function CourseTreeEditor({
                           </form>
                         ) : (
                           <>
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm">{lesson.title}</span>
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="min-w-0 break-words text-sm">{lesson.title}</span>
                               {formatLessonDuration(lesson.durationSeconds) && (
                                 <span className="text-xs text-muted-foreground">
                                   {formatLessonDuration(lesson.durationSeconds)}
                                 </span>
                               )}
                             </div>
-                            <div className="flex items-center gap-1">
+                            <div className="flex shrink-0 items-center gap-1">
                               <Button
                                 type="button"
                                 variant="outline"

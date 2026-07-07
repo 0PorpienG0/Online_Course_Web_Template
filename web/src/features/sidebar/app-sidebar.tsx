@@ -137,8 +137,15 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
 
   return (
     <>
-      {/* Mobile top bar — hamburger toggle, hidden at sm and above. */}
-      <div className="flex items-center border-b border-border px-4 py-3 sm:hidden">
+      {/* Mobile top bar — hamburger toggle, hidden at sm and above. Sticky +
+          solid background so it stays pinned above scrolling page content
+          now that the (app) layout stacks (flex-col) below sm. Full-width
+          comes for free: the parent is a flex column, and flex-column
+          children stretch by default. */}
+      <div
+        data-testid="sidebar-mobile-topbar"
+        className="sticky top-0 z-30 flex items-center gap-2 border-b border-border bg-background px-4 py-3 sm:hidden"
+      >
         <button
           type="button"
           aria-label={mobileOpen ? "Close menu" : "Open menu"}
@@ -152,6 +159,9 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
             <Menu className="size-5" aria-hidden="true" />
           )}
         </button>
+        {/* Short brand name (manifest.ts short_name — the same string the
+            web app manifest reserves for limited-space contexts like this). */}
+        <span className="text-sm font-medium text-foreground">Courses</span>
       </div>
 
       {/* Mobile off-canvas drawer + backdrop. Always mounted (so the

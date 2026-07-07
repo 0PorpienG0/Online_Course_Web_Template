@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // T3 — RTL coverage for the collapsible left sidebar written first (TDD red).
@@ -182,6 +182,21 @@ describe("AppSidebar", () => {
     expect(screen.getByRole("button", { name: /collapse sidebar/i })).toBeInTheDocument();
 
     getItemSpy.mockRestore();
+  });
+
+  it("renders the mobile top bar as a sticky, pinned header", () => {
+    render(<AppSidebar isStaff={false} />);
+
+    const topBar = screen.getByTestId("sidebar-mobile-topbar");
+    expect(topBar.className).toEqual(expect.stringContaining("sticky"));
+    expect(topBar.className).toEqual(expect.stringContaining("top-0"));
+  });
+
+  it("shows the app's short name next to the hamburger in the mobile top bar", () => {
+    render(<AppSidebar isStaff={false} />);
+
+    const topBar = screen.getByTestId("sidebar-mobile-topbar");
+    expect(within(topBar).getByText("Courses")).toBeInTheDocument();
   });
 
   it("restores the persisted preference after leaving /watch", () => {

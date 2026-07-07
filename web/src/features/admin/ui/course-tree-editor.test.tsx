@@ -1046,4 +1046,56 @@ describe("CourseTreeEditor", () => {
       expect(mockHeartbeat).not.toHaveBeenCalled();
     });
   });
+
+  // Responsive hardening — the 360px sweep found zero page-level overflow,
+  // but seed titles are short, so a long UNBROKEN title (no spaces to wrap
+  // on) was never exercised. Titles must WRAP (min-w-0 + break-words), not
+  // truncate, and the button cluster must be free to drop below the title
+  // (flex-wrap) rather than force horizontal scroll. jsdom can't measure
+  // actual layout, so these are structural class assertions pinning intent.
+  describe("responsive row hardening (long titles wrap, button rows can stack)", () => {
+    const LONG_TITLE = "A".repeat(180);
+
+    function treeWithLongTitles(): AdminCourseTree {
+      return {
+        sections: [
+          {
+            id: "sec-1",
+            title: LONG_TITLE,
+            order: 1,
+            lessons: [
+              {
+                id: "les-1",
+                title: LONG_TITLE,
+                order: 1,
+                bunnyVideoId: null,
+                bunnyStatus: null,
+                durationSeconds: null,
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    it("wraps a long section title and lets its header row stack", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLongTitles()} />);
+
+      const sectionHeading = screen.getByRole("heading", { level: 3, name: LONG_TITLE });
+      expect(sectionHeading).toHaveClass("break-words", "min-w-0");
+
+      const sectionHeaderRow = sectionHeading.closest(".justify-between");
+      expect(sectionHeaderRow).toHaveClass("flex-wrap");
+    });
+
+    it("wraps a long lesson title and lets its row stack", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLongTitles()} />);
+
+      const lessonTitle = screen.getByText(LONG_TITLE, { selector: "span" });
+      expect(lessonTitle).toHaveClass("break-words", "min-w-0");
+
+      const lessonRow = lessonTitle.closest(".justify-between");
+      expect(lessonRow).toHaveClass("flex-wrap");
+    });
+  });
 });
