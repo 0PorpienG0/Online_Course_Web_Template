@@ -4,10 +4,16 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.getcapacitor.BridgeActivity
+import com.getcapacitor.BridgeWebChromeClient
 import com.getcapacitor.BridgeWebViewClient
 
 /**
@@ -38,6 +44,17 @@ import com.getcapacitor.BridgeWebViewClient
  *     page's origin equals the baked origin. The shim is idempotent
  *     (`window.__shellShim` guard), so re-injecting it on SPA client-side
  *     navigations inside the same origin is harmless.
+ *
+ * Fullscreen orientation + immersive — the `webChromeClient` override rotates
+ * HTML5 `<video>` fullscreen to sensor-landscape and goes immersive (system
+ * bars hidden), then restores locked-portrait with bars shown again on exit.
+ * The WHAT of that decision is sourced from the unit-tested
+ * [FullscreenPolicy] object, not decided here; this class only carries out
+ * the framework calls (`setRequestedOrientation`,
+ * `WindowInsetsControllerCompat` show/hide). `super.onShowCustomView` /
+ * `super.onHideCustomView` are always called first so Capacitor's own
+ * custom-view attach/detach runs before our orientation/immersive change,
+ * keeping the FLAG_SECURE window and the watermark overlay intact.
  */
 class MainActivity : BridgeActivity() {
 
@@ -105,6 +122,33 @@ class MainActivity : BridgeActivity() {
                 }
             }
         }
+
+        // Locked-portrait outside of HTML5 video fullscreen (see class doc's
+        // "Fullscreen orientation + immersive" note).
+        requestedOrientation = FullscreenPolicy.default.orientation
+
+        // Fullscreen orientation + immersive: attach the chrome-client
+        // override that drives FullscreenPolicy's decision on HTML5 video
+        // fullscreen enter/exit. Subclassing BridgeWebChromeClient (NOT a
+        // bare WebChromeClient) keeps Capacitor's own custom-view handling
+        // intact; we only add the orientation/immersive side effect on top
+        // of it.
+        bridge.webView.webChromeClient = object : BridgeWebChromeClient(bridge) {
+
+            override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
+                // Let Capacitor attach the fullscreen custom view first (this
+                // keeps the FLAG_SECURE window + the watermark overlay
+                // intact), then apply our orientation/immersive decision on
+                // top.
+                super.onShowCustomView(view, callback)
+                applyWindowState(FullscreenPolicy.onShowCustomView())
+            }
+
+            override fun onHideCustomView() {
+                super.onHideCustomView()
+                applyWindowState(FullscreenPolicy.onHideCustomView())
+            }
+        }
     }
 
     /**
@@ -162,5 +206,24 @@ class MainActivity : BridgeActivity() {
         }
         cachedShimJs = js
         return js
+    }
+
+    /**
+     * Applies a [FullscreenPolicy.WindowState]: sets the activity's requested
+     * orientation and toggles immersive mode (system bars). Used on HTML5 video
+     * fullscreen enter/exit. The activity's manifest configChanges already
+     * includes `orientation|screenSize`, so setRequestedOrientation does NOT
+     * recreate the activity. FLAG_SECURE is a window flag and is unaffected.
+     */
+    private fun applyWindowState(state: FullscreenPolicy.WindowState) {
+        requestedOrientation = state.orientation
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (state.barsHidden) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
 }

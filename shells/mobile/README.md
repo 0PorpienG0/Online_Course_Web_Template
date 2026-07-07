@@ -80,11 +80,20 @@ npm run sync     # cap sync
   pinned to the Android golden hex
   `2ea8d703e5b160d60bddeda9c0cf3a77591a79bafb7ad88862c7d8cc6ba1a897`. Run
   via `./gradlew test` on an Android/JDK box.
+- **Kotlin `FullscreenPolicy` JUnit test**
+  (`android/app/src/test/java/com/course/shell/FullscreenPolicyTest.kt`) —
+  pins the pure enter/exit-fullscreen orientation decision (sensor-landscape
+  + immersive on show, locked-portrait + bars on hide) and anti-drift-pins
+  its plain-Int orientation constants against the real `ActivityInfo`
+  values. Run via `./gradlew test`. The framework calls it feeds
+  (`setRequestedOrientation`, `WindowInsetsController`) stay in
+  `MainActivity` and are covered by manual smoke only.
 - **TS `shim-core` vitest suite** (`src/shim-core.test.ts`, run via
   `npm test`).
 
-Everything native beyond these two suites — shim injection, `FLAG_SECURE`,
-nav-lock, and the plugin bridge round-trip on a real device/emulator — is
+Everything native beyond these suites — shim injection, `FLAG_SECURE`,
+nav-lock, the plugin bridge round-trip, and the fullscreen
+orientation/immersive behavior on a real device/emulator — is
 verified by manual smoke test only (see below).
 
 ## Manual smoke DoD
@@ -109,6 +118,14 @@ verified by manual smoke test only (see below).
 - [ ] **Nav-lock:** trigger an off-origin top-level link — it opens in
       the system browser, NOT in the app WebView; on-origin nav stays
       in-app.
+- [ ] **Fullscreen orientation + immersive:** the app is locked portrait
+      everywhere; tapping a video's fullscreen control rotates to
+      landscape and hides the status/nav bars (immersive); exiting
+      fullscreen restores portrait with the bars back. The watermark
+      overlay stays visible and screenshots stay blocked (FLAG_SECURE)
+      throughout fullscreen. Confirm with the phone's system auto-rotate
+      toggle BOTH on and off (forced via `setRequestedOrientation`, so it
+      must rotate regardless).
 - [ ] **Cookie persistence:** log in, kill + relaunch the app — session
       persists (Capacitor `CookieManager` default).
 - [ ] Note: this is an UNSIGNED local debug (tracer-bullet) build. APK
