@@ -28,6 +28,7 @@ const {
   createVideo,
   getVideoStatus,
   mintTusUpload,
+  deleteVideo,
   attachVideo,
   resolveStatus,
   markUploadInterrupted,
@@ -51,6 +52,7 @@ const {
   createVideo: vi.fn(),
   getVideoStatus: vi.fn(),
   mintTusUpload: vi.fn(),
+  deleteVideo: vi.fn(),
   attachVideo: vi.fn(),
   resolveStatus: vi.fn(),
   markUploadInterrupted: vi.fn(),
@@ -84,6 +86,7 @@ vi.mock("./bunny-stream", () => ({
   createVideo,
   getVideoStatus,
   mintTusUpload,
+  deleteVideo,
 }));
 
 vi.mock("./video-attach-core", async (importOriginal) => {
@@ -123,6 +126,7 @@ const storeAndGatewayMocks = [
   createVideo,
   getVideoStatus,
   mintTusUpload,
+  deleteVideo,
 ];
 
 function expectNoStoreOrGatewayCalls() {
@@ -221,6 +225,93 @@ describe("content-video actions — authorized wiring", () => {
 
     expect(result).toEqual({ ok: false, reason: "misconfigured" });
     expect(setUploadDeadline).not.toHaveBeenCalled();
+  });
+
+  it("createVideoAction best-effort deletes the prior orphaned guid when re-uploading over an existing video", async () => {
+    sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "user-1" } });
+    getVideoRef.mockResolvedValue({
+      type: "lesson",
+      courseId: "c1",
+      bunnyVideoId: "old-guid",
+      bunnyStatus: "errored",
+      bunnyUploadExpiresAt: null,
+    });
+    attachVideo.mockResolvedValue({ ok: true, guid: "new-guid" });
+    mintTusUpload.mockReturnValue({
+      ok: true,
+      endpoint: "https://video.bunnycdn.com/tusupload",
+      libraryId: "lib1",
+      guid: "new-guid",
+      signature: "sig",
+      expiration: 123,
+    });
+    deleteVideo.mockResolvedValue({ ok: true });
+
+    const result = await createVideoAction({ lessonId: "l1", title: "X" });
+
+    expect(deleteVideo).toHaveBeenCalledTimes(1);
+    expect(deleteVideo).toHaveBeenCalledWith("old-guid");
+    expect(result.ok).toBe(true);
+  });
+
+  it("createVideoAction does not call deleteVideo when the lesson has no prior guid (fresh upload)", async () => {
+    sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "user-1" } });
+    getVideoRef.mockResolvedValue({
+      type: "lesson",
+      courseId: "c1",
+      bunnyVideoId: null,
+      bunnyStatus: null,
+      bunnyUploadExpiresAt: null,
+    });
+    attachVideo.mockResolvedValue({ ok: true, guid: "new-guid" });
+    mintTusUpload.mockReturnValue({
+      ok: true,
+      endpoint: "https://video.bunnycdn.com/tusupload",
+      libraryId: "lib1",
+      guid: "new-guid",
+      signature: "sig",
+      expiration: 123,
+    });
+
+    await createVideoAction({ lessonId: "l1", title: "X" });
+
+    expect(deleteVideo).not.toHaveBeenCalled();
+  });
+
+  it("createVideoAction does not delete the prior guid when attachVideo refuses (unauthorized re-upload)", async () => {
+    sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "user-1" } });
+    getVideoRef.mockResolvedValue({
+      type: "lesson",
+      courseId: "c1",
+      bunnyVideoId: "old-guid",
+      bunnyStatus: "errored",
+      bunnyUploadExpiresAt: null,
+    });
+    attachVideo.mockResolvedValue({ ok: false, reason: "not_owner" });
+
+    const result = await createVideoAction({ lessonId: "l1", title: "X" });
+
+    expect(result).toEqual({ ok: false, reason: "not_owner" });
+    expect(deleteVideo).not.toHaveBeenCalled();
+  });
+
+  it("createVideoAction still cleans up the prior orphaned guid even when mintTusUpload fails (new guid already attached)", async () => {
+    sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "user-1" } });
+    getVideoRef.mockResolvedValue({
+      type: "lesson",
+      courseId: "c1",
+      bunnyVideoId: "old-guid",
+      bunnyStatus: "errored",
+      bunnyUploadExpiresAt: null,
+    });
+    attachVideo.mockResolvedValue({ ok: true, guid: "new-guid" });
+    mintTusUpload.mockReturnValue({ ok: false, reason: "misconfigured" });
+    deleteVideo.mockResolvedValue({ ok: true });
+
+    const result = await createVideoAction({ lessonId: "l1", title: "X" });
+
+    expect(result).toEqual({ ok: false, reason: "misconfigured" });
+    expect(deleteVideo).toHaveBeenCalledWith("old-guid");
   });
 
   it("refreshStatusAction passes guard.user.id as actorUserId to resolveStatus", async () => {

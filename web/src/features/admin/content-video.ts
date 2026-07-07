@@ -14,7 +14,7 @@
 
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import { roleStore, courseStore, nodeStore } from "./stores";
-import { createVideo, getVideoStatus, mintTusUpload, type MintTusUploadResult } from "./bunny-stream";
+import { createVideo, getVideoStatus, mintTusUpload, deleteVideo, type MintTusUploadResult } from "./bunny-stream";
 import {
   attachVideo,
   resolveStatus,
@@ -47,6 +47,14 @@ export async function createVideoAction(input: {
     return { ok: false, reason: "unauthorized" };
   }
 
+  // Capture any prior Bunny guid BEFORE attachVideo overwrites it
+  // (setBunnyGuid), so the now-orphaned video can be cleaned up once the
+  // replacement is attached. This reads our own store, not Bunny; the
+  // deleteVideo below is gated on attachVideo success, so a refused/
+  // unauthorized caller triggers zero Bunny calls (mirrors deleteNodeAction).
+  const priorRef = await nodeStore.getVideoRef(input.lessonId);
+  const priorGuid = priorRef?.bunnyVideoId ?? null;
+
   const result = await attachVideo(stores, {
     actorUserId: guard.user.id,
     lessonId: input.lessonId,
@@ -54,6 +62,19 @@ export async function createVideoAction(input: {
   });
   if (!result.ok) {
     return result;
+  }
+
+  // Best-effort Bunny cleanup of the prior upload being replaced (e.g. an
+  // interrupted/errored one). attachVideo has already pointed the lesson at
+  // the new guid, so the prior guid now references nothing — delete it even if
+  // minting the tus upload fails below. SECURITY: only runs after attachVideo
+  // authorized + succeeded → a refused caller deletes nothing. Swallowed like
+  // content-nodes/courses cleanup: the replacement is already attached, so a
+  // failed delete must not fail the action. The guid-inequality guard is
+  // belt-and-suspenders (createVideo always mints a fresh guid) so we can never
+  // delete the video we just attached.
+  if (priorGuid !== null && priorGuid !== result.guid) {
+    await deleteVideo(priorGuid).catch(() => {});
   }
 
   const now = new Date();
