@@ -1,0 +1,104 @@
+apply plugin: 'com.android.application'
+apply plugin: 'kotlin-android'
+
+// S8 baked config: the real attest secret / remote origin are supplied at
+// build time via a Gradle project property (-PattestShellSecret=... /
+// -PshellRemoteUrl=...), an environment variable, or the shell's `.env` file
+// (shells/mobile/.env — the SAME file the Capacitor CLI reads for server.url),
+// falling back to the same dev-only defaults as shells/mobile/src/config.ts.
+// These become BuildConfig.ATTEST_SHELL_SECRET / BuildConfig.SHELL_REMOTE_URL,
+// read only from native code (ShellConfig.kt) — never exposed to the webview's
+// JS.
+//
+// Reading `.env` here is what keeps BuildConfig.SHELL_REMOTE_URL (the native
+// nav-lock's "same origin") in sync with capacitor.config.json's server.url
+// (what the WebView loads). If they diverge, MainActivity's nav-lock treats
+// the loaded page as off-origin and ejects it to the system browser.
+def dotenv = [:]
+def dotenvFile = file("../../.env")
+if (dotenvFile.exists()) {
+    dotenvFile.eachLine { line ->
+        def m = (line =~ /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/)
+        if (m.matches()) {
+            dotenv[m.group(1)] = m.group(2).replaceAll(/^["']|["']$/, "")
+        }
+    }
+}
+def shellSecret = project.findProperty("attestShellSecret") ?: System.getenv("ATTEST_SHELL_SECRET") ?: dotenv["ATTEST_SHELL_SECRET"] ?: "dev-shell-secret-REPLACE-AT-BUILD"
+def shellRemoteUrl = project.findProperty("shellRemoteUrl") ?: System.getenv("SHELL_REMOTE_URL") ?: dotenv["SHELL_REMOTE_URL"] ?: "https://app.example.com"
+
+// Sanitize before splicing into the generated BuildConfig.java string literal:
+// an unescaped `"`, `\`, or newline in a .env/-P/env value would break out of
+// the quoted literal (or inject code) at build time.
+static String javaStringLiteral(Object raw) {
+    String s = raw == null ? "" : raw.toString()
+    // reject/strip control chars incl. newlines, then escape backslash and double-quote
+    s = s.replaceAll(/[\r\n]/, "")
+    s = s.replace("\\", "\\\\").replace("\"", "\\\"")
+    return s
+}
+
+def shellSecretLiteral = javaStringLiteral(shellSecret)
+def shellRemoteUrlLiteral = javaStringLiteral(shellRemoteUrl)
+
+android {
+    namespace "com.course.shell"
+    compileSdk rootProject.ext.compileSdkVersion
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+    defaultConfig {
+        applicationId "com.course.shell"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+        buildConfigField "String", "ATTEST_SHELL_SECRET", "\"${shellSecretLiteral}\""
+        buildConfigField "String", "SHELL_REMOTE_URL", "\"${shellRemoteUrlLiteral}\""
+    }
+    buildFeatures {
+        buildConfig true
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
