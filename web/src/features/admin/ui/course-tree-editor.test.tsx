@@ -40,6 +40,7 @@ vi.mock("@/features/admin/content-video", () => ({
   createVideoAction: vi.fn(),
   refreshStatusAction: vi.fn(),
   markUploadInterruptedAction: vi.fn(),
+  heartbeatUploadAction: vi.fn(),
 }));
 
 type CapturedTusOptions = {
@@ -75,6 +76,7 @@ import {
   createVideoAction,
   refreshStatusAction,
   markUploadInterruptedAction,
+  heartbeatUploadAction,
 } from "@/features/admin/content-video";
 import { CourseTreeEditor } from "./course-tree-editor";
 import type { AdminCourseTree, NodeMutationResult } from "@/features/admin/content-node-core";
@@ -87,6 +89,7 @@ const mockReorder = vi.mocked(reorderNodeAction);
 const mockCreateVideo = vi.mocked(createVideoAction);
 const mockRefreshStatus = vi.mocked(refreshStatusAction);
 const mockMarkInterrupted = vi.mocked(markUploadInterruptedAction);
+const mockHeartbeat = vi.mocked(heartbeatUploadAction);
 
 const COURSE_ID = "course-1";
 
@@ -137,6 +140,8 @@ beforeEach(() => {
   mockRefreshStatus.mockReset();
   mockMarkInterrupted.mockReset();
   mockMarkInterrupted.mockResolvedValue({ ok: true });
+  mockHeartbeat.mockReset();
+  mockHeartbeat.mockResolvedValue({ ok: true });
   mockTusStart.mockReset();
   mockCapturedTusOptions = [];
 });
@@ -895,6 +900,150 @@ describe("CourseTreeEditor", () => {
         await vi.advanceTimersByTimeAsync(20000);
       });
       expect(mockRefreshStatus).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // Layer 3 — 30s client heartbeat. Keeps the server-side upload liveness
+  // deadline alive while a tus upload is actively running in THIS tab.
+  // SAFETY-CRITICAL: keyed strictly on the client-local `uploads[id].phase
+  // === "uploading"`, never on the mirror's bunnyStatus — a tab merely
+  // viewing a lesson another tab/session is uploading must never beat it
+  // (that would keep a dead upload's deadline alive forever). Uses fake
+  // timers scoped to this describe block, mirroring the 5s auto-poll tests
+  // above.
+  describe("upload liveness heartbeat (Layer 3)", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function startUpload(title: string) {
+      mockCreateVideo.mockResolvedValue({
+        ok: true,
+        guid: "g1",
+        upload: {
+          ok: true,
+          endpoint: "https://video.bunnycdn.com/tusupload",
+          libraryId: "L",
+          guid: "g1",
+          signature: "s",
+          expiration: 123,
+        },
+      });
+      const file = makeFile();
+      const input = screen.getByLabelText(new RegExp(`upload video for ${title}`, "i"));
+      await act(async () => {
+        fireEvent.change(input, { target: { files: [file] } });
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(mockCapturedTusOptions.length).toBeGreaterThan(0);
+      const opts = mockCapturedTusOptions[mockCapturedTusOptions.length - 1];
+      act(() => {
+        opts.onProgress?.(10, 100);
+      });
+      return opts;
+    }
+
+    it("beats an actively-uploading lesson every 30s", async () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      await startUpload("lesson a");
+
+      expect(mockHeartbeat).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30000);
+      });
+      expect(mockHeartbeat).toHaveBeenCalledTimes(1);
+      expect(mockHeartbeat).toHaveBeenCalledWith({ lessonId: "les-1" });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30000);
+      });
+      expect(mockHeartbeat).toHaveBeenCalledTimes(2);
+    });
+
+    it("never beats a lesson that is merely viewed (mirror uploading, no local upload)", async () => {
+      const tree: AdminCourseTree = {
+        sections: [
+          {
+            id: "sec-1",
+            title: "Section One",
+            order: 1,
+            lessons: [
+              {
+                id: "les-1",
+                title: "Lesson A",
+                order: 1,
+                bunnyVideoId: "guid-1",
+                bunnyStatus: "uploading",
+                durationSeconds: null,
+              },
+            ],
+          },
+        ],
+      };
+      mockRefreshStatus.mockResolvedValue({ ok: true, status: "uploading", durationSeconds: null });
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} />);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(90000);
+      });
+
+      expect(mockHeartbeat).not.toHaveBeenCalled();
+    });
+
+    it("stops beating once the upload goes terminal (onSuccess)", async () => {
+      mockRefreshStatus.mockResolvedValue({ ok: true, status: "finished", durationSeconds: 10 });
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      const opts = await startUpload("lesson a");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30000);
+      });
+      expect(mockHeartbeat).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await opts.onSuccess?.();
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60000);
+      });
+      expect(mockHeartbeat).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops beating once the upload errors (onError)", async () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      const opts = await startUpload("lesson a");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30000);
+      });
+      expect(mockHeartbeat).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        opts.onError?.(new Error("boom"));
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60000);
+      });
+      expect(mockHeartbeat).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops beating on unmount", async () => {
+      const { unmount } = render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      await startUpload("lesson a");
+
+      unmount();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60000);
+      });
+      expect(mockHeartbeat).not.toHaveBeenCalled();
     });
   });
 });
