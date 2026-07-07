@@ -31,7 +31,11 @@ import {
   deleteNodeAction,
   reorderNodeAction,
 } from "@/features/admin/content-nodes";
-import { createVideoAction, refreshStatusAction } from "@/features/admin/content-video";
+import {
+  createVideoAction,
+  refreshStatusAction,
+  markUploadInterruptedAction,
+} from "@/features/admin/content-video";
 import type { AdminCourseTree, AdminLessonRow } from "@/features/admin/content-node-core";
 import { formatLessonDuration } from "@/features/player/outline-core";
 import { authzReasonCopy } from "./authz-reason-copy";
@@ -59,7 +63,8 @@ type LessonUpload =
 
 function statusBadgeText(status: string | null): string {
   if (status === "finished") return "Video ready";
-  if (status === "uploading" || status === "processing") return "Processing…";
+  if (status === "uploading") return "Uploading…";
+  if (status === "processing") return "Processing…";
   if (status === "errored") return "Upload failed";
   return "Video attached";
 }
@@ -500,6 +505,12 @@ export function CourseTreeEditor({
         ...u,
         [lesson.id]: { phase: "error", progress: 0, message: reasonText(res.reason) },
       }));
+      // Best-effort: createVideoAction persisted a guid + "uploading" but
+      // minting failed (e.g. "misconfigured"), so the deadline was never set
+      // — bunnyUploadExpiresAt stays null and the expiry floor can NEVER
+      // fire, leaving the row stuck "uploading" forever (not even the 1h
+      // fallback applies). This sets a deadline so recovery can work.
+      void markUploadInterruptedAction({ lessonId: lesson.id }).catch(() => {});
       return;
     }
 
@@ -519,6 +530,11 @@ export function CourseTreeEditor({
           ...u,
           [lesson.id]: { phase: "error", progress: 0, message: "Upload failed. Retry." },
         }));
+        // Best-effort: persist the interrupted-upload knowledge by tightening
+        // the deadline. The server does a live Bunny read before flipping to
+        // errored, so a completed upload passes through untouched — this
+        // can't cause a false failure.
+        void markUploadInterruptedAction({ lessonId: lesson.id }).catch(() => {});
       },
       onProgress: (sent, total) => {
         setUploads((u) => ({

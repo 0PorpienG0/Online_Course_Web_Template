@@ -18,7 +18,9 @@ import { createVideo, getVideoStatus, mintTusUpload, type MintTusUploadResult } 
 import {
   attachVideo,
   resolveStatus,
+  markUploadInterrupted,
   type ResolveStatusResult,
+  type MarkUploadInterruptedResult,
   type VideoAttachReason,
 } from "./video-attach-core";
 
@@ -78,6 +80,21 @@ export async function refreshStatusAction(input: {
   }
 
   return resolveStatus(stores, {
+    actorUserId: guard.user.id,
+    lessonId: input.lessonId,
+    now: new Date(),
+  });
+}
+
+export async function markUploadInterruptedAction(input: {
+  lessonId: string;
+}): Promise<MarkUploadInterruptedResult> {
+  const guard = await sessionGuard();
+  if (!guard.ok) {
+    return { ok: false, reason: "unauthorized" };
+  }
+
+  return markUploadInterrupted(stores, {
     actorUserId: guard.user.id,
     lessonId: input.lessonId,
     now: new Date(),

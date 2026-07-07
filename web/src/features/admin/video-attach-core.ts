@@ -201,3 +201,62 @@ export async function resolveStatus(
 
   return { ok: true, status: resolved, durationSeconds: status.durationSeconds };
 }
+
+export interface MarkUploadInterruptedInput {
+  actorUserId: string;
+  lessonId: string;
+  now: Date;
+}
+
+export type MarkUploadInterruptedResult = { ok: false; reason: VideoAttachReason } | { ok: true };
+
+/**
+ * Lets the client persist its ephemeral tus-onError knowledge that an upload
+ * died mid-transfer, WITHOUT ever writing "errored" directly: it only
+ * TIGHTENS the TUS signature deadline (`bunnyUploadExpiresAt`) to `now`.
+ * The next live Bunny poll (resolveStatus -> applyExpiryFloor) is still the
+ * sole place that flips a row to "errored", and it only does so if Bunny
+ * STILL reports "uploading" past the (now-tightened) deadline. If the bytes
+ * actually reached Bunny despite the client-observed error, a subsequent
+ * poll reporting "processing"/"finished" passes straight through untouched
+ * — tightening the deadline can never manufacture a false failure on a
+ * completed upload. Auth gate mirrors attachVideo/resolveStatus exactly:
+ * validate input, resolve the actor's authoritative role, fetch the lesson
+ * node (existence + type check), authorize BEFORE any write. A refused
+ * caller (not_owner/not_staff/not_found/invalid_input) must trigger ZERO
+ * setUploadDeadline calls — the security-critical property of this module.
+ * `stores.bunny` is unused here (reused from VideoAttachStores, not called).
+ */
+export async function markUploadInterrupted(
+  stores: VideoAttachStores,
+  input: MarkUploadInterruptedInput,
+): Promise<MarkUploadInterruptedResult> {
+  const lessonId = input.lessonId.trim();
+
+  // 1. Validate — zero store calls on failure.
+  if (lessonId.length === 0) {
+    return { ok: false, reason: "invalid_input" };
+  }
+
+  // 2. Authoritative role.
+  const role = await stores.roleStore.getUserRole(input.actorUserId);
+
+  // 3. Fetch the node — resolves ownsCourse AND doubles as the existence +
+  //    type check.
+  const node = await stores.nodeStore.findNode(lessonId);
+  if (node === null || node.type !== "lesson") {
+    return { ok: false, reason: "not_found" };
+  }
+  const ownsCourse = await stores.courseStore.isCourseTaughtBy(node.courseId, input.actorUserId);
+
+  // 4. Authorize BEFORE any write.
+  const gate = authorizeAdminAction({ action: "manageCourse", role, ownsCourse });
+  if (!gate.ok) {
+    return { ok: false, reason: gate.reason };
+  }
+
+  // 5. Tighten the deadline to now — nothing else.
+  await stores.nodeStore.setUploadDeadline(lessonId, input.now);
+
+  return { ok: true };
+}

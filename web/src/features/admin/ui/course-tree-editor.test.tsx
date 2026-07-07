@@ -39,6 +39,7 @@ vi.mock("@/features/admin/content-nodes", () => ({
 vi.mock("@/features/admin/content-video", () => ({
   createVideoAction: vi.fn(),
   refreshStatusAction: vi.fn(),
+  markUploadInterruptedAction: vi.fn(),
 }));
 
 type CapturedTusOptions = {
@@ -70,7 +71,11 @@ import {
   deleteNodeAction,
   reorderNodeAction,
 } from "@/features/admin/content-nodes";
-import { createVideoAction, refreshStatusAction } from "@/features/admin/content-video";
+import {
+  createVideoAction,
+  refreshStatusAction,
+  markUploadInterruptedAction,
+} from "@/features/admin/content-video";
 import { CourseTreeEditor } from "./course-tree-editor";
 import type { AdminCourseTree, NodeMutationResult } from "@/features/admin/content-node-core";
 
@@ -81,6 +86,7 @@ const mockDelete = vi.mocked(deleteNodeAction);
 const mockReorder = vi.mocked(reorderNodeAction);
 const mockCreateVideo = vi.mocked(createVideoAction);
 const mockRefreshStatus = vi.mocked(refreshStatusAction);
+const mockMarkInterrupted = vi.mocked(markUploadInterruptedAction);
 
 const COURSE_ID = "course-1";
 
@@ -129,6 +135,8 @@ beforeEach(() => {
   mockRouterRefresh.mockReset();
   mockCreateVideo.mockReset();
   mockRefreshStatus.mockReset();
+  mockMarkInterrupted.mockReset();
+  mockMarkInterrupted.mockResolvedValue({ ok: true });
   mockTusStart.mockReset();
   mockCapturedTusOptions = [];
 });
@@ -574,9 +582,97 @@ describe("CourseTreeEditor", () => {
       render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} />);
 
       expect(screen.getByText(/video ready/i)).toBeInTheDocument();
-      expect(screen.getByText(/processing…/i)).toBeInTheDocument();
+      expect(screen.getByText(/uploading…/i)).toBeInTheDocument();
       expect(screen.queryByLabelText(/upload video for lesson a/i)).not.toBeInTheDocument();
       expect(screen.queryByLabelText(/upload video for lesson b/i)).not.toBeInTheDocument();
+    });
+
+    // Interrupted-upload recovery — best-effort persistence of the failure so
+    // it survives a refresh, wired at both client failure points. Neither
+    // path should ever block or alter the existing client-only error UI.
+    it("fires markUploadInterruptedAction when the tus upload's onError fires, alongside the existing client error affordance", async () => {
+      mockCreateVideo.mockResolvedValue({
+        ok: true,
+        guid: "g1",
+        upload: {
+          ok: true,
+          endpoint: "https://video.bunnycdn.com/tusupload",
+          libraryId: "L",
+          guid: "g1",
+          signature: "s",
+          expiration: 123,
+        },
+      });
+      const user = userEvent.setup();
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+
+      const inputA = screen.getByLabelText(/upload video for lesson a/i);
+      await user.upload(inputA, makeFile());
+
+      await waitFor(() => expect(mockCapturedTusOptions.length).toBe(1));
+
+      await act(async () => {
+        mockCapturedTusOptions[0].onError?.(new Error("boom"));
+      });
+
+      expect(screen.getByText(/upload failed\. retry\./i)).toBeInTheDocument();
+      await waitFor(() =>
+        expect(mockMarkInterrupted).toHaveBeenCalledWith({ lessonId: "les-1" }),
+      );
+    });
+
+    it("fires markUploadInterruptedAction when createVideoAction resolves ok:false (mint failure)", async () => {
+      mockCreateVideo.mockResolvedValue({ ok: false, reason: "misconfigured" });
+      const user = userEvent.setup();
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+
+      const inputA = screen.getByLabelText(/upload video for lesson a/i);
+      await user.upload(inputA, makeFile());
+
+      await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+      expect(screen.getByRole("alert")).toHaveTextContent(/video service is not configured/i);
+      await waitFor(() =>
+        expect(mockMarkInterrupted).toHaveBeenCalledWith({ lessonId: "les-1" }),
+      );
+    });
+  });
+
+  // Interrupted-upload recovery — statusBadgeText label split: "uploading"
+  // (client hasn't finished sending bytes yet, or the tab was closed mid-
+  // upload) is now visually distinct from "processing" (Bunny is transcoding
+  // a fully-received file), so an aborted upload no longer looks like a real
+  // in-progress transcode.
+  describe("status label split: uploading vs processing", () => {
+    function treeWithStatus(bunnyStatus: string): AdminCourseTree {
+      return {
+        sections: [
+          {
+            id: "sec-1",
+            title: "Section One",
+            order: 1,
+            lessons: [
+              {
+                id: "les-1",
+                title: "Lesson A",
+                order: 1,
+                bunnyVideoId: "guid-1",
+                bunnyStatus,
+                durationSeconds: null,
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    it("shows 'Uploading…' for a lesson with bunnyStatus: uploading", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("uploading")} />);
+      expect(screen.getByText(/^uploading…$/i)).toBeInTheDocument();
+    });
+
+    it("shows 'Processing…' for a lesson with bunnyStatus: processing", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("processing")} />);
+      expect(screen.getByText(/^processing…$/i)).toBeInTheDocument();
     });
   });
 

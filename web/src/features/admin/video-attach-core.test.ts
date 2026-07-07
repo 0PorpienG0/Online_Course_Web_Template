@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { attachVideo, resolveStatus, applyExpiryFloor } from "./video-attach-core";
+import { attachVideo, resolveStatus, applyExpiryFloor, markUploadInterrupted } from "./video-attach-core";
 import type { VideoAttachStores, BunnyVideoGateway } from "./video-attach-core";
 import type { NodeRow, LessonVideoRef, Role, LessonVideoStatus } from "./types";
 
@@ -24,6 +24,7 @@ function makeStores(opts: {
   setBunnyGuidCalls: Array<{ nodeId: string; bunnyVideoId: string }>;
   setBunnyStatusCalls: Array<{ nodeId: string; bunnyStatus: LessonVideoStatus }>;
   backfillDurationCalls: Array<{ nodeId: string; durationSeconds: number }>;
+  setUploadDeadlineCalls: Array<{ nodeId: string; expiresAt: Date }>;
 } {
   const roleCalls = { count: 0 };
   const createVideoCalls: string[] = [];
@@ -31,6 +32,7 @@ function makeStores(opts: {
   const setBunnyGuidCalls: Array<{ nodeId: string; bunnyVideoId: string }> = [];
   const setBunnyStatusCalls: Array<{ nodeId: string; bunnyStatus: LessonVideoStatus }> = [];
   const backfillDurationCalls: Array<{ nodeId: string; durationSeconds: number }> = [];
+  const setUploadDeadlineCalls: Array<{ nodeId: string; expiresAt: Date }> = [];
 
   const stores: VideoAttachStores = {
     roleStore: {
@@ -60,8 +62,12 @@ function makeStores(opts: {
       async backfillDuration(nodeId: string, durationSeconds: number) {
         backfillDurationCalls.push({ nodeId, durationSeconds });
       },
-      async setUploadDeadline() {
-        // unused by video-attach-core
+      async setUploadDeadline(nodeId: string, expiresAt: Date) {
+        setUploadDeadlineCalls.push({ nodeId, expiresAt });
+        const ref = opts.videoRefs?.[nodeId];
+        if (ref) {
+          ref.bunnyUploadExpiresAt = expiresAt;
+        }
       },
       async clearVideo() {
         // unused by video-attach-core
@@ -87,6 +93,7 @@ function makeStores(opts: {
     setBunnyGuidCalls,
     setBunnyStatusCalls,
     backfillDurationCalls,
+    setUploadDeadlineCalls,
   };
 }
 
@@ -530,5 +537,228 @@ describe("applyExpiryFloor", () => {
     });
 
     expect(result).toBe("errored");
+  });
+});
+
+describe("markUploadInterrupted", () => {
+  it("admin -> ok:true, setUploadDeadline called once with the given now", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({
+      role: "admin",
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await markUploadInterrupted(stores, {
+      actorUserId: "admin-1",
+      lessonId: "lesson-1",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setUploadDeadlineCalls).toEqual([{ nodeId: "lesson-1", expiresAt: FIXED_NOW }]);
+  });
+
+  it("owner teacher -> ok:true, one setUploadDeadline call", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({
+      role: "teacher",
+      ownedCourseIds: ["course-1"],
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await markUploadInterrupted(stores, {
+      actorUserId: "teacher-1",
+      lessonId: "lesson-1",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setUploadDeadlineCalls).toHaveLength(1);
+  });
+
+  it("non-owner teacher -> not_owner, setUploadDeadline NOT called", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({
+      role: "teacher",
+      ownedCourseIds: [],
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await markUploadInterrupted(stores, {
+      actorUserId: "teacher-1",
+      lessonId: "lesson-1",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_owner" });
+    expect(setUploadDeadlineCalls).toHaveLength(0);
+  });
+
+  it("student -> not_staff, zero setUploadDeadline calls", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({
+      role: "student",
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await markUploadInterrupted(stores, {
+      actorUserId: "student-1",
+      lessonId: "lesson-1",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_staff" });
+    expect(setUploadDeadlineCalls).toHaveLength(0);
+  });
+
+  it("null role -> not_staff, zero setUploadDeadline calls", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({
+      role: null,
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await markUploadInterrupted(stores, {
+      actorUserId: "ghost",
+      lessonId: "lesson-1",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_staff" });
+    expect(setUploadDeadlineCalls).toHaveLength(0);
+  });
+
+  it("findNode null -> not_found, setUploadDeadline NOT called", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({ role: "admin", nodes: {} });
+
+    const result = await markUploadInterrupted(stores, {
+      actorUserId: "admin-1",
+      lessonId: "ghost",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_found" });
+    expect(setUploadDeadlineCalls).toHaveLength(0);
+  });
+
+  it("node.type is container, not lesson -> not_found, setUploadDeadline NOT called", async () => {
+    const { stores, setUploadDeadlineCalls } = makeStores({
+      role: "admin",
+      nodes: { "section-1": container1 },
+    });
+
+    const result = await markUploadInterrupted(stores, {
+      actorUserId: "admin-1",
+      lessonId: "section-1",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_found" });
+    expect(setUploadDeadlineCalls).toHaveLength(0);
+  });
+
+  it("empty lessonId -> invalid_input, getUserRole NOT called, setUploadDeadline NOT called", async () => {
+    const { stores, roleCalls, setUploadDeadlineCalls } = makeStores({ role: "admin" });
+
+    const result = await markUploadInterrupted(stores, {
+      actorUserId: "admin-1",
+      lessonId: "   ",
+      now: FIXED_NOW,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "invalid_input" });
+    expect(roleCalls.count).toBe(0);
+    expect(setUploadDeadlineCalls).toHaveLength(0);
+  });
+});
+
+describe("markUploadInterrupted + resolveStatus composition (safety-critical regression)", () => {
+  // The whole point of markUploadInterrupted: tightening the deadline to
+  // "now" can NEVER cause a false failure on an upload whose bytes actually
+  // reached Bunny. A lesson id shared between `nodes` (for
+  // markUploadInterrupted's findNode) and `videoRefs` (for resolveStatus's
+  // getVideoRef) lets the fake's mutating setUploadDeadline feed directly
+  // into the later resolveStatus call, proving the two compose safely.
+  const T = new Date("2026-01-01T00:00:00.000Z");
+  const T_LATER = new Date("2026-01-01T00:10:00.000Z");
+  const FUTURE_DEADLINE = new Date("2099-01-01T00:00:00.000Z");
+
+  it("Bunny reports finished after the tightened deadline -> status stays finished, NOT errored", async () => {
+    const { stores } = makeStores({
+      role: "admin",
+      nodes: { "lesson-1": lesson1 },
+      videoRefs: {
+        "lesson-1": {
+          courseId: "course-1",
+          type: "lesson",
+          bunnyVideoId: "bunny-guid-1",
+          bunnyStatus: "uploading",
+          bunnyUploadExpiresAt: FUTURE_DEADLINE,
+        },
+      },
+      getVideoStatusResult: { ok: true, status: "finished", durationSeconds: 100 },
+    });
+
+    const interrupted = await markUploadInterrupted(stores, {
+      actorUserId: "admin-1",
+      lessonId: "lesson-1",
+      now: T,
+    });
+    expect(interrupted).toEqual({ ok: true });
+
+    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1", now: T_LATER });
+
+    expect(result).toEqual({ ok: true, status: "finished", durationSeconds: 100 });
+  });
+
+  it("Bunny reports processing after the tightened deadline -> status stays processing, NOT errored", async () => {
+    const { stores } = makeStores({
+      role: "admin",
+      nodes: { "lesson-1": lesson1 },
+      videoRefs: {
+        "lesson-1": {
+          courseId: "course-1",
+          type: "lesson",
+          bunnyVideoId: "bunny-guid-1",
+          bunnyStatus: "uploading",
+          bunnyUploadExpiresAt: FUTURE_DEADLINE,
+        },
+      },
+      getVideoStatusResult: { ok: true, status: "processing", durationSeconds: null },
+    });
+
+    const interrupted = await markUploadInterrupted(stores, {
+      actorUserId: "admin-1",
+      lessonId: "lesson-1",
+      now: T,
+    });
+    expect(interrupted).toEqual({ ok: true });
+
+    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1", now: T_LATER });
+
+    expect(result).toEqual({ ok: true, status: "processing", durationSeconds: null });
+  });
+
+  it("contrast: Bunny still reports uploading past the tightened deadline -> floored to errored", async () => {
+    const { stores } = makeStores({
+      role: "admin",
+      nodes: { "lesson-1": lesson1 },
+      videoRefs: {
+        "lesson-1": {
+          courseId: "course-1",
+          type: "lesson",
+          bunnyVideoId: "bunny-guid-1",
+          bunnyStatus: "uploading",
+          bunnyUploadExpiresAt: FUTURE_DEADLINE,
+        },
+      },
+      getVideoStatusResult: { ok: true, status: "uploading", durationSeconds: null },
+    });
+
+    const interrupted = await markUploadInterrupted(stores, {
+      actorUserId: "admin-1",
+      lessonId: "lesson-1",
+      now: T,
+    });
+    expect(interrupted).toEqual({ ok: true });
+
+    const result = await resolveStatus(stores, { actorUserId: "admin-1", lessonId: "lesson-1", now: T_LATER });
+
+    expect(result).toEqual({ ok: true, status: "errored", durationSeconds: null });
   });
 });

@@ -30,6 +30,7 @@ const {
   mintTusUpload,
   attachVideo,
   resolveStatus,
+  markUploadInterrupted,
 } = vi.hoisted(() => ({
   sessionGuardMock: vi.fn(),
   getUserRole: vi.fn(),
@@ -51,6 +52,7 @@ const {
   mintTusUpload: vi.fn(),
   attachVideo: vi.fn(),
   resolveStatus: vi.fn(),
+  markUploadInterrupted: vi.fn(),
 }));
 
 vi.mock("@/features/auth/session-guard.server", () => ({
@@ -85,9 +87,10 @@ vi.mock("./bunny-stream", () => ({
 vi.mock("./video-attach-core", () => ({
   attachVideo,
   resolveStatus,
+  markUploadInterrupted,
 }));
 
-import { createVideoAction, refreshStatusAction } from "./content-video";
+import { createVideoAction, refreshStatusAction, markUploadInterruptedAction } from "./content-video";
 
 const storeAndGatewayMocks = [
   getUserRole,
@@ -134,6 +137,14 @@ describe("content-video actions — unauthorized branch", () => {
 
     expect(result).toEqual({ ok: false, reason: "unauthorized" });
     expect(resolveStatus).not.toHaveBeenCalled();
+    expectNoStoreOrGatewayCalls();
+  });
+
+  it("markUploadInterruptedAction returns unauthorized and touches no store/bunny/core", async () => {
+    const result = await markUploadInterruptedAction({ lessonId: "l1" });
+
+    expect(result).toEqual({ ok: false, reason: "unauthorized" });
+    expect(markUploadInterrupted).not.toHaveBeenCalled();
     expectNoStoreOrGatewayCalls();
   });
 });
@@ -195,5 +206,18 @@ describe("content-video actions — authorized wiring", () => {
       expect.objectContaining({ actorUserId: "user-1", lessonId: "l1", now: expect.any(Date) }),
     );
     expect(result).toEqual({ ok: true, status: "finished", durationSeconds: 42 });
+  });
+
+  it("markUploadInterruptedAction passes guard.user.id as actorUserId to markUploadInterrupted", async () => {
+    sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "user-1" } });
+    markUploadInterrupted.mockResolvedValue({ ok: true });
+
+    const result = await markUploadInterruptedAction({ lessonId: "l1" });
+
+    expect(markUploadInterrupted).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ actorUserId: "user-1", lessonId: "l1", now: expect.any(Date) }),
+    );
+    expect(result).toEqual({ ok: true });
   });
 });
