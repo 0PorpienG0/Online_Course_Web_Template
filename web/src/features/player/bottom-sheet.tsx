@@ -136,6 +136,44 @@ export function BottomSheet({ open, onClose, title, labelledBy, children }: Bott
     };
   }, [open, onClose]);
 
+  // Tab-key focus trap — only while open. Without this, Tab past the last
+  // focusable descendant (or Shift+Tab past the first) escapes the dialog
+  // into the page behind it, which is unreachable/hidden by the scrim.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (!open) return;
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Tab") return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+
+      const focusable = dialog.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (focusable.length === 0) return;
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+
+      if (e.shiftKey) {
+        if (active === first || active === dialog) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open]);
+
   // Don't render on the server, or once the close animation has finished.
   if (typeof document === "undefined") return null;
   if (!mounted) return null;

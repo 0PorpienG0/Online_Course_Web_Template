@@ -99,6 +99,14 @@ describe("CenterControls — inert gate (CC1)", () => {
     expect(screen.queryByTestId("center-controls")).toBeNull();
   });
 
+  // L2 — the full-cover edge/double-tap seek zone needs touch-none so a touch
+  // drag doesn't trigger the browser's native scroll/zoom gestures (mirrors
+  // scrubber.tsx's existing touch-none).
+  it("has touch-none so touch gestures on the seek layer don't trigger native scroll/zoom", () => {
+    render(<CenterControls {...makeProps()} />);
+    expect(screen.getByTestId("center-controls").className).toContain("touch-none");
+  });
+
   it("a click while inactive does not toggle", () => {
     const onTogglePlay = vi.fn();
     // active starts true so the layer exists, then we assert click routing.

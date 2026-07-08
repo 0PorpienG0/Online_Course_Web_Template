@@ -253,4 +253,24 @@ describe("CourseOutline", () => {
       expect(within(row).getByText("Rewatch")).toBeInTheDocument();
     });
   });
+
+  // M6 — long truncated titles need a native tooltip (title=) so the full text
+  // is still discoverable on hover/long-press.
+  describe("title= tooltip on truncated titles (M6)", () => {
+    it("sets title= on the lesson title span equal to the lesson's full title", () => {
+      render(<CourseOutline outline={outline} />);
+
+      const row = screen.getByRole("link", { name: /Completed Lesson/ });
+      const titleSpan = within(row).getByText("Completed Lesson");
+      expect(titleSpan).toHaveAttribute("title", "Completed Lesson");
+    });
+
+    it("sets title= on the chapter title span equal to the chapter's full title", () => {
+      render(<CourseOutline outline={outline} />);
+
+      const chapter1 = screen.getByTestId("chapter-chapter-1");
+      const titleSpan = within(chapter1).getByText("Intro");
+      expect(titleSpan).toHaveAttribute("title", "Intro");
+    });
+  });
 });

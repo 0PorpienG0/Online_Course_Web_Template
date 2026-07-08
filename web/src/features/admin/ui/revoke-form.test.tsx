@@ -118,4 +118,30 @@ describe("RevokeForm", () => {
       expect(screen.getByText(/no courses to revoke/i)).toBeInTheDocument(),
     );
   });
+
+  // M5 — long name/email in a search-result row must truncate instead of
+  // overflowing at mobile widths (mirrors lease-list.tsx's min-w-0 + truncate).
+  it("wraps a long search-result name/email in a truncating min-w-0 container", async () => {
+    const LONG = {
+      id: "u2",
+      name: "Bartholomew Alexander Christopherson-Montgomery",
+      email: "bartholomew.alexander.christopherson.montgomery@extremely-long-domain-example.com",
+    };
+    mockSearch.mockResolvedValue([LONG]);
+    render(<RevokeForm />);
+
+    fireEvent.change(screen.getByPlaceholderText(/search by name or email/i), {
+      target: { value: "bart" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
+    await waitFor(() => expect(screen.getByText(LONG.name)).toBeInTheDocument());
+
+    const nameEl = screen.getByText(LONG.name);
+    const emailEl = screen.getByText(LONG.email);
+    expect(nameEl.className).toContain("truncate");
+    expect(emailEl.className).toContain("truncate");
+    const wrapper = nameEl.closest(".min-w-0");
+    expect(wrapper).not.toBeNull();
+    expect(wrapper?.contains(emailEl)).toBe(true);
+  });
 });

@@ -38,12 +38,12 @@ export default async function AdminLayout({
           >
             Admin
           </Link>
-          <nav className="flex items-center gap-4 text-sm text-muted-foreground">
+          <nav className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
             {adminSurfacesForRole(role).map((surface) => (
               <Link
                 key={surface.href}
                 href={surface.href}
-                className="transition-colors hover:text-foreground"
+                className="py-2 transition-colors hover:text-foreground"
               >
                 {surface.label}
               </Link>

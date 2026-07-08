@@ -110,6 +110,7 @@ export function AuthForm() {
         {mode === "sign-up" && (
           <Input
             placeholder="Name"
+            autoComplete="name"
             value={name}
             onChange={(e) => setName(e.target.value)}
             required
