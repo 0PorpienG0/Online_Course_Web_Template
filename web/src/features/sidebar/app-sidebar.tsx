@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import {
   BookOpen,
   ChevronLeft,
@@ -72,6 +72,43 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
   // first watch render is collapsed with no flash of the expanded rail.
   const [collapsed, setCollapsed] = useState(onWatch);
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  // H4 — drawer a11y: inert-when-closed, scroll lock, Escape-to-close, and
+  // focus management. Mirrors bottom-sheet.tsx's scroll-lock/focus effect
+  // (~lines 92-137): save/restore state, cleanup removes the listener.
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const menuToggleRef = useRef<HTMLButtonElement | null>(null);
+  const savedOverflow = useRef<string>("");
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (!mobileOpen) return;
+
+    // Lock scroll — save current value so we can restore it.
+    savedOverflow.current = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    // Move focus into the drawer.
+    const focusTimer = setTimeout(() => drawerRef.current?.focus(), 0);
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setMobileOpen(false);
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      clearTimeout(focusTimer);
+      document.removeEventListener("keydown", handleKeyDown);
+
+      // Restore scroll lock.
+      document.body.style.overflow = savedOverflow.current;
+
+      // Restore focus to the hamburger/menu-toggle button.
+      menuToggleRef.current?.focus();
+    };
+  }, [mobileOpen]);
 
   // Restore the persisted collapse preference when leaving watch, and
   // re-default to collapsed when (re-)entering watch — both handled by
@@ -147,6 +184,7 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
         className="sticky top-0 z-30 flex items-center gap-2 border-b border-border bg-background px-4 py-3 sm:hidden"
       >
         <button
+          ref={menuToggleRef}
           type="button"
           aria-label={mobileOpen ? "Close menu" : "Open menu"}
           aria-expanded={mobileOpen}
@@ -176,9 +214,13 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
         )}
       />
       <div
+        ref={drawerRef}
+        data-testid="mobile-drawer"
         data-state={mobileOpen ? "open" : "closed"}
+        tabIndex={-1}
+        inert={!mobileOpen}
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-60 flex-col border-r border-border bg-background transition-transform duration-200 sm:hidden",
+          "fixed inset-y-0 left-0 z-50 flex w-60 flex-col border-r border-border bg-background transition-transform duration-200 outline-none sm:hidden",
           mobileOpen ? "translate-x-0" : "-translate-x-full",
         )}
       >

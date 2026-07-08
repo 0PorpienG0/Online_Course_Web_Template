@@ -51,9 +51,9 @@ export function NavAuth() {
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner side="bottom" align="end" sideOffset={8}>
-          <Menu.Popup className="z-30 min-w-48 rounded-lg border border-border bg-background p-1 text-sm shadow-md outline-none">
-            <div className="px-2 py-1.5">
-              <p className="font-medium text-foreground">{name}</p>
+          <Menu.Popup className="z-[60] min-w-48 rounded-lg border border-border bg-background p-1 text-sm shadow-md outline-none">
+            <div className="min-w-0 px-2 py-1.5">
+              <p className="truncate font-medium text-foreground">{name}</p>
               <p className="truncate text-xs text-muted-foreground">{email}</p>
             </div>
             <Menu.Separator className="-mx-1 my-1 h-px bg-border" />
