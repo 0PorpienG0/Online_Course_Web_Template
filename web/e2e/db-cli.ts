@@ -28,6 +28,12 @@ import { PrismaClient } from "../src/generated/prisma/client";
 //                              title-only lesson (bunnyVideoId left null) —
 //                              PR2/T6 "watch page shows coming-soon, no
 //                              player" fixture.
+//   seed-long-title-course <courseId> <slug> <chapterId> <lessonId>
+//                           <courseTitle> <lessonTitle>
+//                              upsert a course + one finished lesson whose
+//                              titles are caller-supplied (long, mostly
+//                              space-less runs) — responsive-audit T1 fixture
+//                              for the title-overflow regression guard.
 //   seed-video-course <courseId> <slug> <sectionId> <finishedLessonId>
 //                     <uploadingLessonId> <titleOnlyLessonId> <erroredLessonId>
 //                              upsert a course with ONE section + FOUR
@@ -116,6 +122,62 @@ async function main() {
         type: "lesson",
         title: "Not Recorded Yet",
         order: 0,
+      },
+    });
+    return;
+  }
+  if (cmd === "seed-long-title-course") {
+    const golden = await prisma.course.findUnique({
+      where: { id: "seed-course" },
+      select: { teacherId: true },
+    });
+    if (!golden) {
+      throw new Error(
+        `${cmd}: base seed course "seed-course" not found — run the Prisma seed first`,
+      );
+    }
+
+    const [courseId, slug, chapterId, lessonId, courseTitle, lessonTitle] = args;
+    await prisma.course.upsert({
+      where: { id: courseId },
+      update: { title: courseTitle, slug },
+      create: {
+        id: courseId,
+        title: courseTitle,
+        slug,
+        description: "Long-title fixture for the responsive-audit e2e regression guard (T1).",
+        teacherId: golden.teacherId,
+        accessType: "lifetime",
+      },
+    });
+    await prisma.contentNode.upsert({
+      where: { id: chapterId },
+      update: { title: "Section 1" },
+      create: {
+        id: chapterId,
+        courseId,
+        type: "container",
+        title: "Section 1",
+        order: 0,
+      },
+    });
+    await prisma.contentNode.upsert({
+      where: { id: lessonId },
+      update: {
+        title: lessonTitle,
+        parentId: chapterId,
+        bunnyVideoId: "e2e-long-title-video",
+        bunnyStatus: "finished",
+      },
+      create: {
+        id: lessonId,
+        courseId,
+        parentId: chapterId,
+        type: "lesson",
+        title: lessonTitle,
+        order: 0,
+        bunnyVideoId: "e2e-long-title-video",
+        bunnyStatus: "finished",
       },
     });
     return;
