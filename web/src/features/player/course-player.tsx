@@ -1624,12 +1624,19 @@ export function CoursePlayer({
 
   // ControlBar wrapper visibility (decision D-UI-7 auto-hide).
   // Decoupled from play state: a paused bar can hide too. Force visible while
-  // the gate is pending (short-circuits timer state) OR while a BottomSheet is
-  // open (sheetOpen), so the auto-hide timer can't pull the bar out from behind
-  // an open sheet. When terminal: the bar is still in the DOM (tests query it)
-  // but at z-20, visually covered by the terminal overlay at z-30.
+  // the gate is pending (short-circuits timer state), OR while a BottomSheet is
+  // open (menuOpen), OR while the scrubber is being actively dragged
+  // (scrubbing — C1 fix: a stationary scrub-hold fires no container
+  // pointermove, so without this term the hide timer could yank the bar out
+  // from under a held-still drag). So the auto-hide timer can't pull the bar
+  // out from behind an open sheet or an active drag. Menu-close re-arms the
+  // hide timer (see onMenuOpenChange below — C2 fix), so a sheet held open
+  // past the hide delay gets a fresh grace window on close instead of
+  // vanishing instantly. When terminal: the bar is still in the DOM (tests
+  // query it) but at z-20, visually covered by the terminal overlay at z-30.
   const barVisible =
-    !showTerminalOverlay && (menuOpen || !canPlay || !controlsHiddenByTimer);
+    !showTerminalOverlay &&
+    (menuOpen || scrubbing || !canPlay || !controlsHiddenByTimer);
 
   // Cursor-hide rides the same inactivity signal as the bar: when the chrome is
   // hidden by the auto-hide timer (playing + idle), hide the cursor too — both
@@ -1792,7 +1799,15 @@ export function CoursePlayer({
             currentQuality={currentQuality}
             onQualityChange={handleQualityChange}
             activeQuality={activeQuality}
-            onMenuOpenChange={setMenuOpen}
+            onMenuOpenChange={(open) => {
+              setMenuOpen(open);
+              // C2 fix: the sheet/popover portals away from the container, so
+              // its own interaction never resets the hide timer. The timer can
+              // fire while the menu is open (masked by menuOpen above); on
+              // close, re-arm it here so the bar gets a fresh grace window
+              // instead of re-evaluating to hidden with zero grace.
+              if (!open) resetHideTimer();
+            }}
             thumbnailFor={thumbnailFor}
             prefetchUrlsFor={prefetchUrlsFor}
             onScrubbingChange={setScrubbing}

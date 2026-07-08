@@ -1357,6 +1357,100 @@ describe("CoursePlayer — open Settings popover pins control bar visible (CP18)
 });
 
 // ===========================================================================
+// CP25 — Bug C1/C2: auto-hide timer force-visible terms.
+//
+// C1: `scrubbing` was missing from `barVisible`'s force-visible OR-chain. During
+// a stationary scrub-hold (finger down, not moving) no container pointermove
+// fires, so the 2.5s hide timer can flip `controlsHiddenByTimer` true and yank
+// the bar — including the scrubber the user is still dragging.
+//
+// C2: closing a Settings/Speed/Chapters menu did not re-arm the hide timer. The
+// menu portals/overlays mask `barVisible` via the `menuOpen` term while open,
+// but the underlying timer keeps running; if it fires while the menu is open
+// (invisible, masked) then closing the menu re-evaluates `barVisible` with
+// `controlsHiddenByTimer` already true and zero grace, vanishing the bar
+// instantly instead of restarting a fresh 2.5s window.
+//
+// Fake timers are scoped manually inside each test (not a shared
+// beforeEach/afterEach) so renderAndWaitForBootstrap's internal `waitFor` — used
+// by every other describe block in this file — keeps running under real timers.
+// ===========================================================================
+
+describe("CoursePlayer — auto-hide timer bugs (C1/C2)", () => {
+  it("C1: bar stays visible through a stationary scrub-hold past the hide delay", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    vi.useFakeTimers();
+    try {
+      const slider = screen.getByRole("slider", { name: "Seek" });
+
+      // pointerdown bubbles to the container (arms the 2.5s hide timer via
+      // handleContainerPointerDown) AND flips `scrubbing` true via ControlBar's
+      // onScrubbingChange. No pointerup — the hold stays active, mirroring a
+      // finger held still on the scrubber.
+      fireEvent.pointerDown(slider, { clientX: 0, pointerId: 1 });
+
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+
+      // Bug: without `scrubbing` in barVisible's OR-chain, the timer firing
+      // during the held drag hides the bar (and the scrubber being dragged).
+      expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+        "data-visible",
+        "true",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("C2: closing a menu re-arms the hide timer instead of vanishing the bar instantly", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    vi.useFakeTimers();
+    try {
+      // Arm the hide timer via ordinary pointer activity before the menu opens.
+      fireEvent.pointerMove(container, { pointerType: "mouse" });
+
+      // Open Settings — menuOpen now masks barVisible regardless of the timer.
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+      // Let the underlying hide timer fire while the menu is open (masked —
+      // the bar must still read visible here, menuOpen forces it).
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+        "data-visible",
+        "true",
+      );
+
+      // Close the menu (toggle the gear again) — no further time advance.
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+      // Bug: controlsHiddenByTimer was already true and nothing re-arms it, so
+      // the bar vanishes instantly instead of getting a fresh 2.5s grace window.
+      expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+        "data-visible",
+        "true",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// ===========================================================================
 // CP19 — Bug: touch reveal tap must be swallowed
 //
 // On a touch device, when the control bar is HIDDEN, the user's first tap
