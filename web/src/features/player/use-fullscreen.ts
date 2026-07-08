@@ -96,6 +96,49 @@ type WebkitDocument = Document & {
 // API variant to use, or null when there is no element-level fullscreen at all.
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// M3 — fail-soft orientation lock. Many mobile browsers reject or simply
+// don't implement screen.orientation.lock()/unlock(); a rejection must never
+// surface as an uncaught promise or block the fullscreen transition itself.
+// Guarded with `typeof screen !== "undefined"` for SSR/jsdom safety, matching
+// this file's existing `typeof document === "undefined"` guard style.
+//
+// `lock()` was dropped from the standard DOM lib types (removed from most
+// browsers' shipped surface, though Android WebView/Chrome still expose it in
+// a fullscreen context) — declare a minimal local surface and cast at the
+// boundary, mirroring this file's WebkitElement/WebkitDocument pattern above.
+// ---------------------------------------------------------------------------
+
+type OrientationLockType =
+  | "any"
+  | "natural"
+  | "landscape"
+  | "portrait"
+  | "portrait-primary"
+  | "portrait-secondary"
+  | "landscape-primary"
+  | "landscape-secondary";
+
+type ScreenOrientationWithLock = ScreenOrientation & {
+  lock?: (orientation: OrientationLockType) => Promise<void>;
+};
+
+function tryLockLandscape(): void {
+  if (typeof screen === "undefined" || !screen.orientation) return;
+  (screen.orientation as ScreenOrientationWithLock).lock?.("landscape").catch(() => {
+    // Fail soft — unsupported or rejected (e.g. not in fullscreen yet).
+  });
+}
+
+function tryUnlockOrientation(): void {
+  if (typeof screen === "undefined" || !screen.orientation) return;
+  try {
+    screen.orientation.unlock?.();
+  } catch {
+    // Fail soft.
+  }
+}
+
 function detectNativeApi(): NativeApi | null {
   if (typeof document === "undefined" || typeof HTMLElement === "undefined") {
     return null;
@@ -221,18 +264,21 @@ export function useFullscreen(
         if (doc.webkitFullscreenElement) {
           // webkitExitFullscreen is synchronous (returns void, never rejects).
           doc.webkitExitFullscreen?.();
+          tryUnlockOrientation();
         }
       } else if (document.fullscreenElement) {
         document.exitFullscreen().catch(() => {
           // Swallow rejection (e.g. not in fullscreen). State will sync via
           // the fullscreenchange event anyway.
         });
+        tryUnlockOrientation();
       }
     } else {
       // Pseudo mode.
       setIsFullscreen(false);
       document.body.style.overflow = savedBodyOverflow.current;
       removeEscListener();
+      tryUnlockOrientation();
     }
   }, [mode, nativeApi, removeEscListener]);
 
@@ -262,18 +308,24 @@ export function useFullscreen(
         if (doc.webkitFullscreenElement) {
           // Currently fullscreen → exit (synchronous, returns void).
           doc.webkitExitFullscreen?.();
+          tryUnlockOrientation();
         } else {
           // Not fullscreen → enter (synchronous, returns void).
           (container as WebkitElement).webkitRequestFullscreen?.();
+          tryLockLandscape();
         }
       } else if (document.fullscreenElement) {
         // Currently fullscreen → exit.
         document.exitFullscreen().catch(() => {
           // Swallow — fullscreenchange will update state.
         });
+        tryUnlockOrientation();
       } else {
-        // Not fullscreen → enter.
-        container.requestFullscreen().catch(() => {
+        // Not fullscreen → enter. Lock only after the browser confirms
+        // fullscreen actually engaged (orientation lock commonly requires it).
+        container.requestFullscreen().then(() => {
+          tryLockLandscape();
+        }).catch(() => {
           // Swallow rejection (e.g. user denied, or not allowed).
         });
       }
@@ -281,13 +333,15 @@ export function useFullscreen(
       // Pseudo mode.
       if (isFullscreen) {
         // Exit. exitRef.current() already removes the Esc listener (shared
-        // remover), so no separate teardown is needed here.
+        // remover) and unlocks orientation, so no separate teardown is
+        // needed here.
         exitRef.current();
       } else {
         // Enter.
         savedBodyOverflow.current = document.body.style.overflow;
         document.body.style.overflow = "hidden";
         setIsFullscreen(true);
+        tryLockLandscape();
 
         // Add Esc listener.
         const listener = (e: KeyboardEvent) => {

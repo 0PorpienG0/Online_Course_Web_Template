@@ -80,6 +80,14 @@ vi.mock("@/features/video-protect/controller", () => ({
 // Mock: token-ref
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Mock: isIOS (H3 — iOS suppresses the graduated-volume keyboard shortcuts;
+// Mute keeps working). Default false so all pre-existing tests keep
+// exercising the non-iOS path.
+// ---------------------------------------------------------------------------
+
+vi.mock("@/shared/utils/is-ios", () => ({ isIOS: vi.fn(() => false) }));
+
 vi.mock("@/features/video-protect/token-ref", () => ({
   // createTokenRef is no longer imported by CoursePlayer (it now lifts the token
   // cell to a useRef), but the mock is kept harmlessly in case other mocked
@@ -262,6 +270,7 @@ function setupMatchMediaMatching(matches: (query: string) => boolean) {
 import { CoursePlayer, type CoursePlayerProps } from "./course-player";
 import { useThumbnailTrack } from "./use-thumbnail-track";
 import { savePosition } from "@/features/player/save-position";
+import { isIOS } from "@/shared/utils/is-ios";
 
 // ---------------------------------------------------------------------------
 // Test data
@@ -2439,6 +2448,147 @@ describe("CoursePlayer — lesson-title overlay (CP-title)", () => {
     expect(screen.getByTestId("lesson-title-overlay")).toHaveAttribute(
       "data-visible",
       "false",
+    );
+  });
+});
+
+// ===========================================================================
+// H3 — iOS suppresses the graduated-volume keyboard shortcuts (↑/↓); Mute (M)
+// keeps working.
+//
+// iOS Safari silently ignores HTMLMediaElement.volume sets, so nudging
+// state.volume and pulsing the "🔊 70%" HUD there would just lie to the user.
+// Mute is a real, working toggle on iOS and must be unaffected.
+//
+// Observable via the VolumeFlash HUD's data-testid ("player-volume-flash"),
+// which both changeVolumeWithFlash (↑/↓) and toggleMuteWithFlash (M) pulse.
+// ===========================================================================
+
+describe("CoursePlayer — iOS keyboard volume suppression (H3)", () => {
+  afterEach(() => {
+    vi.mocked(isIOS).mockReturnValue(false);
+  });
+
+  it("ArrowUp does NOT show the volume HUD on iOS (graduated volume is a no-op there)", async () => {
+    vi.mocked(isIOS).mockReturnValue(true);
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowUp" });
+    });
+
+    expect(screen.queryByTestId("player-volume-flash")).toBeNull();
+  });
+
+  it("ArrowDown does NOT show the volume HUD on iOS", async () => {
+    vi.mocked(isIOS).mockReturnValue(true);
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowDown" });
+    });
+
+    expect(screen.queryByTestId("player-volume-flash")).toBeNull();
+  });
+
+  it("ArrowUp DOES show the volume HUD on non-iOS (regression guard)", async () => {
+    vi.mocked(isIOS).mockReturnValue(false);
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "ArrowUp" });
+    });
+
+    expect(screen.getByTestId("player-volume-flash")).toBeInTheDocument();
+  });
+
+  it("M (mute) still shows the volume HUD on iOS", async () => {
+    vi.mocked(isIOS).mockReturnValue(true);
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    const container = video!.parentElement as HTMLElement;
+
+    await act(async () => {
+      fireEvent.keyDown(container, { code: "KeyM" });
+    });
+
+    expect(screen.getByTestId("player-volume-flash")).toBeInTheDocument();
+  });
+});
+
+// ===========================================================================
+// M4 — safe-area insets in the player
+//
+// Notched devices (iPhone in landscape) cover fixed top/bottom edges with the
+// sensor housing / home indicator. jsdom can't compute env(), so these tests
+// assert the CSS source (inline style / className) carries the safe-area
+// expressions rather than any computed layout.
+// ===========================================================================
+
+describe("CoursePlayer — safe-area insets (M4)", () => {
+  // Once pseudo-fullscreen is active, BOTH the standalone X button AND
+  // ControlBar's own fullscreen-toggle button read aria-label="Exit
+  // fullscreen" (fullscreen.isFullscreen flips both). Disambiguate by
+  // excluding whatever lives inside control-bar-wrap.
+  function getPseudoFullscreenExitButton(): HTMLElement {
+    const wrap = screen.getByTestId("control-bar-wrap");
+    const candidates = screen.getAllByRole("button", { name: "Exit fullscreen" });
+    const standalone = candidates.find((el) => !wrap.contains(el));
+    if (!standalone) throw new Error("pseudo-fullscreen exit button not found");
+    return standalone;
+  }
+
+  it("the pseudo-fullscreen exit button applies env(safe-area-inset-top/right) via inline style", async () => {
+    render(<CoursePlayer {...VALID_PROPS} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+
+    const exitBtn = getPseudoFullscreenExitButton();
+    const style = exitBtn.getAttribute("style") ?? "";
+    expect(style).toContain("env(safe-area-inset-top)");
+    expect(style).toContain("env(safe-area-inset-right)");
+  });
+
+  it("control-bar-wrap gets bottom safe-area padding while in pseudo-fullscreen", async () => {
+    render(<CoursePlayer {...VALID_PROPS} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+    // Confirm pseudo-fullscreen actually engaged (exit button present) before
+    // asserting on the wrap, so a failure here can't be confused with M4.
+    getPseudoFullscreenExitButton();
+
+    expect(screen.getByTestId("control-bar-wrap").className).toContain(
+      "safe-area-inset-bottom",
+    );
+  });
+
+  it("control-bar-wrap has NO safe-area padding while windowed (not fullscreen)", () => {
+    render(<CoursePlayer {...VALID_PROPS} />);
+
+    expect(screen.getByTestId("control-bar-wrap").className).not.toContain(
+      "safe-area-inset-bottom",
     );
   });
 });

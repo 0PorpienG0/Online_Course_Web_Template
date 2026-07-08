@@ -20,6 +20,7 @@ import { useSyncExternalStore } from "react";
 import { X } from "lucide-react";
 
 import { cn } from "@/shared/utils/cn";
+import { isIOS } from "@/shared/utils/is-ios";
 
 const DISMISS_KEY = "ios-install-hint-dismissed";
 
@@ -37,11 +38,7 @@ function subscribe(onChange: () => void) {
 
 function getSnapshot(): boolean {
   const ua = window.navigator.userAgent;
-  // iPadOS 13+ reports a desktop "Mac" UA, so also treat touch-capable Macs as iOS.
-  const isIOS =
-    /iphone|ipad|ipod/i.test(ua) ||
-    (ua.includes("Mac") && "ontouchend" in document);
-  if (!isIOS) return false;
+  if (!isIOS()) return false;
 
   // Exclude in-app/other browsers — only real Safari can Add to Home Screen on
   // iOS. Chrome/Firefox/Edge carry crios/fxios/edgios; common in-app webviews

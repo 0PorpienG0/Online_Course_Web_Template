@@ -92,6 +92,39 @@ function setFullscreenElement(el: Element | null) {
   _currentFullscreenElement = el;
 }
 
+// ---------------------------------------------------------------------------
+// M3 — screen.orientation.lock/unlock mocks (fail-soft orientation lock).
+//
+// jsdom does not implement the Screen Orientation API, so `screen.orientation`
+// is undefined by default — exactly what the fail-soft guard is for. Tests
+// that care install a mock via mockScreenOrientation() and restore the
+// original descriptor afterwards via restoreScreenOrientation().
+// ---------------------------------------------------------------------------
+
+const _originalScreenDescriptor = Object.getOwnPropertyDescriptor(window, "screen");
+let _orientationLockMock: ReturnType<typeof vi.fn>;
+let _orientationUnlockMock: ReturnType<typeof vi.fn>;
+
+function mockScreenOrientation(
+  lockImpl: () => Promise<void> = () => Promise.resolve(undefined),
+) {
+  _orientationLockMock = vi.fn(lockImpl);
+  _orientationUnlockMock = vi.fn();
+  Object.defineProperty(window, "screen", {
+    value: { orientation: { lock: _orientationLockMock, unlock: _orientationUnlockMock } },
+    configurable: true,
+  });
+}
+
+function restoreScreenOrientation() {
+  if (_originalScreenDescriptor) {
+    Object.defineProperty(window, "screen", _originalScreenDescriptor);
+  } else {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    delete (window as any).screen;
+  }
+}
+
 function disableNativeMocks() {
   // Restore fullscreenEnabled to jsdom default (undefined/false).
   Object.defineProperty(document, "fullscreenEnabled", {
@@ -216,6 +249,43 @@ describe("useFullscreen — pseudo mode toggle enter (FS2)", () => {
     expect(result.current.isFullscreen).toBe(false);
     unmount();
   });
+
+  it("M3: calls screen.orientation.lock('landscape') on enter", () => {
+    mockScreenOrientation();
+    const { result, unmount } = renderWithContainer();
+
+    act(() => {
+      result.current.toggle();
+    });
+
+    expect(_orientationLockMock).toHaveBeenCalledWith("landscape");
+
+    act(() => {
+      result.current.exit();
+    });
+    unmount();
+    restoreScreenOrientation();
+  });
+
+  it("M3: fail-soft — toggle() does not throw when lock() rejects", async () => {
+    mockScreenOrientation(() => Promise.reject(new Error("denied")));
+    const { result, unmount } = renderWithContainer();
+
+    await act(async () => {
+      result.current.toggle();
+      // Drain the rejected lock() promise's microtask.
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.isFullscreen).toBe(true);
+
+    await act(async () => {
+      result.current.exit();
+    });
+    unmount();
+    restoreScreenOrientation();
+  });
 });
 
 // ===========================================================================
@@ -236,6 +306,22 @@ describe("useFullscreen — pseudo mode exit (FS3)", () => {
     });
     expect(result.current.isFullscreen).toBe(false);
     unmount();
+  });
+
+  it("M3: calls screen.orientation.unlock() on exit()", () => {
+    mockScreenOrientation();
+    const { result, unmount } = renderWithContainer();
+
+    act(() => {
+      result.current.toggle();
+    });
+    act(() => {
+      result.current.exit();
+    });
+
+    expect(_orientationUnlockMock).toHaveBeenCalledTimes(1);
+    unmount();
+    restoreScreenOrientation();
   });
 
   it("exit() restores prior body overflow (pre-set to 'auto')", () => {
@@ -374,6 +460,34 @@ describe("useFullscreen — native mode toggle and fullscreenchange (FS5)", () =
     unmount();
   });
 
+  it("M3: calls screen.orientation.lock('landscape') after requestFullscreen resolves", async () => {
+    mockScreenOrientation();
+    enableNativeMocks();
+    const { result, unmount } = renderWithContainer();
+
+    await act(async () => {
+      result.current.toggle();
+    });
+
+    expect(_orientationLockMock).toHaveBeenCalledWith("landscape");
+    unmount();
+    restoreScreenOrientation();
+  });
+
+  it("M3: fail-soft — toggle() does not throw when lock() rejects (native)", async () => {
+    mockScreenOrientation(() => Promise.reject(new Error("denied")));
+    enableNativeMocks();
+    const { result, unmount } = renderWithContainer();
+
+    await act(async () => {
+      result.current.toggle();
+    });
+
+    expect(_requestFullscreenMock).toHaveBeenCalledTimes(1);
+    unmount();
+    restoreScreenOrientation();
+  });
+
   it("isFullscreen becomes true after fullscreenElement set + fullscreenchange dispatched", async () => {
     enableNativeMocks();
     const { result, unmount, container } = renderWithContainer();
@@ -438,6 +552,26 @@ describe("useFullscreen — native mode second toggle (FS6)", () => {
     expect(_exitFullscreenMock).toHaveBeenCalledTimes(1);
     unmount();
   });
+
+  it("M3: calls screen.orientation.unlock() when toggle() exits native fullscreen", async () => {
+    mockScreenOrientation();
+    enableNativeMocks();
+    const { result, unmount, container } = renderWithContainer();
+
+    await act(async () => {
+      setFullscreenElement(container);
+      document.dispatchEvent(new Event("fullscreenchange"));
+    });
+    expect(result.current.isFullscreen).toBe(true);
+
+    await act(async () => {
+      result.current.toggle();
+    });
+
+    expect(_orientationUnlockMock).toHaveBeenCalledTimes(1);
+    unmount();
+    restoreScreenOrientation();
+  });
 });
 
 // ===========================================================================
@@ -466,6 +600,48 @@ describe("useFullscreen — native mode exit() (FS7)", () => {
 
     expect(_exitFullscreenMock).toHaveBeenCalledTimes(1);
     unmount();
+  });
+
+  it("M3: calls screen.orientation.unlock() when exiting native fullscreen", async () => {
+    mockScreenOrientation();
+    enableNativeMocks();
+    const { result, unmount, container } = renderWithContainer();
+
+    await act(async () => {
+      setFullscreenElement(container);
+      document.dispatchEvent(new Event("fullscreenchange"));
+    });
+    expect(result.current.isFullscreen).toBe(true);
+
+    await act(async () => {
+      result.current.exit();
+    });
+
+    expect(_orientationUnlockMock).toHaveBeenCalledTimes(1);
+    unmount();
+    restoreScreenOrientation();
+  });
+
+  it("M3: fail-soft — exit() does not throw when unlock() throws", async () => {
+    mockScreenOrientation();
+    _orientationUnlockMock.mockImplementation(() => {
+      throw new Error("not supported");
+    });
+    enableNativeMocks();
+    const { result, unmount, container } = renderWithContainer();
+
+    await act(async () => {
+      setFullscreenElement(container);
+      document.dispatchEvent(new Event("fullscreenchange"));
+    });
+
+    await act(async () => {
+      result.current.exit();
+    });
+
+    expect(_exitFullscreenMock).toHaveBeenCalledTimes(1);
+    unmount();
+    restoreScreenOrientation();
   });
 
   it("exit() does NOT call document.exitFullscreen when no fullscreenElement", async () => {

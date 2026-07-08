@@ -66,6 +66,7 @@ import { usePlayerControls } from "./use-player-controls";
 import { useFullscreen } from "./use-fullscreen";
 import { useWakeLock } from "./use-wake-lock";
 import { savePosition } from "./save-position";
+import { isIOS } from "@/shared/utils/is-ios";
 import { createProtectionController } from "@/features/video-protect/controller";
 import { type TokenValue, appendToken } from "@/features/video-protect/token-ref";
 import { createTokenLoaderConfig } from "@/features/video-protect/hls-loader";
@@ -996,11 +997,14 @@ export function CoursePlayer({
           break;
         case "ArrowUp":
           e.preventDefault();
-          changeVolumeWithFlash(0.05);
+          // H3: iOS Safari silently ignores HTMLMediaElement.volume, so the
+          // graduated nudge + HUD would just lie to the user there. Mute (M,
+          // below) is a real, working toggle on iOS and stays unaffected.
+          if (!isIOS()) changeVolumeWithFlash(0.05);
           break;
         case "ArrowDown":
           e.preventDefault();
-          changeVolumeWithFlash(-0.05);
+          if (!isIOS()) changeVolumeWithFlash(-0.05);
           break;
         case "KeyM":
           toggleMuteWithFlash();
@@ -1777,6 +1781,12 @@ export function CoursePlayer({
           inert={!barVisible}
           onClickCapture={handleControlBarWrapClickCapture}
           className={`absolute inset-x-0 bottom-0 z-20 transition-opacity duration-300 ${
+            // M4: bottom safe-area padding ONLY in pseudo-fullscreen — the
+            // windowed player already sits inside an inset rounded frame, so
+            // extra edge padding there would just be dead space. In
+            // pseudo-fullscreen the bar's own bottom edge IS the screen edge.
+            isPseudoFullscreen ? "pb-[env(safe-area-inset-bottom)] " : ""
+          }${
             barVisible
               ? "opacity-100 pointer-events-auto"
               : "opacity-0 pointer-events-none"
@@ -1916,7 +1926,15 @@ export function CoursePlayer({
             type="button"
             aria-label="Exit fullscreen"
             onClick={fullscreen.exit}
-            className="absolute right-3 top-3 z-30 flex size-9 cursor-pointer items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/70"
+            // M4: notched devices (iPhone in landscape) cover a plain right-3
+            // top-3 with the sensor housing — inline env() with a concrete
+            // fallback keeps the button clear of the notch on ones that have
+            // it, and is a no-op (adds 0) on ones that don't.
+            style={{
+              top: "calc(env(safe-area-inset-top) + 0.75rem)",
+              right: "calc(env(safe-area-inset-right) + 0.75rem)",
+            }}
+            className="absolute z-30 flex size-9 cursor-pointer items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/70"
           >
             <X className="size-5" aria-hidden />
           </button>
