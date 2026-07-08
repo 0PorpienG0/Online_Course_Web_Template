@@ -48,7 +48,7 @@ export function CourseCard({ course }: { course: CourseCardData }) {
         )}
       </div>
       <div className="flex flex-1 flex-col gap-1.5 p-4">
-        <h3 className="font-semibold tracking-tight transition-colors group-hover:text-primary">
+        <h3 className="line-clamp-2 font-semibold tracking-tight transition-colors group-hover:text-primary">
           {course.title}
         </h3>
         {course.description && (

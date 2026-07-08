@@ -98,9 +98,10 @@ export default async function WatchPage({
     <div className="mb-4">
       <Link
         href={`/courses/${lesson.course.slug}`}
-        className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+        className="flex min-w-0 items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
       >
-        ← {lesson.course.title}
+        <span aria-hidden>←</span>
+        <span className="truncate">{lesson.course.title}</span>
       </Link>
     </div>
   );

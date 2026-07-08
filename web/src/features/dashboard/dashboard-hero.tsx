@@ -41,7 +41,7 @@ export function DashboardHero({
           <p className="text-xs font-medium tracking-wide text-white/70 uppercase">
             Continue learning
           </p>
-          <h2 className="mt-1 text-2xl font-semibold tracking-tight text-white">
+          <h2 className="mt-1 line-clamp-2 text-2xl font-semibold tracking-tight text-white">
             {course.title}
           </h2>
           {summary.total > 0 && (

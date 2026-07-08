@@ -46,7 +46,7 @@ export default async function AdminCoursesPage() {
             <li key={c.id}>
               <Link
                 href={`/admin/courses/${c.id}`}
-                className="block px-4 py-3 text-sm transition-colors hover:bg-muted"
+                className="block truncate px-4 py-3 text-sm transition-colors hover:bg-muted"
               >
                 {c.title}
               </Link>
