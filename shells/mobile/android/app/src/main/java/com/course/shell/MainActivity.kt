@@ -207,6 +207,31 @@ class MainActivity : BridgeActivity() {
     }
 
     /**
+     * Fix 5 — hardware/gesture Back button. Immediate, no double-tap
+     * "press again to exit" toast. The WHAT is decided by the unit-tested
+     * [BackPolicy] object (reusing the existing [isVideoFullscreen] flag);
+     * this override only carries out the framework call:
+     *  - video fullscreen active -> exit fullscreen via
+     *    `document.exitFullscreen()`, routing through the same
+     *    onHideCustomView path as a user tapping the native exit control
+     *    (restores portrait/bars, does not tear down the custom view here).
+     *  - else, WebView has back history -> `goBack()` (Next.js SPA history).
+     *  - else -> fall through to the legacy activity-finish behavior.
+     *
+     * Deliberately keeps the classic `onBackPressed` override rather than
+     * opting into the Android 13+ predictive-back `OnBackPressedDispatcher`.
+     */
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        when (BackPolicy.decide(isVideoFullscreen, bridge.webView.canGoBack())) {
+            BackPolicy.Action.ExitFullscreen ->
+                bridge.webView.evaluateJavascript("document.exitFullscreen()", null)
+            BackPolicy.Action.GoBack -> bridge.webView.goBack()
+            BackPolicy.Action.ExitApp -> super.onBackPressed()
+        }
+    }
+
+    /**
      * Compares [uri]'s origin (scheme + host + port, with scheme-default
      * ports normalized) against the baked S8 origin
      * (`ShellConfig.remoteOrigin`). Null-safe: an unparseable/opaque URI (or
