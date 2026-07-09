@@ -1,6 +1,8 @@
 package com.course.shell
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -61,6 +63,13 @@ class MainActivity : BridgeActivity() {
 
     /** Cached contents of assets/shim.js. Loaded lazily; empty on failure. */
     private var cachedShimJs: String? = null
+
+    /**
+     * True while HTML5 video fullscreen (onShowCustomView..onHideCustomView)
+     * is active. Used both by the portrait-restore belt-and-suspenders in
+     * onConfigurationChanged (Fix 2) and by the back-button handling (Fix 5).
+     */
+    private var isVideoFullscreen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Capacitor 6 requires plugins to be registered before super.onCreate,
@@ -142,6 +151,7 @@ class MainActivity : BridgeActivity() {
         bridge.webView.webChromeClient = object : BridgeWebChromeClient(bridge) {
 
             override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
+                isVideoFullscreen = true
                 // Let Capacitor attach the fullscreen custom view first (this
                 // keeps the FLAG_SECURE window + the watermark overlay
                 // intact), then apply our orientation/immersive decision on
@@ -151,9 +161,34 @@ class MainActivity : BridgeActivity() {
             }
 
             override fun onHideCustomView() {
+                isVideoFullscreen = false
                 super.onHideCustomView()
                 applyWindowState(FullscreenPolicy.onHideCustomView())
+                // Fix 2 belt: the WebView's own fullscreen teardown can
+                // clobber the requestedOrientation set inside
+                // applyWindowState above (observed as the app getting stuck
+                // in landscape after exiting video fullscreen). Re-assert
+                // portrait once teardown has settled by posting to the
+                // decor view.
+                window.decorView.post {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
             }
+        }
+    }
+
+    /**
+     * Fix 2 suspenders: manifest configChanges keeps the activity alive
+     * across rotation (see class doc), so a stray landscape configuration
+     * that slips through outside of video fullscreen (e.g. a race with the
+     * onHideCustomView belt above) is caught here and reverted to portrait.
+     * Pure decision lives in [FullscreenPolicy.shouldReassertPortrait].
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (FullscreenPolicy.shouldReassertPortrait(isVideoFullscreen, isLandscape)) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
 

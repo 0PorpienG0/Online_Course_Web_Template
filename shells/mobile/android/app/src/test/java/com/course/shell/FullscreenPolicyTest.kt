@@ -89,4 +89,24 @@ class FullscreenPolicyTest {
             FullscreenPolicy.CUTOUT_MODE_DEFAULT
         )
     }
+
+    @Test
+    fun `shouldReassertPortrait is true when not fullscreen and landscape`() {
+        assertTrue(FullscreenPolicy.shouldReassertPortrait(isVideoFullscreen = false, isLandscape = true))
+    }
+
+    @Test
+    fun `shouldReassertPortrait is false when not fullscreen and portrait`() {
+        assertFalse(FullscreenPolicy.shouldReassertPortrait(isVideoFullscreen = false, isLandscape = false))
+    }
+
+    @Test
+    fun `shouldReassertPortrait is false when fullscreen and landscape`() {
+        assertFalse(FullscreenPolicy.shouldReassertPortrait(isVideoFullscreen = true, isLandscape = true))
+    }
+
+    @Test
+    fun `shouldReassertPortrait is false when fullscreen and portrait`() {
+        assertFalse(FullscreenPolicy.shouldReassertPortrait(isVideoFullscreen = true, isLandscape = false))
+    }
 }

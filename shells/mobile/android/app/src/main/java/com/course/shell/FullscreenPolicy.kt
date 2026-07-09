@@ -60,4 +60,13 @@ object FullscreenPolicy {
      * restore the locked-portrait default with bars shown again.
      */
     fun onHideCustomView(): WindowState = default
+
+    /**
+     * True when the activity must force itself back to portrait: we are NOT in
+     * video fullscreen yet the device/app is currently landscape (e.g. the
+     * WebView's onHideCustomView left a stale sensor-landscape lock, or a config
+     * change slipped through). Used by MainActivity.onConfigurationChanged.
+     */
+    fun shouldReassertPortrait(isVideoFullscreen: Boolean, isLandscape: Boolean): Boolean =
+        !isVideoFullscreen && isLandscape
 }
