@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -88,6 +89,19 @@ class MainActivity : BridgeActivity() {
         // a native app shell, not a browser tab, so the overscroll bounce
         // reads as a bug rather than a platform affordance.
         bridge.webView.overScrollMode = View.OVER_SCROLL_NEVER
+
+        // Fix 4: solid white system bars with dark icons in windowed (portrait)
+        // layout. The app is light-only, so a white status/nav bar with dark
+        // icons matches the UI. setDecorFitsSystemWindows(true) is the windowed
+        // baseline (applyWindowState flips it to false only during fullscreen and
+        // back to true on restore, so these colors persist across the toggle).
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        window.statusBarColor = Color.WHITE
+        window.navigationBarColor = Color.WHITE
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true   // dark icons on white status bar
+            isAppearanceLightNavigationBars = true // dark icons on white nav bar
+        }
 
         // T6 / AM8: attach the nav-lock + shim-injection WebViewClient. This
         // must run after super.onCreate() so `bridge`/`bridge.webView` exist.
