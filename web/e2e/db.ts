@@ -31,6 +31,21 @@ export const UNRECORDED_COURSE_SLUG = "e2e-unrecorded-course-slug";
 export const UNRECORDED_CHAPTER_ID = "e2e-unrecorded-chapter";
 export const UNRECORDED_LESSON_ID = "e2e-unrecorded-lesson";
 
+// Responsive-audit T1 — a course + lesson with a long, mostly space-less
+// title (a single unbroken ~70-char run) so the audit actually exercises the
+// title-overflow fixes on the admin editor/list, course detail, and watch
+// back-link — the golden seed course's short title can never catch a
+// regression there. bunnyStatus "finished" so the watch page mounts the real
+// player instead of gating to "coming soon" (mirrors seedSoloCourse).
+export const LONG_TITLE_COURSE_ID = "e2e-long-title-course";
+export const LONG_TITLE_COURSE_SLUG = "e2e-long-title-course-slug";
+export const LONG_TITLE_CHAPTER_ID = "e2e-long-title-chapter";
+export const LONG_TITLE_LESSON_ID = "e2e-long-title-lesson";
+export const LONG_TITLE_COURSE_TITLE =
+  "Supercalifragilisticexpialidociousmasterclassinfullstackwebdevelopment";
+export const LONG_TITLE_LESSON_TITLE =
+  "Supercalifragilisticexpialidociousintroductiontoasynchronousjavascriptprogramming";
+
 // T10 — three lessons carrying the outcomes an upload can leave behind
 // (finished / uploading / not-yet-started), for the admin editor + watch-gate
 // e2e fixture. See db-cli.ts's seed-video-course for the shape.
@@ -97,6 +112,20 @@ export function seedUnrecordedCourse(): void {
     UNRECORDED_COURSE_SLUG,
     UNRECORDED_CHAPTER_ID,
     UNRECORDED_LESSON_ID,
+  );
+}
+
+// Upsert a course with ONE chapter + ONE lesson, both carrying a long,
+// mostly space-less title — the responsive-audit long-title fixture (T1).
+export function seedLongTitleCourse(): void {
+  run(
+    "seed-long-title-course",
+    LONG_TITLE_COURSE_ID,
+    LONG_TITLE_COURSE_SLUG,
+    LONG_TITLE_CHAPTER_ID,
+    LONG_TITLE_LESSON_ID,
+    LONG_TITLE_COURSE_TITLE,
+    LONG_TITLE_LESSON_TITLE,
   );
 }
 

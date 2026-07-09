@@ -87,7 +87,7 @@ export function EnrollForm({ courses }: { courses: CourseOption[] }) {
             id="course"
             value={courseId}
             onChange={(e) => setCourseId(e.target.value)}
-            className="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-sm shadow-sm focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+            className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-base sm:text-sm shadow-sm focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           >
             {courses.map((c) => (
               <option key={c.id} value={c.id}>
@@ -133,9 +133,14 @@ export function EnrollForm({ courses }: { courses: CourseOption[] }) {
                     checked={selected.has(u.id)}
                     onChange={() => toggle(u)}
                   />
-                  <label htmlFor={`student-${u.id}`} className="text-sm">
-                    <span className="font-medium">{u.name}</span>{" "}
-                    <span className="text-muted-foreground">{u.email}</span>
+                  <label
+                    htmlFor={`student-${u.id}`}
+                    className="min-w-0 flex-1 text-sm"
+                  >
+                    <span className="block truncate font-medium">{u.name}</span>
+                    <span className="block truncate text-muted-foreground">
+                      {u.email}
+                    </span>
                   </label>
                 </li>
               ))}
@@ -154,7 +159,7 @@ export function EnrollForm({ courses }: { courses: CourseOption[] }) {
                   <button
                     type="button"
                     onClick={() => toggle(u)}
-                    className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    className="rounded-full border border-border px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                     aria-label={`Remove ${u.name}`}
                   >
                     {u.name} ✕

@@ -19,6 +19,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import React from "react";
 import { BottomSheet } from "./bottom-sheet";
 
@@ -278,5 +279,50 @@ describe("BottomSheet — disables text selection on the card (BS10)", () => {
       </BottomSheet>,
     );
     expect(screen.getByRole("dialog").className).toContain("select-none");
+  });
+});
+
+// ===========================================================================
+// BS11 — Tab-key focus trap (L3)
+//
+// Without a trap, Tab past the last focusable descendant (or Shift+Tab past
+// the first) escapes the dialog into the page behind the scrim.
+// ===========================================================================
+
+describe("BottomSheet — Tab focus trap (BS11)", () => {
+  it("wraps Tab from the last focusable element to the first", async () => {
+    const user = userEvent.setup();
+    render(
+      <BottomSheet open={true} onClose={vi.fn()} title="Sheet">
+        <button>First</button>
+        <button>Last</button>
+      </BottomSheet>,
+    );
+    const first = screen.getByRole("button", { name: "First" });
+    const last = screen.getByRole("button", { name: "Last" });
+    last.focus();
+    expect(document.activeElement).toBe(last);
+
+    await user.tab();
+
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("wraps Shift+Tab from the first focusable element to the last", async () => {
+    const user = userEvent.setup();
+    render(
+      <BottomSheet open={true} onClose={vi.fn()} title="Sheet">
+        <button>First</button>
+        <button>Last</button>
+      </BottomSheet>,
+    );
+    const first = screen.getByRole("button", { name: "First" });
+    const last = screen.getByRole("button", { name: "Last" });
+    first.focus();
+    expect(document.activeElement).toBe(first);
+
+    await user.tab({ shift: true });
+
+    expect(document.activeElement).toBe(last);
   });
 });

@@ -700,7 +700,7 @@ export function CourseTreeEditor({
                 ) : (
                   <>
                     <h3 className="min-w-0 break-words font-medium">{section.title}</h3>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-2">
                       <Button
                         type="button"
                         variant="outline"
@@ -813,7 +813,7 @@ export function CourseTreeEditor({
                                 </span>
                               )}
                             </div>
-                            <div className="flex shrink-0 items-center gap-1">
+                            <div className="flex shrink-0 items-center gap-2">
                               <Button
                                 type="button"
                                 variant="outline"

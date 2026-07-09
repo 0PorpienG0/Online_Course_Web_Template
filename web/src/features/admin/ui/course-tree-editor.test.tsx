@@ -1098,4 +1098,23 @@ describe("CourseTreeEditor", () => {
       expect(lessonRow).toHaveClass("flex-wrap");
     });
   });
+
+  // M1 — the reorder/Rename/Delete action cluster's gap was widened from
+  // gap-1 to gap-2 so the destructive Delete button (now a larger touch
+  // target per H6) is harder to mis-tap next to Rename/reorder.
+  describe("action cluster spacing (M1)", () => {
+    it("uses gap-2 on the section action cluster", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+
+      const deleteButton = screen.getByRole("button", { name: /delete section section one/i });
+      expect(deleteButton.closest("div")).toHaveClass("gap-2");
+    });
+
+    it("uses gap-2 on the lesson action cluster", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+
+      const deleteButton = screen.getByRole("button", { name: /delete lesson lesson a/i });
+      expect(deleteButton.closest("div")).toHaveClass("gap-2");
+    });
+  });
 });

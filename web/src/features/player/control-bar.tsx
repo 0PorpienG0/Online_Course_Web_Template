@@ -64,6 +64,7 @@ import { BottomSheet } from "./bottom-sheet";
 import type { ThumbnailFrame } from "./thumbnail-frame";
 import type { NormalizedChapter } from "./chapters";
 import { formatTime } from "./format-time";
+import { isIOS } from "@/shared/utils/is-ios";
 
 // ---------------------------------------------------------------------------
 // Icons — inline SVGs traced 1:1 from the approved mockup
@@ -744,7 +745,17 @@ export function ControlBar({
             The WHOLE control (mute + level slider) drops on the phone player —
             level and mute are the hardware's job there. phoneHide on the wrapper
             removes both at once (and avoids a leftover flex gap). Children stay
-            MOUNTED, CSS-hidden only (D6). */}
+            MOUNTED, CSS-hidden only (D6).
+
+            H3: iOS Safari silently ignores HTMLMediaElement.volume sets, so the
+            graduated slider would mislead users into thinking it does something
+            — mute (a real, working operation there) DOES still work, so only the
+            slider is dropped on iOS; the mute button always renders.
+
+            H2: on a non-iOS TOUCH device the slider was only ever revealed via
+            group-hover/focus-visible, neither of which a coarse pointer without
+            hover can ever trigger. isTouch drives an always-revealed variant
+            instead, independent of hover/focus. */}
         <div className={`group/vol flex shrink-0 items-center${phoneHide}`}>
           <button
             type="button"
@@ -754,16 +765,22 @@ export function ControlBar({
           >
             <VolumeGlyph muted={state.muted} volume={state.volume} className={ICON_CLASS} />
           </button>
-          <input
-            type="range"
-            aria-label="Volume"
-            min={0}
-            max={1}
-            step={0.05}
-            value={state.muted ? 0 : state.volume}
-            onChange={(e) => controls.setVolume(Number(e.target.value))}
-            className="h-1 w-0 cursor-pointer accent-white opacity-0 transition-all duration-150 group-hover/vol:mx-2 group-hover/vol:w-[60px] group-hover/vol:opacity-100 focus-visible:mx-2 focus-visible:w-[60px] focus-visible:opacity-100"
-          />
+          {!isIOS() && (
+            <input
+              type="range"
+              aria-label="Volume"
+              min={0}
+              max={1}
+              step={0.05}
+              value={state.muted ? 0 : state.volume}
+              onChange={(e) => controls.setVolume(Number(e.target.value))}
+              className={
+                isTouch
+                  ? "mx-2 h-1 w-[60px] cursor-pointer accent-white opacity-100 transition-all duration-150"
+                  : "h-1 w-0 cursor-pointer accent-white opacity-0 transition-all duration-150 group-hover/vol:mx-2 group-hover/vol:w-[60px] group-hover/vol:opacity-100 focus-visible:mx-2 focus-visible:w-[60px] focus-visible:opacity-100"
+              }
+            />
+          )}
         </div>
 
         {/* ---- Time readout (inline, per mockup) ----

@@ -131,4 +131,40 @@ describe("EnrollForm", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     expect(screen.getByRole("alert")).toHaveTextContent(/courses you teach/i);
   });
+
+  // M5 — long name/email in a search-result row must truncate instead of
+  // overflowing at mobile widths (mirrors lease-list.tsx's min-w-0 + truncate).
+  it("wraps a long search-result name/email in a truncating min-w-0 container", async () => {
+    const LONG = {
+      id: "u2",
+      name: "Bartholomew Alexander Christopherson-Montgomery",
+      email: "bartholomew.alexander.christopherson.montgomery@extremely-long-domain-example.com",
+    };
+    mockSearch.mockResolvedValue([LONG]);
+    render(<EnrollForm courses={COURSES} />);
+
+    fireEvent.change(screen.getByPlaceholderText(/search by name or email/i), {
+      target: { value: "bart" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
+    await waitFor(() => expect(screen.getByText(LONG.name)).toBeInTheDocument());
+
+    const nameEl = screen.getByText(LONG.name);
+    const emailEl = screen.getByText(LONG.email);
+    expect(nameEl.className).toContain("truncate");
+    expect(emailEl.className).toContain("truncate");
+    // The wrapper wraps both text elements and constrains their shared width.
+    const wrapper = nameEl.closest(".min-w-0");
+    expect(wrapper).not.toBeNull();
+    expect(wrapper?.contains(emailEl)).toBe(true);
+  });
+
+  // L5 — the selected-user remove chip needs a taller tap target on mobile.
+  it("gives the selected-user remove chip a taller tap target (py-1.5)", async () => {
+    render(<EnrollForm courses={COURSES} />);
+    await searchAndSelectAlice();
+
+    const chip = screen.getByRole("button", { name: /^Remove Alice$/i });
+    expect(chip.className).toContain("py-1.5");
+  });
 });

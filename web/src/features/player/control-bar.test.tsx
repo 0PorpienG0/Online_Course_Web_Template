@@ -23,6 +23,13 @@ import type { PlayerControlsState, PlayerControls } from "./use-player-controls"
 import type { UseFullscreenResult } from "./use-fullscreen";
 import type { ThumbnailFrame } from "./thumbnail-frame";
 import type { NormalizedChapter } from "./chapters";
+import { isIOS } from "@/shared/utils/is-ios";
+
+// ---------------------------------------------------------------------------
+// Mock: isIOS (H3 — hides the graduated volume slider on iOS; Mute stays).
+// Default false so all pre-existing tests keep exercising the non-iOS path.
+// ---------------------------------------------------------------------------
+vi.mock("@/shared/utils/is-ios", () => ({ isIOS: vi.fn(() => false) }));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1470,5 +1477,67 @@ describe("ControlBar — chapter widget + list (CB18)", () => {
     expect(screen.getAllByRole("menuitemradio")).toHaveLength(3);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("menuitemradio")).toBeNull();
+  });
+});
+
+// ===========================================================================
+// CB-H3 — iOS hides the no-op graduated volume slider; Mute stays (H3)
+//
+// iOS Safari silently ignores HTMLMediaElement.volume sets, so the slider
+// misleads users into thinking it does something. Mute (a real, working
+// operation on iOS) must stay untouched.
+// ===========================================================================
+
+describe("ControlBar — iOS hides the graduated volume slider (H3)", () => {
+  beforeEach(() => {
+    vi.mocked(isIOS).mockReturnValue(false);
+  });
+
+  it("hides the Volume slider on iOS but keeps the Mute button", () => {
+    vi.mocked(isIOS).mockReturnValue(true);
+    renderBar();
+    expect(
+      screen.queryByRole("slider", { name: "Volume" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mute" })).toBeInTheDocument();
+  });
+
+  it("shows the Volume slider on non-iOS", () => {
+    vi.mocked(isIOS).mockReturnValue(false);
+    renderBar();
+    expect(screen.getByRole("slider", { name: "Volume" })).toBeInTheDocument();
+  });
+});
+
+// ===========================================================================
+// CB-H2 — volume slider always revealed on non-iOS touch devices (H2)
+//
+// The slider was only ever revealed via group-hover/focus-visible, which a
+// coarse-pointer (touch) device without hover can never trigger. isTouch
+// (already computed by CoursePlayer for the phone-player treatment) now also
+// drives an always-revealed state, independent of hover/focus.
+// ===========================================================================
+
+describe("ControlBar — touch reveal for the volume slider (H2)", () => {
+  beforeEach(() => {
+    vi.mocked(isIOS).mockReturnValue(false);
+  });
+
+  it("is fully revealed (opacity-100, w-[60px]) on a non-iOS touch device without hover", () => {
+    renderBar({ isTouch: true });
+    const slider = screen.getByRole("slider", { name: "Volume" });
+    // Split into exact class tokens — a substring check would false-pass
+    // against the modifier-prefixed "group-hover/vol:opacity-100".
+    const classes = slider.className.split(/\s+/);
+    expect(classes).toContain("opacity-100");
+    expect(classes).toContain("w-[60px]");
+  });
+
+  it("stays hover/focus-revealed only (opacity-0 by default) on a non-touch device", () => {
+    renderBar({ isTouch: false });
+    const slider = screen.getByRole("slider", { name: "Volume" });
+    const classes = slider.className.split(/\s+/);
+    expect(classes).toContain("opacity-0");
+    expect(classes).not.toContain("opacity-100");
   });
 });

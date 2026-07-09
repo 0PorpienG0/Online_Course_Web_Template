@@ -22,7 +22,10 @@ describe("DashboardHero", () => {
       />,
     );
 
-    expect(screen.getByText("React Fundamentals")).toBeInTheDocument();
+    const title = screen.getByText("React Fundamentals");
+    expect(title).toBeInTheDocument();
+    expect(title.tagName).toBe("H2");
+    expect(title.className).toContain("line-clamp-2");
     const link = screen.getByRole("link", { name: "Continue" });
     expect(link).toHaveAttribute("href", "/watch/lesson-4");
   });

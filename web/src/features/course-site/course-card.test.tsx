@@ -25,7 +25,10 @@ describe("CourseCard", () => {
   it("renders the title and links to /courses/<slug>", () => {
     render(<CourseCard course={baseCourse} />);
 
-    expect(screen.getByText("Test Course")).toBeInTheDocument();
+    const title = screen.getByText("Test Course");
+    expect(title).toBeInTheDocument();
+    expect(title.tagName).toBe("H3");
+    expect(title.className).toContain("line-clamp-2");
     expect(screen.getByRole("link")).toHaveAttribute("href", "/courses/test-course");
   });
 

@@ -82,7 +82,10 @@ function LessonRow({
         >
           {completed ? <Check className="size-3.5" /> : index + 1}
         </span>
-        <span className={cn("min-w-0 truncate text-sm", isCurrent && "font-medium text-primary")}>
+        <span
+          title={lesson.title}
+          className={cn("min-w-0 truncate text-sm", isCurrent && "font-medium text-primary")}
+        >
           {lesson.title}
         </span>
         {lesson.isPreview && (
@@ -157,7 +160,9 @@ export function CourseOutline({
                     <Check className="size-3" />
                   </span>
                 )}
-                <span className="truncate text-sm font-semibold">{chapter.title}</span>
+                <span title={chapter.title} className="truncate text-sm font-semibold">
+                  {chapter.title}
+                </span>
               </div>
               <div className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
                 <span>

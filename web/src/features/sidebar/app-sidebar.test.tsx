@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // T3 — RTL coverage for the collapsible left sidebar written first (TDD red).
 // Mirrors the mocking idiom in course-player.test.tsx: mock next/navigation
@@ -210,5 +210,58 @@ describe("AppSidebar", () => {
     rerender(<AppSidebar isStaff={false} />);
 
     expect(screen.getByRole("button", { name: /collapse sidebar/i })).toBeInTheDocument();
+  });
+
+  // H4 — mobile drawer a11y: inert-when-closed, Escape-to-close, body-scroll
+  // lock. Mirrors bottom-sheet.test.tsx's BS5/BS7 assertion patterns.
+  describe("mobile drawer accessibility (H4)", () => {
+    afterEach(() => {
+      // Guard against a leaked lock failing an unrelated test below.
+      document.body.style.overflow = "";
+    });
+
+    it("the drawer is inert when closed and not inert when open", () => {
+      render(<AppSidebar isStaff={false} />);
+
+      const drawer = screen.getByTestId("mobile-drawer");
+      expect(drawer.hasAttribute("inert")).toBe(true);
+
+      fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
+      expect(drawer.hasAttribute("inert")).toBe(false);
+    });
+
+    it("pressing Escape while open closes the drawer", () => {
+      render(<AppSidebar isStaff={false} />);
+
+      fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
+      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "open");
+
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "closed");
+      expect(screen.getByRole("button", { name: /open menu/i })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+    });
+
+    it("does not close on Escape while already closed", () => {
+      render(<AppSidebar isStaff={false} />);
+
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "closed");
+    });
+
+    it("locks body scroll while open and restores it on close", () => {
+      render(<AppSidebar isStaff={false} />);
+      expect(document.body.style.overflow).not.toBe("hidden");
+
+      fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
+      expect(document.body.style.overflow).toBe("hidden");
+
+      fireEvent.click(screen.getByRole("button", { name: /close menu/i }));
+      expect(document.body.style.overflow).toBe("");
+    });
   });
 });

@@ -36,7 +36,7 @@ export default async function AdminCourseEditorPage({
   return (
     <section className="mx-auto w-full max-w-2xl px-4 py-12 sm:px-6">
       <div className="mb-8 space-y-1">
-        <h1 className="text-3xl font-semibold tracking-tight">{course.title}</h1>
+        <h1 className="text-3xl font-semibold tracking-tight break-words">{course.title}</h1>
         <p className="text-muted-foreground">
           Edit metadata, access policy, and pricing.
         </p>

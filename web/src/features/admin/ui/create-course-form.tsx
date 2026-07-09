@@ -25,7 +25,7 @@ const REASON_COPY: Record<string, string> = {
 };
 
 const selectClassName =
-  "flex h-9 w-full rounded-lg border border-input bg-background px-3 text-sm shadow-sm focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+  "flex h-10 w-full rounded-lg border border-input bg-background px-3 text-base sm:text-sm shadow-sm focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
 
 export function CreateCourseForm({
   isAdmin,

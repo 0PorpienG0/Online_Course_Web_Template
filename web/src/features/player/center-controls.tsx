@@ -492,7 +492,7 @@ export function CenterControls({
     // container's key handler and by the focusable centre button below.
     <div
       data-testid="center-controls"
-      className="absolute inset-0 z-[15]"
+      className="absolute inset-0 z-[15] touch-none"
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
       onClick={handleClick}

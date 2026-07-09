@@ -102,7 +102,7 @@ export default async function CourseDetailPage({
       </div>
 
       <div className="mt-6 flex flex-wrap items-start justify-between gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight">{course.title}</h1>
+        <h1 className="text-3xl font-semibold tracking-tight break-words min-w-0">{course.title}</h1>
         {continueAction.lessonId && (
           <Link
             href={`/watch/${continueAction.lessonId}`}
