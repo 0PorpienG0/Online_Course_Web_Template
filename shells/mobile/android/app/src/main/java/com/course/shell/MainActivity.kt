@@ -214,9 +214,16 @@ class MainActivity : BridgeActivity() {
      * fullscreen enter/exit. The activity's manifest configChanges already
      * includes `orientation|screenSize`, so setRequestedOrientation does NOT
      * recreate the activity. FLAG_SECURE is a window flag and is unaffected.
+     *
+     * `setDecorFitsSystemWindows(false)` MUST accompany the hide() call: on
+     * several OEM skins (notably Samsung One UI) `WindowInsetsControllerCompat
+     * .hide(systemBars())` alone leaves the status bar visible unless the window
+     * is also told to draw edge-to-edge. We flip it back to `true` on restore so
+     * windowed (portrait) layout keeps insetting content below the status bar.
      */
     private fun applyWindowState(state: FullscreenPolicy.WindowState) {
         requestedOrientation = state.orientation
+        WindowCompat.setDecorFitsSystemWindows(window, !state.barsHidden)
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         if (state.barsHidden) {
             controller.systemBarsBehavior =
