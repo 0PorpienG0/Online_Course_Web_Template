@@ -1,6 +1,7 @@
 package com.course.shell
 
 import android.content.pm.ActivityInfo
+import android.view.WindowManager.LayoutParams
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -58,5 +59,34 @@ class FullscreenPolicyTest {
 
         val hidden = FullscreenPolicy.onHideCustomView()
         assertEquals(FullscreenPolicy.default, hidden)
+    }
+
+    @Test
+    fun `drawIntoCutout tracks barsHidden on show`() {
+        val state = FullscreenPolicy.onShowCustomView()
+        assertTrue(state.barsHidden)
+        assertTrue(state.drawIntoCutout)
+    }
+
+    @Test
+    fun `drawIntoCutout tracks barsHidden on hide and default`() {
+        assertFalse(FullscreenPolicy.default.barsHidden)
+        assertFalse(FullscreenPolicy.default.drawIntoCutout)
+
+        val hidden = FullscreenPolicy.onHideCustomView()
+        assertFalse(hidden.barsHidden)
+        assertFalse(hidden.drawIntoCutout)
+    }
+
+    @Test
+    fun `cutout mode constants match the real LayoutParams values`() {
+        assertEquals(
+            LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES,
+            FullscreenPolicy.CUTOUT_MODE_SHORT_EDGES
+        )
+        assertEquals(
+            LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT,
+            FullscreenPolicy.CUTOUT_MODE_DEFAULT
+        )
     }
 }

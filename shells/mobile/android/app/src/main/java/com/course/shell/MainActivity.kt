@@ -3,6 +3,7 @@ package com.course.shell
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -225,10 +226,28 @@ class MainActivity : BridgeActivity() {
      * .hide(systemBars())` alone leaves the status bar visible unless the window
      * is also told to draw edge-to-edge. We flip it back to `true` on restore so
      * windowed (portrait) layout keeps insetting content below the status bar.
+     *
+     * Fix 3 — `state.drawIntoCutout` additionally toggles
+     * `layoutInDisplayCutoutMode` so the immersive video fullscreen also
+     * draws into the notch/cutout strip (top notch in portrait, the
+     * landscape left-edge strip once rotated) instead of letterboxing it.
+     * This API is only available from API 28 (P); older devices simply keep
+     * the OS default cutout handling. Restore always flips it back to
+     * `LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT` so windowed (portrait) layout
+     * letterboxes the cutout again.
      */
     private fun applyWindowState(state: FullscreenPolicy.WindowState) {
         requestedOrientation = state.orientation
         WindowCompat.setDecorFitsSystemWindows(window, !state.barsHidden)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (state.drawIntoCutout) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+            }
+        }
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         if (state.barsHidden) {
             controller.systemBarsBehavior =
