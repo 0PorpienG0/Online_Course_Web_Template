@@ -74,6 +74,11 @@ class MainActivity : BridgeActivity() {
             WindowManager.LayoutParams.FLAG_SECURE
         )
 
+        // Kill the root-page rubber-band/edge-glow effect app-wide: this is
+        // a native app shell, not a browser tab, so the overscroll bounce
+        // reads as a bug rather than a platform affordance.
+        bridge.webView.overScrollMode = View.OVER_SCROLL_NEVER
+
         // T6 / AM8: attach the nav-lock + shim-injection WebViewClient. This
         // must run after super.onCreate() so `bridge`/`bridge.webView` exist.
         // Subclassing BridgeWebViewClient (NOT a bare WebViewClient) keeps
