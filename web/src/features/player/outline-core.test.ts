@@ -9,6 +9,7 @@ import {
   formatLessonDuration,
   formatTotalDuration,
   nextInFlattenedOrder,
+  nextRecordedInFlattenedOrder,
   sumKnownDurations,
 } from "./outline-core";
 
@@ -209,6 +210,110 @@ describe("nextInFlattenedOrder", () => {
       chapters: [makeChapter({ lessons: [makeLesson({ id: "only" })] })],
     });
     expect(nextInFlattenedOrder(single, "only")).toBeNull();
+  });
+});
+
+describe("nextRecordedInFlattenedOrder", () => {
+  it("skips one unrecorded lesson to reach the next recorded lesson", () => {
+    const outline = makeOutline({
+      chapters: [
+        makeChapter({
+          id: "c1",
+          lessons: [
+            makeLesson({ id: "l1", hasVideo: true }),
+            makeLesson({ id: "l2", hasVideo: false }),
+            makeLesson({ id: "l3", hasVideo: true }),
+          ],
+        }),
+      ],
+    });
+
+    expect(nextRecordedInFlattenedOrder(outline, "l1")).toBe("l3");
+  });
+
+  it("skips multiple consecutive unrecorded lessons, including across a chapter boundary", () => {
+    const outline = makeOutline({
+      chapters: [
+        makeChapter({
+          id: "c1",
+          lessons: [
+            makeLesson({ id: "l1", hasVideo: true }),
+            makeLesson({ id: "l2", hasVideo: false }),
+          ],
+        }),
+        makeChapter({
+          id: "c2",
+          lessons: [
+            makeLesson({ id: "l3", hasVideo: false }),
+            makeLesson({ id: "l4", hasVideo: true }),
+          ],
+        }),
+      ],
+    });
+
+    expect(nextRecordedInFlattenedOrder(outline, "l1")).toBe("l4");
+  });
+
+  it("returns null when every lesson after current is unrecorded", () => {
+    const outline = makeOutline({
+      chapters: [
+        makeChapter({
+          id: "c1",
+          lessons: [
+            makeLesson({ id: "l1", hasVideo: true }),
+            makeLesson({ id: "l2", hasVideo: false }),
+            makeLesson({ id: "l3", hasVideo: false }),
+          ],
+        }),
+      ],
+    });
+
+    expect(nextRecordedInFlattenedOrder(outline, "l1")).toBeNull();
+  });
+
+  it("returns null when current is the last lesson", () => {
+    const outline = makeOutline({
+      chapters: [
+        makeChapter({
+          id: "c1",
+          lessons: [
+            makeLesson({ id: "l1", hasVideo: true }),
+            makeLesson({ id: "l2", hasVideo: true }),
+          ],
+        }),
+      ],
+    });
+
+    expect(nextRecordedInFlattenedOrder(outline, "l2")).toBeNull();
+  });
+
+  it("returns null when currentLessonId is not found", () => {
+    const outline = makeOutline({
+      chapters: [
+        makeChapter({
+          id: "c1",
+          lessons: [makeLesson({ id: "l1", hasVideo: true }), makeLesson({ id: "l2", hasVideo: true })],
+        }),
+      ],
+    });
+
+    expect(nextRecordedInFlattenedOrder(outline, "does-not-exist")).toBeNull();
+  });
+
+  it("returns the immediate next lesson when it is already recorded", () => {
+    const outline = makeOutline({
+      chapters: [
+        makeChapter({
+          id: "c1",
+          lessons: [
+            makeLesson({ id: "l1", hasVideo: true }),
+            makeLesson({ id: "l2", hasVideo: true }),
+          ],
+        }),
+      ],
+    });
+
+    expect(nextRecordedInFlattenedOrder(outline, "l1")).toBe("l2");
   });
 });
 

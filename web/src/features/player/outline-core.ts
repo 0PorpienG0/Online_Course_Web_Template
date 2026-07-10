@@ -155,6 +155,37 @@ export function nextInFlattenedOrder(
 }
 
 /**
+ * Returns the id of the next PLAYABLE (`hasVideo === true`) lesson after
+ * `currentLessonId` in flattened order, skipping over any unrecorded
+ * ("coming soon") lessons in between. `null` if the current lesson isn't
+ * found or no recorded lesson follows it.
+ *
+ * Design decision 8: in-fullscreen "Continue" must never dump the learner
+ * on a dead/unplayable lesson card — fullscreen playback can only advance to
+ * something actually watchable. When this returns `null`, the caller shows
+ * "Course complete" instead of attempting to advance.
+ */
+export function nextRecordedInFlattenedOrder(
+  outline: CourseOutline,
+  currentLessonId: string,
+): string | null {
+  const lessons = flattenLessons(outline);
+  const index = lessons.findIndex((lesson) => lesson.id === currentLessonId);
+
+  if (index === -1) {
+    return null;
+  }
+
+  for (let i = index + 1; i < lessons.length; i += 1) {
+    if (lessons[i].hasVideo) {
+      return lessons[i].id;
+    }
+  }
+
+  return null;
+}
+
+/**
  * Formats a single lesson's duration for display. Never renders "0 min":
  * unknown/non-positive/non-finite durations are omitted (null), and any
  * positive sub-minute duration rounds up to "1 min".
