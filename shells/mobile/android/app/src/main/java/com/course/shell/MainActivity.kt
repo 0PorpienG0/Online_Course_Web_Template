@@ -1,8 +1,12 @@
 package com.course.shell
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -58,13 +62,51 @@ import com.getcapacitor.BridgeWebViewClient
  */
 class MainActivity : BridgeActivity() {
 
+    companion object {
+        /**
+         * Injected into the baked-origin top frame (origin-gated, alongside the
+         * attest shim). Listens for the standard `fullscreenchange` DOM event --
+         * which fires reliably even when a cross-origin iframe's fullscreen exit
+         * fails to propagate onHideCustomView natively -- and forwards the
+         * authoritative fullscreen state to [ShellUiPlugin]. Idempotent via the
+         * `__shellFullscreenBridge` guard (SPA re-injection is harmless).
+         * Fail-safe: any error is swallowed so it can never break the page.
+         */
+        private const val FULLSCREEN_BRIDGE_JS = """
+(function () {
+  var w = window;
+  if (w.__shellFullscreenBridge) return;
+  w.__shellFullscreenBridge = true;
+  function notify() {
+    var active = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    try {
+      var p = w.Capacitor && w.Capacitor.Plugins && w.Capacitor.Plugins.ShellUi;
+      if (p && typeof p.setVideoFullscreen === 'function') {
+        p.setVideoFullscreen({ active: active });
+      }
+    } catch (e) {}
+  }
+  document.addEventListener('fullscreenchange', notify, true);
+  document.addEventListener('webkitfullscreenchange', notify, true);
+})();
+"""
+    }
+
     /** Cached contents of assets/shim.js. Loaded lazily; empty on failure. */
     private var cachedShimJs: String? = null
+
+    /**
+     * True while HTML5 video fullscreen (onShowCustomView..onHideCustomView)
+     * is active. Used both by the portrait-restore belt-and-suspenders in
+     * onConfigurationChanged (Fix 2) and by the back-button handling (Fix 5).
+     */
+    private var isVideoFullscreen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Capacitor 6 requires plugins to be registered before super.onCreate,
         // otherwise the bridge will not pick them up.
         registerPlugin(AttestPlugin::class.java)
+        registerPlugin(ShellUiPlugin::class.java)
 
         super.onCreate(savedInstanceState)
 
@@ -73,6 +115,24 @@ class MainActivity : BridgeActivity() {
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
         )
+
+        // Kill the root-page rubber-band/edge-glow effect app-wide: this is
+        // a native app shell, not a browser tab, so the overscroll bounce
+        // reads as a bug rather than a platform affordance.
+        bridge.webView.overScrollMode = View.OVER_SCROLL_NEVER
+
+        // Fix 4: solid white system bars with dark icons in windowed (portrait)
+        // layout. The app is light-only, so a white status/nav bar with dark
+        // icons matches the UI. setDecorFitsSystemWindows(true) is the windowed
+        // baseline (applyWindowState flips it to false only during fullscreen and
+        // back to true on restore, so these colors persist across the toggle).
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        window.statusBarColor = Color.WHITE
+        window.navigationBarColor = Color.WHITE
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true   // dark icons on white status bar
+            isAppearanceLightNavigationBars = true // dark icons on white nav bar
+        }
 
         // T6 / AM8: attach the nav-lock + shim-injection WebViewClient. This
         // must run after super.onCreate() so `bridge`/`bridge.webView` exist.
@@ -119,6 +179,11 @@ class MainActivity : BridgeActivity() {
                     if (js.isNotEmpty()) {
                         view.evaluateJavascript(js, null)
                     }
+                    // Fullscreen exit bridge: the reliable exit signal for
+                    // players whose cross-origin iframe swallows onHideCustomView
+                    // (see ShellUiPlugin). Same origin gate as the shim -- only
+                    // the baked S8 origin ever gets the ShellUi bridge call.
+                    view.evaluateJavascript(FULLSCREEN_BRIDGE_JS, null)
                 }
             }
         }
@@ -137,17 +202,110 @@ class MainActivity : BridgeActivity() {
 
             override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
                 // Let Capacitor attach the fullscreen custom view first (this
-                // keeps the FLAG_SECURE window + the watermark overlay
-                // intact), then apply our orientation/immersive decision on
-                // top.
+                // keeps the FLAG_SECURE window + the watermark overlay intact),
+                // then apply our orientation/immersive decision on top.
+                //
+                // CRITICAL ordering: super.onShowCustomView() synchronously
+                // invokes our onHideCustomView() -- the WebView hides any prior
+                // custom view before showing the new one. That nested hide sets
+                // isVideoFullscreen = false and applies the windowed default.
+                // We must therefore set the flag true and apply the fullscreen
+                // window state AFTER super returns; otherwise the nested hide
+                // leaves the flag false while we are actually in fullscreen,
+                // inverting every guard (belt, suspenders, back-button) and
+                // snapping the video straight back to portrait. Proven via the
+                // ShellFS logcat trace.
                 super.onShowCustomView(view, callback)
+                isVideoFullscreen = true
                 applyWindowState(FullscreenPolicy.onShowCustomView())
             }
 
             override fun onHideCustomView() {
+                isVideoFullscreen = false
                 super.onHideCustomView()
                 applyWindowState(FullscreenPolicy.onHideCustomView())
+                // Fix 2 belt: the WebView's own fullscreen teardown can clobber
+                // the orientation AND the system-bar visibility we restored
+                // above (observed as the app stuck in landscape, or the status
+                // bar missing, after exiting fullscreen). Re-assert the full
+                // windowed default once teardown has settled by posting to the
+                // decor view.
+                //
+                // GUARDED by !isVideoFullscreen -- the same invariant the
+                // suspenders use. super.onShowCustomView() triggers a nested
+                // onHideCustomView (which posts one of these) while ENTERING
+                // fullscreen; by the time that runnable executes, onShowCustomView
+                // has already set isVideoFullscreen = true, so the stale belt
+                // no-ops instead of dragging a legitimately-landscape fullscreen
+                // back to portrait with bars shown.
+                window.decorView.post {
+                    if (!isVideoFullscreen) {
+                        applyWindowState(FullscreenPolicy.onHideCustomView())
+                    }
+                }
             }
+        }
+    }
+
+    /**
+     * Fix 2 suspenders: manifest configChanges keeps the activity alive
+     * across rotation (see class doc), so a stray landscape configuration
+     * that slips through outside of video fullscreen (e.g. a race with the
+     * onHideCustomView belt above) is caught here and reverted to portrait.
+     * Pure decision lives in [FullscreenPolicy.shouldReassertPortrait].
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (FullscreenPolicy.shouldReassertPortrait(isVideoFullscreen, isLandscape)) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    /**
+     * Web-authoritative fullscreen signal, forwarded from the page's
+     * `fullscreenchange` event by [ShellUiPlugin]. This is the ONLY reliable
+     * exit trigger for players whose cross-origin iframe exits HTML5 fullscreen
+     * without ever firing the WebView's onHideCustomView (proven via the
+     * ShellFS logcat trace: the on-screen exit button produced no native
+     * callback at all, leaving the activity stuck in sensor-landscape).
+     *
+     * Idempotent: re-applies the matching window state only on an actual
+     * change, so it coexists with the native onShowCustomView enter path (both
+     * converge on the same [FullscreenPolicy] state; whichever fires first
+     * wins and the other no-ops). Always invoked on the UI thread.
+     */
+    fun onWebFullscreenChange(active: Boolean) {
+        if (active == isVideoFullscreen) return
+        isVideoFullscreen = active
+        applyWindowState(
+            if (active) FullscreenPolicy.onShowCustomView()
+            else FullscreenPolicy.onHideCustomView()
+        )
+    }
+
+    /**
+     * Fix 5 — hardware/gesture Back button. Immediate, no double-tap
+     * "press again to exit" toast. The WHAT is decided by the unit-tested
+     * [BackPolicy] object (reusing the existing [isVideoFullscreen] flag);
+     * this override only carries out the framework call:
+     *  - video fullscreen active -> exit fullscreen via
+     *    `document.exitFullscreen()`, routing through the same
+     *    onHideCustomView path as a user tapping the native exit control
+     *    (restores portrait/bars, does not tear down the custom view here).
+     *  - else, WebView has back history -> `goBack()` (Next.js SPA history).
+     *  - else -> fall through to the legacy activity-finish behavior.
+     *
+     * Deliberately keeps the classic `onBackPressed` override rather than
+     * opting into the Android 13+ predictive-back `OnBackPressedDispatcher`.
+     */
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        when (BackPolicy.decide(isVideoFullscreen, bridge.webView.canGoBack())) {
+            BackPolicy.Action.ExitFullscreen ->
+                bridge.webView.evaluateJavascript("document.exitFullscreen()", null)
+            BackPolicy.Action.GoBack -> bridge.webView.goBack()
+            BackPolicy.Action.ExitApp -> super.onBackPressed()
         }
     }
 
@@ -220,10 +378,28 @@ class MainActivity : BridgeActivity() {
      * .hide(systemBars())` alone leaves the status bar visible unless the window
      * is also told to draw edge-to-edge. We flip it back to `true` on restore so
      * windowed (portrait) layout keeps insetting content below the status bar.
+     *
+     * Fix 3 — `state.drawIntoCutout` additionally toggles
+     * `layoutInDisplayCutoutMode` so the immersive video fullscreen also
+     * draws into the notch/cutout strip (top notch in portrait, the
+     * landscape left-edge strip once rotated) instead of letterboxing it.
+     * This API is only available from API 28 (P); older devices simply keep
+     * the OS default cutout handling. Restore always flips it back to
+     * `LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT` so windowed (portrait) layout
+     * letterboxes the cutout again.
      */
     private fun applyWindowState(state: FullscreenPolicy.WindowState) {
         requestedOrientation = state.orientation
         WindowCompat.setDecorFitsSystemWindows(window, !state.barsHidden)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (state.drawIntoCutout) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+            }
+        }
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         if (state.barsHidden) {
             controller.systemBarsBehavior =
