@@ -1099,6 +1099,53 @@ describe("CourseTreeEditor", () => {
     });
   });
 
+  // T6 (PR-B) — per-lesson "Edit chapters" entry. Shown as an enabled link
+  // (with the right href) only when the lesson has a finished video; otherwise
+  // a disabled button with a reason tooltip (you can't author chapters against
+  // a video that isn't ready — mirrors the page's not-ready guard).
+  describe("edit-chapters entry (T6)", () => {
+    function treeWith(bunnyVideoId: string | null, bunnyStatus: string | null): AdminCourseTree {
+      return {
+        sections: [
+          {
+            id: "sec-1",
+            title: "Section One",
+            order: 1,
+            lessons: [
+              { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId, bunnyStatus, durationSeconds: null },
+            ],
+          },
+        ],
+      };
+    }
+
+    it("renders an enabled link with the chapters href when the video is finished", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWith("guid-1", "finished")} />);
+
+      const link = screen.getByRole("link", { name: /edit chapters for lesson a/i });
+      expect(link).toHaveAttribute(
+        "href",
+        `/admin/courses/${COURSE_ID}/lessons/les-1/chapters`,
+      );
+    });
+
+    it("renders a disabled button (with reason) when the video is not finished", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWith("guid-1", "processing")} />);
+
+      expect(screen.queryByRole("link", { name: /edit chapters for lesson a/i })).not.toBeInTheDocument();
+      const button = screen.getByRole("button", { name: /edit chapters for lesson a/i });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute("title", "Upload a video first");
+    });
+
+    it("renders a disabled button when the lesson has no video at all", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWith(null, null)} />);
+
+      const button = screen.getByRole("button", { name: /edit chapters for lesson a/i });
+      expect(button).toBeDisabled();
+    });
+  });
+
   // M1 — the reorder/Rename/Delete action cluster's gap was widened from
   // gap-1 to gap-2 so the destructive Delete button (now a larger touch
   // target per H6) is harder to mis-tap next to Rename/reorder.

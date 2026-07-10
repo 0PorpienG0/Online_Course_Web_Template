@@ -19,10 +19,11 @@
 // otherwise unchanged from the original single-flag `pending` model.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as tus from "tus-js-client";
 
-import { Button } from "@/shared/ui/button";
+import { Button, buttonVariants } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import {
   createSectionAction,
@@ -837,6 +838,27 @@ export function CourseTreeEditor({
                               >
                                 ↓
                               </Button>
+                              {lesson.bunnyVideoId !== null &&
+                              lesson.bunnyStatus === "finished" ? (
+                                <Link
+                                  href={`/admin/courses/${courseId}/lessons/${lesson.id}/chapters`}
+                                  aria-label={`Edit chapters for ${lesson.title}`}
+                                  className={buttonVariants({ variant: "outline", size: "sm" })}
+                                >
+                                  Edit chapters
+                                </Link>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  aria-label={`Edit chapters for ${lesson.title}`}
+                                  disabled
+                                  title="Upload a video first"
+                                >
+                                  Edit chapters
+                                </Button>
+                              )}
                               <Button
                                 type="button"
                                 variant="outline"

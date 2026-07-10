@@ -1,0 +1,403 @@
+"use client";
+
+// T6 (PR-B) — ChapterAuthoringPanel: the optimistic marker-list surface that
+// owns chapter CRUD for one lesson and drives the lean T5 authoring player.
+//
+// Optimistic + rollback + per-item pending, mirroring course-tree-editor.tsx's
+// idiom: every mutation patches a local `useState` mirror of the chapter list
+// instantly, fires the matching PR-A server action, and on `{ok:false}` (or a
+// throw) rolls the mirror back to the pre-edit snapshot and surfaces the
+// friendly reason inline. Success keeps the optimistic list (no refresh) — for
+// create it swaps the temp id for the real one in place.
+//
+// The player (chapter-authoring-player.tsx, T5) is deliberately minimal: it
+// exposes only `onCapture(startSeconds)` (floored playhead on the Capture
+// button) and takes `chapters` for the WYSIWYG segmented rail. It forwards no
+// ref and no seek/currentTime out, so "move to current playhead" and "jump to"
+// read/seek the underlying <video> via a DOM query on the wrapper (best-effort,
+// non-invasive — the T5 player is a consumed dependency we must not modify).
+
+import { useMemo, useRef, useState } from "react";
+
+import { Button } from "@/shared/ui/button";
+import { Input } from "@/shared/ui/input";
+import {
+  createChapterAction,
+  updateChapterTitleAction,
+  moveChapterAction,
+  deleteChapterAction,
+} from "@/features/admin/chapters";
+import { dbChaptersToProps, normalizeChapters } from "@/features/player/chapters";
+import { ChapterAuthoringPlayer } from "./chapter-authoring-player";
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+/** A chapter row as this panel tracks it (id + start + title). */
+export interface AuthorChapter {
+  id: string;
+  startSeconds: number;
+  title: string;
+}
+
+export interface ChapterAuthoringPanelProps {
+  lessonId: string;
+  /** Authoritative lesson duration (DB durationSeconds); 0 when unknown. Only
+   *  feeds the WYSIWYG rail's normalizeChapters — the server owns the real
+   *  out-of-range gate. */
+  durationSeconds: number;
+  initialChapters: AuthorChapter[];
+}
+
+// ER4 — friendly copy for the reasons the four actions can return.
+const REASON_COPY: Record<string, string> = {
+  duplicate_second: "A chapter already exists at that second",
+  title_too_long: "Title too long (max 100)",
+  empty_title: "Title required",
+  out_of_range: "That time is outside the video",
+  not_found: "That chapter no longer exists — refresh and try again.",
+  not_staff: "You don’t have permission to manage this course.",
+  not_owner: "You can only manage courses you teach.",
+  admin_only: "Admins only.",
+  unauthorized: "You’ve been logged out.",
+};
+
+function reasonText(reason: string): string {
+  return REASON_COPY[reason] ?? "Something went wrong. Refresh and try again.";
+}
+
+/** D10 client hint — the server is the real gate. */
+const TITLE_MAX = 100;
+
+/** New captures default to a non-empty placeholder the user then edits — an
+ *  empty title would be refused by the server (empty_title). */
+const DEFAULT_CHAPTER_TITLE = "New chapter";
+
+// Deterministic temp ids for optimistic create (module-level counter, no
+// crypto dependency — matches course-tree-editor's nextTempId). The prefix
+// can't collide with a real DB cuid.
+let tempIdCounter = 0;
+function nextTempId(): string {
+  tempIdCounter += 1;
+  return `__tmp_chapter_${tempIdCounter}`;
+}
+
+function sortChapters(chapters: AuthorChapter[]): AuthorChapter[] {
+  return [...chapters].sort((a, b) => a.startSeconds - b.startSeconds);
+}
+
+function formatTime(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const m = Math.floor(s / 60);
+  const sec = s % 60;
+  return `${m}:${String(sec).padStart(2, "0")}`;
+}
+
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
+
+export function ChapterAuthoringPanel({
+  lessonId,
+  durationSeconds,
+  initialChapters,
+}: ChapterAuthoringPanelProps): React.JSX.Element {
+  const [chapters, setChapters] = useState<AuthorChapter[]>(() =>
+    sortChapters(initialChapters),
+  );
+  const [pending, setPending] = useState<Record<string, boolean>>({});
+  const [message, setMessage] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  // Wrapper around the T5 player — the only handle we have on its <video>, used
+  // for read-playhead (move) and seek (jump). Best-effort by design.
+  const wrapperRef = useRef<HTMLDivElement>(null);
+
+  // Duration-resolved chapters for the WYSIWYG rail. normalizeChapters returns
+  // [] for <2 usable chapters (or an unknown duration), so the rail hides
+  // exactly as it does on the student watch page.
+  const railChapters = useMemo(
+    () => normalizeChapters(dbChaptersToProps(chapters), durationSeconds),
+    [chapters, durationSeconds],
+  );
+
+  function setPendingId(id: string) {
+    setPending((p) => ({ ...p, [id]: true }));
+  }
+  function clearPendingId(id: string) {
+    setPending((p) => {
+      const next = { ...p };
+      delete next[id];
+      return next;
+    });
+  }
+
+  function getVideo(): HTMLVideoElement | null {
+    return wrapperRef.current?.querySelector("video") ?? null;
+  }
+  function readPlayhead(): number | null {
+    const video = getVideo();
+    if (!video) return null;
+    return Math.floor(video.currentTime);
+  }
+  function seekTo(startSeconds: number) {
+    const video = getVideo();
+    if (!video) return;
+    try {
+      video.currentTime = startSeconds;
+    } catch {
+      // Best-effort — some environments reject a direct currentTime write.
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Create — capture the playhead, insert an optimistic temp row with a
+  // placeholder title, fire createChapterAction, reconcile or roll back.
+  // -------------------------------------------------------------------------
+  async function handleCapture(startSeconds: number) {
+    const tempId = nextTempId();
+    const title = DEFAULT_CHAPTER_TITLE;
+    setMessage(null);
+    setChapters((cs) => sortChapters([...cs, { id: tempId, startSeconds, title }]));
+    setPendingId(tempId);
+    try {
+      const res = await createChapterAction({ lessonId, startSeconds, title });
+      if (res.ok) {
+        setChapters((cs) =>
+          cs.map((c) => (c.id === tempId ? { ...c, id: res.chapterId } : c)),
+        );
+      } else {
+        setChapters((cs) => cs.filter((c) => c.id !== tempId));
+        setMessage(reasonText(res.reason));
+      }
+    } catch {
+      setChapters((cs) => cs.filter((c) => c.id !== tempId));
+      setMessage("Something went wrong. Refresh and try again.");
+    } finally {
+      clearPendingId(tempId);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Edit title — optimistic patch, rollback on refusal.
+  // -------------------------------------------------------------------------
+  function startEdit(chapter: AuthorChapter) {
+    setMessage(null);
+    setEditingId(chapter.id);
+    setEditingTitle(chapter.title);
+  }
+
+  async function submitEdit(e: React.FormEvent, id: string) {
+    e.preventDefault();
+    const title = editingTitle.trim();
+    const snapshot = chapters;
+    setMessage(null);
+    setChapters((cs) => cs.map((c) => (c.id === id ? { ...c, title } : c)));
+    setEditingId(null);
+    setPendingId(id);
+    try {
+      const res = await updateChapterTitleAction({ chapterId: id, title });
+      if (!res.ok) {
+        setChapters(snapshot);
+        setMessage(reasonText(res.reason));
+      }
+    } catch {
+      setChapters(snapshot);
+      setMessage("Something went wrong. Refresh and try again.");
+    } finally {
+      clearPendingId(id);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Move to current playhead — optimistic re-sort, rollback on collision.
+  // -------------------------------------------------------------------------
+  async function handleMove(id: string) {
+    const startSeconds = readPlayhead();
+    if (startSeconds === null) return;
+    const snapshot = chapters;
+    setMessage(null);
+    setChapters((cs) =>
+      sortChapters(cs.map((c) => (c.id === id ? { ...c, startSeconds } : c))),
+    );
+    setPendingId(id);
+    try {
+      const res = await moveChapterAction({ chapterId: id, startSeconds });
+      if (!res.ok) {
+        setChapters(snapshot);
+        setMessage(reasonText(res.reason));
+      }
+    } catch {
+      setChapters(snapshot);
+      setMessage("Something went wrong. Refresh and try again.");
+    } finally {
+      clearPendingId(id);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Jump — seek the player to the chapter start (best-effort) + highlight.
+  // -------------------------------------------------------------------------
+  function handleJump(chapter: AuthorChapter) {
+    setSelectedId(chapter.id);
+    seekTo(chapter.startSeconds);
+  }
+
+  // -------------------------------------------------------------------------
+  // Delete — optimistic removal, rollback on refusal.
+  // -------------------------------------------------------------------------
+  async function handleDelete(id: string) {
+    const snapshot = chapters;
+    setMessage(null);
+    setChapters((cs) => cs.filter((c) => c.id !== id));
+    setPendingId(id);
+    try {
+      const res = await deleteChapterAction({ chapterId: id });
+      if (!res.ok) {
+        setChapters(snapshot);
+        setMessage(reasonText(res.reason));
+      }
+    } catch {
+      setChapters(snapshot);
+      setMessage("Something went wrong. Refresh and try again.");
+    } finally {
+      clearPendingId(id);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div ref={wrapperRef}>
+        <ChapterAuthoringPlayer
+          lessonId={lessonId}
+          onCapture={(startSeconds) => void handleCapture(startSeconds)}
+          chapters={railChapters}
+        />
+      </div>
+
+      <div className="space-y-3">
+        <div className="space-y-1">
+          <h2 className="text-lg font-semibold">Chapters</h2>
+          <p className="text-sm text-muted-foreground">
+            Scrub the video, then Capture to add a marker at the playhead. Two or
+            more chapters show a segmented rail — the same one students see.
+          </p>
+        </div>
+
+        {message && (
+          <p role="alert" className="text-sm text-destructive">
+            {message}
+          </p>
+        )}
+
+        {chapters.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No chapters yet — capture one from the player above.
+          </p>
+        ) : (
+          <ul className="space-y-2" data-testid="chapter-list">
+            {chapters.map((chapter) => {
+              const isEditing = editingId === chapter.id;
+              const isPending = !!pending[chapter.id];
+              const isSelected = selectedId === chapter.id;
+              return (
+                <li
+                  key={chapter.id}
+                  data-testid="chapter-row"
+                  aria-current={isSelected ? "true" : undefined}
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                    isSelected ? "border-primary bg-primary/5" : "border-border/60"
+                  }`}
+                >
+                  {isEditing ? (
+                    <form
+                      onSubmit={(e) => void submitEdit(e, chapter.id)}
+                      className="flex min-w-0 flex-1 items-center gap-2"
+                    >
+                      <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                        {formatTime(chapter.startSeconds)}
+                      </span>
+                      <Input
+                        aria-label={`Chapter title for ${chapter.title}`}
+                        value={editingTitle}
+                        maxLength={TITLE_MAX}
+                        onChange={(e) => setEditingTitle(e.target.value)}
+                        className="min-w-0"
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={isPending || editingTitle.trim() === ""}
+                      >
+                        Save
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setEditingId(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </form>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        aria-label={`Jump to ${chapter.title}`}
+                        onClick={() => handleJump(chapter)}
+                        className="flex min-w-0 items-center gap-2 text-left"
+                      >
+                        <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                          {formatTime(chapter.startSeconds)}
+                        </span>
+                        <span className="min-w-0 break-words text-sm">
+                          {chapter.title}
+                        </span>
+                      </button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={`Move ${chapter.title} to current time`}
+                          disabled={isPending}
+                          onClick={() => void handleMove(chapter.id)}
+                        >
+                          Move here
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={`Edit title for ${chapter.title}`}
+                          disabled={isPending}
+                          onClick={() => startEdit(chapter)}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          aria-label={`Delete chapter ${chapter.title}`}
+                          disabled={isPending}
+                          onClick={() => void handleDelete(chapter.id)}
+                        >
+                          Delete
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
