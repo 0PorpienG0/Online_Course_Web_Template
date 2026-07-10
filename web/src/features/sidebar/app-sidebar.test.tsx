@@ -117,25 +117,100 @@ describe("AppSidebar", () => {
     );
   });
 
-  it("opens the mobile drawer via the hamburger button and closes it via the backdrop", () => {
+  it("opens the mobile drawer via the hamburger button and closes it via the top-bar toggle", () => {
     render(<AppSidebar isStaff={false} />);
 
-    const hamburger = screen.getByRole("button", { name: /open menu/i });
+    const topBar = screen.getByTestId("sidebar-mobile-topbar");
+    const hamburger = within(topBar).getByRole("button", { name: /open menu/i });
     expect(hamburger).toHaveAttribute("aria-expanded", "false");
 
     fireEvent.click(hamburger);
-    expect(screen.getByRole("button", { name: /close menu/i })).toHaveAttribute(
+    expect(within(topBar).getByRole("button", { name: /close menu/i })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
 
-    const backdrop = screen.getByTestId("sidebar-mobile-backdrop");
-    fireEvent.click(backdrop);
+    fireEvent.click(within(topBar).getByRole("button", { name: /close menu/i }));
 
-    expect(screen.getByRole("button", { name: /open menu/i })).toHaveAttribute(
+    expect(within(topBar).getByRole("button", { name: /open menu/i })).toHaveAttribute(
       "aria-expanded",
       "false",
     );
+  });
+
+  it("renders a top-right X close button inside the drawer panel that closes it", () => {
+    render(<AppSidebar isStaff={false} />);
+
+    fireEvent.click(screen.getByTestId("sidebar-mobile-topbar").querySelector("button")!);
+
+    const drawer = screen.getByTestId("mobile-drawer");
+    expect(drawer).toHaveAttribute("data-state", "open");
+
+    // The occlusion-proof affordance: a close button that lives INSIDE the
+    // full-viewport panel, not the top bar (which the panel paints over).
+    const inPanelClose = within(drawer).getByRole("button", { name: /close menu/i });
+    fireEvent.click(inPanelClose);
+
+    expect(drawer).toHaveAttribute("data-state", "closed");
+    expect(drawer.hasAttribute("inert")).toBe(true);
+  });
+
+  it("closing via the in-panel X pops the synthetic history entry exactly once", () => {
+    const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
+    render(<AppSidebar isStaff={false} />);
+
+    fireEvent.click(screen.getByTestId("sidebar-mobile-topbar").querySelector("button")!);
+
+    const drawer = screen.getByTestId("mobile-drawer");
+    fireEvent.click(within(drawer).getByRole("button", { name: /close menu/i }));
+
+    expect(drawer).toHaveAttribute("data-state", "closed");
+    expect(backSpy).toHaveBeenCalledTimes(1);
+
+    backSpy.mockRestore();
+  });
+
+  it("a drawer nav-item tap closes the drawer without a spurious history.back()", () => {
+    // Nav taps navigate forward with `replace` (overwriting the synthetic
+    // entry), so the cleanup must NOT also call history.back() — that would
+    // race the navigation / fire a stray back on unmount.
+    const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
+    // jsdom can't follow the <a> navigation; swallow the default so it
+    // doesn't log a "Not implemented: navigation" error.
+    const swallowNav = (e: Event) => e.preventDefault();
+    document.addEventListener("click", swallowNav, true);
+    render(<AppSidebar isStaff={false} />);
+
+    fireEvent.click(screen.getByTestId("sidebar-mobile-topbar").querySelector("button")!);
+
+    const drawer = screen.getByTestId("mobile-drawer");
+    fireEvent.click(within(drawer).getByRole("link", { name: /my courses/i }));
+
+    expect(drawer).toHaveAttribute("data-state", "closed");
+    expect(backSpy).not.toHaveBeenCalled();
+
+    document.removeEventListener("click", swallowNav, true);
+    backSpy.mockRestore();
+  });
+
+  it("no longer renders a dimming backdrop behind the mobile drawer", () => {
+    render(<AppSidebar isStaff={false} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
+
+    expect(screen.queryByTestId("sidebar-mobile-backdrop")).not.toBeInTheDocument();
+  });
+
+  it("the mobile drawer panel is a full-viewport opaque panel, not a w-60 sidebar", () => {
+    render(<AppSidebar isStaff={false} />);
+
+    const drawer = screen.getByTestId("mobile-drawer");
+    expect(drawer.className).not.toEqual(expect.stringContaining("w-60"));
+    expect(drawer.className).toEqual(expect.stringContaining("inset-0"));
+    expect(drawer.className).toEqual(
+      expect.stringMatching(/\bw-full\b|\bw-screen\b/),
+    );
+    expect(drawer.className).toEqual(expect.stringContaining("bg-background"));
   });
 
   it("renders the embedded NavAuth account affordance", () => {
@@ -257,11 +332,72 @@ describe("AppSidebar", () => {
       render(<AppSidebar isStaff={false} />);
       expect(document.body.style.overflow).not.toBe("hidden");
 
-      fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
+      const topBar = screen.getByTestId("sidebar-mobile-topbar");
+      fireEvent.click(within(topBar).getByRole("button", { name: /open menu/i }));
       expect(document.body.style.overflow).toBe("hidden");
 
-      fireEvent.click(screen.getByRole("button", { name: /close menu/i }));
+      fireEvent.click(within(topBar).getByRole("button", { name: /close menu/i }));
       expect(document.body.style.overflow).toBe("");
+    });
+
+    // Android hardware Back should close an open drawer. Implemented
+    // web-side: opening pushes a synthetic history entry; the native
+    // shell's existing Back handling calls history.back(), which fires a
+    // popstate event here that we translate into closing the drawer.
+    it("opening the drawer pushes a history entry, and a popstate event closes it", () => {
+      const pushStateSpy = vi.spyOn(window.history, "pushState");
+      render(<AppSidebar isStaff={false} />);
+
+      fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
+      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "open");
+      expect(pushStateSpy).toHaveBeenCalledTimes(1);
+
+      fireEvent(window, new PopStateEvent("popstate"));
+
+      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "closed");
+      expect(screen.getByTestId("mobile-drawer").hasAttribute("inert")).toBe(true);
+
+      pushStateSpy.mockRestore();
+    });
+
+    it("closing via Escape pops the synthetic history entry exactly once, without looping", () => {
+      const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
+      render(<AppSidebar isStaff={false} />);
+
+      fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "closed");
+      expect(backSpy).toHaveBeenCalledTimes(1);
+
+      backSpy.mockRestore();
+    });
+
+    it("closing via the top-bar toggle pops the synthetic history entry exactly once", () => {
+      const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
+      render(<AppSidebar isStaff={false} />);
+
+      const topBar = screen.getByTestId("sidebar-mobile-topbar");
+      fireEvent.click(within(topBar).getByRole("button", { name: /open menu/i }));
+      fireEvent.click(within(topBar).getByRole("button", { name: /close menu/i }));
+
+      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "closed");
+      expect(backSpy).toHaveBeenCalledTimes(1);
+
+      backSpy.mockRestore();
+    });
+
+    it("a popstate-driven close does not call history.back() again (no loop)", () => {
+      const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
+      render(<AppSidebar isStaff={false} />);
+
+      fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
+      fireEvent(window, new PopStateEvent("popstate"));
+
+      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "closed");
+      expect(backSpy).not.toHaveBeenCalled();
+
+      backSpy.mockRestore();
     });
   });
 });

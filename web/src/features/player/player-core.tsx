@@ -978,11 +978,14 @@ export function PlayerCore({
     [resetHideTimer],
   );
 
-  // Capture-phase click handler for the control-bar-wrap. Kills the single
-  // click that was the "reveal" tap — runs before any inner button's bubble
-  // onClick, so the button never fires. Clears the flag immediately so the
-  // next tap is not swallowed.
-  const handleControlBarWrapClickCapture = useCallback(
+  // Capture-phase click handler shared by control-bar-wrap AND the
+  // CenterControls wrapper. Kills the single click that was the "reveal"
+  // tap — runs before any inner button's bubble onClick (control-bar
+  // buttons, or the CenterControls centre ▶/⏸ button, which lives on a
+  // SIBLING z-15 layer so it needs its own capture guard), so the button
+  // never fires. Clears the flag immediately so the next tap is not
+  // swallowed.
+  const handleRevealSwallowClickCapture = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       if (swallowRevealClickRef.current) {
         e.stopPropagation();
@@ -1878,22 +1881,28 @@ export function PlayerCore({
           ACCUMULATES the magnitude shown in the flash (5 / 10 / 15…). While a
           burst is armed it drives onRevealSuppressChange so the container does
           not pop the control bar up between taps. Inert unless centerActive. */}
-      <CenterControls
-        active={centerActive}
-        isPlaying={state.isPlaying}
-        isTouch={isTouch}
-        scrubbing={scrubbing}
-        controlsVisible={barVisible}
-        onTogglePlay={controls.togglePlay}
-        onToggleControls={handleToggleControls}
-        onSeekBy={seekByWithFlash}
-        skipSeconds={skipSeconds}
-        onFullscreen={toggleFullscreen}
-        onSetControlsVisible={(v) => (v ? resetHideTimer() : hideControlsNow())}
-        onRevealSuppressChange={(s) => {
-          suppressEdgeRevealRef.current = s;
-        }}
-      />
+      {/* onClickCapture here mirrors control-bar-wrap's swallow guard: the
+          centre ▶/⏸ button lives on this SIBLING z-15 layer, so a reveal
+          tap that materializes a ⏸ under the finger needs its own capture
+          handler to be swallowed too (see handleRevealSwallowClickCapture). */}
+      <div onClickCapture={handleRevealSwallowClickCapture}>
+        <CenterControls
+          active={centerActive}
+          isPlaying={state.isPlaying}
+          isTouch={isTouch}
+          scrubbing={scrubbing}
+          controlsVisible={barVisible}
+          onTogglePlay={controls.togglePlay}
+          onToggleControls={handleToggleControls}
+          onSeekBy={seekByWithFlash}
+          skipSeconds={skipSeconds}
+          onFullscreen={toggleFullscreen}
+          onSetControlsVisible={(v) => (v ? resetHideTimer() : hideControlsNow())}
+          onRevealSuppressChange={(s) => {
+            suppressEdgeRevealRef.current = s;
+          }}
+        />
+      </div>
 
       {/* Seek flash — z-15, decorative, pointer-events-none. Pulsed by
           seekByWithFlash for every discrete ±5s seek (keyboard / Back-Forward
@@ -1913,7 +1922,7 @@ export function PlayerCore({
         data-testid="control-bar-wrap"
         data-visible={barVisible ? "true" : "false"}
         inert={!barVisible}
-        onClickCapture={handleControlBarWrapClickCapture}
+        onClickCapture={handleRevealSwallowClickCapture}
         className={`absolute inset-x-0 bottom-0 z-20 transition-opacity duration-300 ${
           // M4: bottom safe-area padding ONLY in pseudo-fullscreen — the
           // windowed player already sits inside an inset rounded frame, so

@@ -79,6 +79,21 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const menuToggleRef = useRef<HTMLButtonElement | null>(null);
   const savedOverflow = useRef<string>("");
+  // Android hardware Back closes the drawer purely web-side: opening pushes
+  // a synthetic history entry, and the native shell's existing Back
+  // handling calls history.back(), which fires `popstate` here. When we
+  // instead close via X/Escape while that entry is still on the stack, we
+  // pop it ourselves with a single history.back() call — guarded so the
+  // resulting popstate (which also sets mobileOpen(false)) doesn't call
+  // history.back() again and loop.
+  const poppedByUsRef = useRef(false);
+  // A nav-item tap is a *forward* navigation, not an in-place dismiss: the
+  // drawer's links use `replace`, so the client navigation overwrites the
+  // synthetic entry we pushed rather than stacking on top of it. In that
+  // case the cleanup below must NOT also call history.back() — doing so
+  // would race the navigation (bounce off the target route) and, when the
+  // tap unmounts this component entirely, fire a spurious back nav on top.
+  const navigatingRef = useRef(false);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -98,15 +113,38 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
     }
     document.addEventListener("keydown", handleKeyDown);
 
+    // Push a synthetic history entry so Android hardware Back (which the
+    // native shell maps to history.back()) closes the drawer instead of
+    // navigating away from the page underneath it.
+    window.history.pushState({ drawer: true }, "");
+    poppedByUsRef.current = false;
+    navigatingRef.current = false;
+
+    function handlePopState() {
+      poppedByUsRef.current = true;
+      setMobileOpen(false);
+    }
+    window.addEventListener("popstate", handlePopState);
+
     return () => {
       clearTimeout(focusTimer);
       document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("popstate", handlePopState);
 
       // Restore scroll lock.
       document.body.style.overflow = savedOverflow.current;
 
       // Restore focus to the hamburger/menu-toggle button.
       menuToggleRef.current?.focus();
+
+      // If we're closing by an in-place dismiss (X button or Escape), pop
+      // the synthetic entry we pushed so it doesn't linger on the history
+      // stack. Skip this when the browser already popped it (popstate) or
+      // when a nav-item tap is navigating forward with `replace` (which
+      // overwrites the synthetic entry itself) — see navigatingRef above.
+      if (!poppedByUsRef.current && !navigatingRef.current) {
+        window.history.back();
+      }
     };
   }, [mobileOpen]);
 
@@ -144,7 +182,7 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
 
   const items = isStaff ? [...NAV_ITEMS, ADMIN_ITEM] : NAV_ITEMS;
 
-  function renderNavList(railCollapsed: boolean, onNavigate?: () => void) {
+  function renderNavList(railCollapsed: boolean, onNavigate?: () => void, replace = false) {
     return (
       <nav className="flex flex-1 flex-col gap-1 p-2">
         {items.map(({ href, label, icon: Icon }) => {
@@ -153,6 +191,7 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
             <Link
               key={href}
               href={href}
+              replace={replace}
               aria-current={active ? "page" : undefined}
               aria-label={railCollapsed ? label : undefined}
               onClick={onNavigate}
@@ -202,17 +241,15 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
         <span className="text-sm font-medium text-foreground">Courses</span>
       </div>
 
-      {/* Mobile off-canvas drawer + backdrop. Always mounted (so the
-          translate/opacity transition can run); visibility is CSS-only. */}
-      <div
-        data-testid="sidebar-mobile-backdrop"
-        aria-hidden="true"
-        onClick={() => setMobileOpen(false)}
-        className={cn(
-          "fixed inset-0 z-40 bg-black/50 transition-opacity sm:hidden",
-          mobileOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
-        )}
-      />
+      {/* Mobile off-canvas drawer — full-viewport opaque panel. Always
+          mounted (so the slide transition can run); visibility is CSS-only.
+          No backdrop: the panel itself covers the whole screen (matching
+          the already-white status bar), so there's no "outside" left to dim
+          or tap. Because the panel (z-50) paints over the sticky top bar
+          (z-30), the top bar's toggle is occluded while open — so the panel
+          owns its own top-right X close button. Other close affordances: a
+          nav-item tap, Escape, or Android hardware Back (via the
+          history/popstate hooks in the effect above). */}
       <div
         ref={drawerRef}
         data-testid="mobile-drawer"
@@ -220,11 +257,31 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
         tabIndex={-1}
         inert={!mobileOpen}
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-60 flex-col border-r border-border bg-background transition-transform duration-200 outline-none sm:hidden",
+          "fixed inset-0 z-50 flex w-full flex-col bg-background transition-transform duration-200 outline-none sm:hidden",
           mobileOpen ? "translate-x-0" : "-translate-x-full",
         )}
       >
-        {renderNavList(false, () => setMobileOpen(false))}
+        <div className="flex items-center justify-end border-b border-border p-2">
+          <button
+            type="button"
+            aria-label="Close menu"
+            onClick={() => setMobileOpen(false)}
+            className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <X className="size-5" aria-hidden="true" />
+          </button>
+        </div>
+        {renderNavList(
+          false,
+          () => {
+            // Forward navigation, not an in-place dismiss — the `replace`
+            // below overwrites the synthetic history entry, so the effect
+            // cleanup must skip its history.back().
+            navigatingRef.current = true;
+            setMobileOpen(false);
+          },
+          true,
+        )}
         <div className="border-t border-border p-2">
           <NavAuth />
         </div>

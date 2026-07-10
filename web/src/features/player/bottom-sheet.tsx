@@ -34,6 +34,16 @@ export interface BottomSheetProps {
 // can play (onTransitionEnd unmounts sooner when the transition actually fires).
 const CLOSE_MS = 300;
 
+// Fires a "shell:scrim" CustomEvent on window so a native-injected shell (e.g.
+// the Android WebView wrapper) can recolor its status/nav bars to match this
+// sheet's gray scrim. Web stays Capacitor-free — this is a plain DOM event;
+// there may be no listener at all (browser tab), which is fine.
+function dispatchScrim(active: boolean) {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("shell:scrim", { detail: { active } }));
+  }
+}
+
 export function BottomSheet({ open, onClose, title, labelledBy, children }: BottomSheetProps) {
   // `mounted` keeps the portal in the DOM through the slide-OUT after `open`
   // goes false; `visible` drives the translate (true = slid up / shown). Two
@@ -90,9 +100,15 @@ export function BottomSheet({ open, onClose, title, labelledBy, children }: Bott
   }, [open, mounted]);
 
   // Scroll lock + focus management — restored synchronously when open→false.
+  // Also the on-open/on-close seam for the shell scrim signal: the cleanup
+  // below runs on close AND on unmount-while-open, which is exactly the
+  // "active:false" contract the native shell listener needs.
   useEffect(() => {
     if (typeof document === "undefined") return;
     if (!open) return;
+
+    // Tell a native-injected shell listener the scrim is now showing.
+    dispatchScrim(true);
 
     // Remember who had focus so we can restore it on close.
     savedFocus.current = document.activeElement;
@@ -106,6 +122,9 @@ export function BottomSheet({ open, onClose, title, labelledBy, children }: Bott
 
     return () => {
       clearTimeout(focusTimer);
+
+      // Tell the shell the scrim is gone (close or unmount-while-open).
+      dispatchScrim(false);
 
       // Restore scroll lock.
       document.body.style.overflow = savedOverflow.current;
