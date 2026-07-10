@@ -12,8 +12,8 @@
 // rendered at all (asserted via queryByRole returning null), consistent with
 // the `data-open` attribute on the chapter section.
 
-import { describe, it, expect } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CourseOutline } from "./course-outline";
 import type { CourseOutline as CourseOutlineData } from "@/features/player/outline-core";
@@ -78,6 +78,13 @@ const outline: CourseOutlineData = {
 };
 
 describe("CourseOutline", () => {
+  // jsdom does not implement scrollIntoView; stub it globally so mode="watch"
+  // renders (which run the follow-current scroll effect on every mount) don't
+  // throw in tests that aren't specifically asserting on scroll behavior.
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
   it("opens the first chapter and collapses the rest by default", () => {
     render(<CourseOutline outline={outline} />);
 
@@ -271,6 +278,110 @@ describe("CourseOutline", () => {
       const chapter1 = screen.getByTestId("chapter-chapter-1");
       const titleSpan = within(chapter1).getByText("Intro");
       expect(titleSpan).toHaveAttribute("title", "Intro");
+    });
+  });
+
+  // T6 — onSelectLesson: in-place lesson switching in watch mode.
+  describe("onSelectLesson (T6 — in-place switching, watch mode)", () => {
+    it("calls onSelectLesson and prevents navigation on a plain left-click", async () => {
+      const user = userEvent.setup();
+      const onSelectLesson = vi.fn();
+      render(
+        <CourseOutline
+          outline={outline}
+          mode="watch"
+          currentLessonId="lesson-1"
+          onSelectLesson={onSelectLesson}
+        />,
+      );
+
+      const row = screen.getByRole("link", { name: /In Progress Lesson/ });
+      expect(row).toHaveAttribute("href", "/watch/lesson-2");
+
+      await user.click(row);
+
+      expect(onSelectLesson).toHaveBeenCalledExactlyOnceWith("lesson-2");
+    });
+
+    it("does not call onSelectLesson on a modifier-click (meta), letting it fall through to href", () => {
+      const onSelectLesson = vi.fn();
+      render(
+        <CourseOutline
+          outline={outline}
+          mode="watch"
+          currentLessonId="lesson-1"
+          onSelectLesson={onSelectLesson}
+        />,
+      );
+
+      const row = screen.getByRole("link", { name: /In Progress Lesson/ });
+      const event = fireEvent.click(row, { metaKey: true });
+
+      expect(onSelectLesson).not.toHaveBeenCalled();
+      // fireEvent.click returns false when preventDefault() was called and
+      // the event was cancelable; true means the default (navigation) ran.
+      expect(event).toBe(true);
+      expect(row).toHaveAttribute("href", "/watch/lesson-2");
+    });
+  });
+
+  // T6 — detail mode must stay behavior-identical: no onSelectLesson prop is
+  // ever passed by course-home, so rows keep rendering as plain next/link
+  // Links and clicking must not throw.
+  describe("detail mode (T6 regression — onSelectLesson absent)", () => {
+    it("renders rows as links to /watch/{lessonId} and a click does not throw", () => {
+      render(<CourseOutline outline={outline} />);
+
+      const row = screen.getByRole("link", { name: /Completed Lesson/ });
+      expect(row).toHaveAttribute("href", "/watch/lesson-1");
+      expect(() => fireEvent.click(row)).not.toThrow();
+    });
+  });
+
+  // T6 — follow-current: accordion + scroll follow `currentLessonId` in
+  // watch mode via a render-phase re-seed (React "adjust state during
+  // render" pattern), not an effect.
+  describe("follow-current (T6 — accordion + scroll follow currentLessonId)", () => {
+    it("re-opens the chapter containing the new current lesson and collapses the old one on rerender", () => {
+      const { rerender } = render(
+        <CourseOutline outline={outline} mode="watch" currentLessonId="lesson-1" />,
+      );
+
+      expect(screen.getByTestId("chapter-chapter-1")).toHaveAttribute("data-open", "true");
+      expect(screen.getByTestId("chapter-chapter-2")).toHaveAttribute("data-open", "false");
+
+      rerender(<CourseOutline outline={outline} mode="watch" currentLessonId="lesson-4" />);
+
+      expect(screen.getByTestId("chapter-chapter-2")).toHaveAttribute("data-open", "true");
+      expect(screen.getByTestId("chapter-chapter-1")).toHaveAttribute("data-open", "false");
+      expect(screen.getByRole("link", { name: /Advanced Lesson/ })).toBeInTheDocument();
+    });
+
+    it("scrolls the current lesson row into view when currentLessonId changes", () => {
+      const { rerender } = render(
+        <CourseOutline outline={outline} mode="watch" currentLessonId="lesson-1" />,
+      );
+
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+      vi.mocked(Element.prototype.scrollIntoView).mockClear();
+
+      rerender(<CourseOutline outline={outline} mode="watch" currentLessonId="lesson-4" />);
+
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    });
+
+    it("does not re-seed the open chapter in detail mode (inert)", async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(<CourseOutline outline={outline} />);
+
+      // Manually open chapter 2 to simulate user interaction, then rerender
+      // with an (ignored, since mode="detail") currentLessonId change.
+      await user.click(screen.getByTestId("chapter-toggle-chapter-2"));
+      expect(screen.getByTestId("chapter-chapter-2")).toHaveAttribute("data-open", "true");
+
+      rerender(<CourseOutline outline={outline} currentLessonId="lesson-1" />);
+
+      expect(screen.getByTestId("chapter-chapter-2")).toHaveAttribute("data-open", "true");
     });
   });
 });

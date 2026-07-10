@@ -8,7 +8,7 @@
 // every lesson row is a plain Link to /watch/{lessonId}; access is decided
 // server-side by the gate on that route, not by this component.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, ChevronDown } from "lucide-react";
 
@@ -23,6 +23,11 @@ export interface CourseOutlineProps {
   mode?: "detail" | "watch";
   /** Highlight the current lesson (PR2/watch). Optional. */
   currentLessonId?: string | null;
+  /** T6 — when provided (watch mode), a plain left-click on a lesson row
+   * switches in-place instead of navigating. Modifier-clicks (meta/ctrl/
+   * shift/alt) and middle-click still fall through to the real `href` so a
+   * new tab opens as usual. Inert/absent in detail mode. */
+  onSelectLesson?: (lessonId: string) => void;
 }
 
 function findChapterIdForLesson(
@@ -46,10 +51,14 @@ function LessonRow({
   lesson,
   index,
   isCurrent,
+  onSelectLesson,
+  currentRowRef,
 }: {
   lesson: OutlineLesson;
   index: number;
   isCurrent: boolean;
+  onSelectLesson?: (lessonId: string) => void;
+  currentRowRef?: React.RefObject<HTMLAnchorElement | null>;
 }) {
   const duration = formatLessonDuration(lesson.durationSeconds);
   const label = actionLabel(lesson);
@@ -59,15 +68,16 @@ function LessonRow({
   // suppress the Start/Resume/Rewatch CTA in favor of a muted "not ready" hint.
   const notReady = !lesson.hasVideo;
 
-  return (
-    <Link
-      href={`/watch/${lesson.id}`}
-      aria-current={isCurrent ? "page" : undefined}
-      className={cn(
-        "flex items-center justify-between gap-4 border-l-2 border-transparent p-4 transition-colors hover:bg-muted",
-        isCurrent && "border-primary bg-primary/10",
-      )}
-    >
+  const href = `/watch/${lesson.id}`;
+  const className = cn(
+    "flex items-center justify-between gap-4 border-l-2 border-transparent p-4 transition-colors hover:bg-muted",
+    isCurrent && "border-primary bg-primary/10",
+  );
+  const ariaCurrent = isCurrent ? ("page" as const) : undefined;
+  const rowRef = isCurrent ? currentRowRef : undefined;
+
+  const content = (
+    <>
       <div className="flex min-w-0 items-center gap-3">
         <span
           aria-hidden
@@ -112,6 +122,34 @@ function LessonRow({
           </span>
         )}
       </div>
+    </>
+  );
+
+  if (onSelectLesson) {
+    // T6 — watch mode: keep the real href (so modifier-click / middle-click
+    // still open a fresh tab) but intercept a plain left-click to switch the
+    // lesson in-place instead of doing a full navigation.
+    return (
+      <a
+        ref={rowRef}
+        href={href}
+        aria-current={ariaCurrent}
+        className={className}
+        onClick={(e) => {
+          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+            e.preventDefault();
+            onSelectLesson(lesson.id);
+          }
+        }}
+      >
+        {content}
+      </a>
+    );
+  }
+
+  return (
+    <Link ref={rowRef} href={href} aria-current={ariaCurrent} className={className}>
+      {content}
     </Link>
   );
 }
@@ -120,6 +158,7 @@ export function CourseOutline({
   outline,
   mode = "detail",
   currentLessonId = null,
+  onSelectLesson,
 }: CourseOutlineProps): React.JSX.Element {
   const initialOpenChapterId =
     (mode === "watch" && findChapterIdForLesson(outline, currentLessonId)) ||
@@ -127,6 +166,31 @@ export function CourseOutline({
     null;
 
   const [openChapterId, setOpenChapterId] = useState<string | null>(initialOpenChapterId);
+
+  // T6 — follow-current: re-seed the open chapter when `currentLessonId`
+  // changes to a lesson living in a different chapter. This is the React
+  // "adjust state during render in response to a prop change" pattern (see
+  // https://react.dev/reference/react/useState#storing-information-from-previous-renders) —
+  // deliberately not an effect, so the new chapter is open on the very same
+  // render that shows the new current lesson (no flash of the old chapter).
+  const [prevCurrentLessonId, setPrevCurrentLessonId] = useState<string | null>(currentLessonId);
+  if (mode === "watch" && currentLessonId !== prevCurrentLessonId) {
+    setPrevCurrentLessonId(currentLessonId);
+    const chapterId = findChapterIdForLesson(outline, currentLessonId);
+    if (chapterId) {
+      setOpenChapterId(chapterId);
+    }
+  }
+
+  // T6 — follow-current: scroll the current lesson row into view whenever it
+  // changes (e.g. via in-place selection or next-lesson auto-advance).
+  const currentRowRef = useRef<HTMLAnchorElement | null>(null);
+  useEffect(() => {
+    if (mode === "watch" && currentRowRef.current) {
+      currentRowRef.current.scrollIntoView({ block: "nearest" });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentLessonId]);
 
   return (
     <div className="divide-y divide-border rounded-xl border border-border">
@@ -183,6 +247,8 @@ export function CourseOutline({
                     lesson={lesson}
                     index={index}
                     isCurrent={mode === "watch" && lesson.id === currentLessonId}
+                    onSelectLesson={onSelectLesson}
+                    currentRowRef={currentRowRef}
                   />
                 ))}
               </div>
