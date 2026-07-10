@@ -62,6 +62,36 @@ import com.getcapacitor.BridgeWebViewClient
  */
 class MainActivity : BridgeActivity() {
 
+    companion object {
+        /**
+         * Injected into the baked-origin top frame (origin-gated, alongside the
+         * attest shim). Listens for the standard `fullscreenchange` DOM event --
+         * which fires reliably even when a cross-origin iframe's fullscreen exit
+         * fails to propagate onHideCustomView natively -- and forwards the
+         * authoritative fullscreen state to [ShellUiPlugin]. Idempotent via the
+         * `__shellFullscreenBridge` guard (SPA re-injection is harmless).
+         * Fail-safe: any error is swallowed so it can never break the page.
+         */
+        private const val FULLSCREEN_BRIDGE_JS = """
+(function () {
+  var w = window;
+  if (w.__shellFullscreenBridge) return;
+  w.__shellFullscreenBridge = true;
+  function notify() {
+    var active = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    try {
+      var p = w.Capacitor && w.Capacitor.Plugins && w.Capacitor.Plugins.ShellUi;
+      if (p && typeof p.setVideoFullscreen === 'function') {
+        p.setVideoFullscreen({ active: active });
+      }
+    } catch (e) {}
+  }
+  document.addEventListener('fullscreenchange', notify, true);
+  document.addEventListener('webkitfullscreenchange', notify, true);
+})();
+"""
+    }
+
     /** Cached contents of assets/shim.js. Loaded lazily; empty on failure. */
     private var cachedShimJs: String? = null
 
@@ -76,6 +106,7 @@ class MainActivity : BridgeActivity() {
         // Capacitor 6 requires plugins to be registered before super.onCreate,
         // otherwise the bridge will not pick them up.
         registerPlugin(AttestPlugin::class.java)
+        registerPlugin(ShellUiPlugin::class.java)
 
         super.onCreate(savedInstanceState)
 
@@ -148,6 +179,11 @@ class MainActivity : BridgeActivity() {
                     if (js.isNotEmpty()) {
                         view.evaluateJavascript(js, null)
                     }
+                    // Fullscreen exit bridge: the reliable exit signal for
+                    // players whose cross-origin iframe swallows onHideCustomView
+                    // (see ShellUiPlugin). Same origin gate as the shim -- only
+                    // the baked S8 origin ever gets the ShellUi bridge call.
+                    view.evaluateJavascript(FULLSCREEN_BRIDGE_JS, null)
                 }
             }
         }
@@ -224,6 +260,28 @@ class MainActivity : BridgeActivity() {
         if (FullscreenPolicy.shouldReassertPortrait(isVideoFullscreen, isLandscape)) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
+    }
+
+    /**
+     * Web-authoritative fullscreen signal, forwarded from the page's
+     * `fullscreenchange` event by [ShellUiPlugin]. This is the ONLY reliable
+     * exit trigger for players whose cross-origin iframe exits HTML5 fullscreen
+     * without ever firing the WebView's onHideCustomView (proven via the
+     * ShellFS logcat trace: the on-screen exit button produced no native
+     * callback at all, leaving the activity stuck in sensor-landscape).
+     *
+     * Idempotent: re-applies the matching window state only on an actual
+     * change, so it coexists with the native onShowCustomView enter path (both
+     * converge on the same [FullscreenPolicy] state; whichever fires first
+     * wins and the other no-ops). Always invoked on the UI thread.
+     */
+    fun onWebFullscreenChange(active: Boolean) {
+        if (active == isVideoFullscreen) return
+        isVideoFullscreen = active
+        applyWindowState(
+            if (active) FullscreenPolicy.onShowCustomView()
+            else FullscreenPolicy.onHideCustomView()
+        )
     }
 
     /**
