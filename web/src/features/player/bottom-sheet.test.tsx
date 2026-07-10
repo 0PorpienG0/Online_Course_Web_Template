@@ -16,6 +16,8 @@
 //   BS7 — body scroll lock: overflow hidden while open, restored on close.
 //   BS8 — focus returns to trigger element on close.
 //   BS9 — exit animation: card stays mounted after open=false, unmounts on transitionend.
+//   BS12 — shell scrim signal: dispatches "shell:scrim" CustomEvent on window
+//          (active:true on open, active:false on close/unmount).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
@@ -324,5 +326,90 @@ describe("BottomSheet — Tab focus trap (BS11)", () => {
     await user.tab({ shift: true });
 
     expect(document.activeElement).toBe(last);
+  });
+});
+
+// ===========================================================================
+// BS12 — shell scrim signal: "shell:scrim" CustomEvent on window
+//
+// The native Android shell recolors the status/nav bars to match the sheet's
+// gray scrim by listening for this event on window. The web app stays
+// Capacitor-free — it just dispatches a plain DOM CustomEvent.
+// ===========================================================================
+
+describe("BottomSheet — shell scrim signal (BS12)", () => {
+  it("dispatches shell:scrim with active:true when rendered open", () => {
+    const events: boolean[] = [];
+    const handler = (e: Event) => events.push((e as CustomEvent).detail.active);
+    window.addEventListener("shell:scrim", handler);
+
+    render(
+      <BottomSheet open={true} onClose={vi.fn()} title="Sheet">
+        <p>content</p>
+      </BottomSheet>,
+    );
+
+    expect(events).toContain(true);
+
+    window.removeEventListener("shell:scrim", handler);
+  });
+
+  it("dispatches shell:scrim with active:false when rerendered to closed", () => {
+    const events: boolean[] = [];
+    const handler = (e: Event) => events.push((e as CustomEvent).detail.active);
+
+    const { rerender } = render(
+      <BottomSheet open={true} onClose={vi.fn()} title="Sheet">
+        <p>content</p>
+      </BottomSheet>,
+    );
+
+    // Start listening only after the initial open, so we isolate the close signal.
+    window.addEventListener("shell:scrim", handler);
+
+    rerender(
+      <BottomSheet open={false} onClose={vi.fn()} title="Sheet">
+        <p>content</p>
+      </BottomSheet>,
+    );
+
+    expect(events).toContain(false);
+
+    window.removeEventListener("shell:scrim", handler);
+  });
+
+  it("dispatches shell:scrim with active:false when unmounted while open", () => {
+    const events: boolean[] = [];
+    const handler = (e: Event) => events.push((e as CustomEvent).detail.active);
+
+    const { unmount } = render(
+      <BottomSheet open={true} onClose={vi.fn()} title="Sheet">
+        <p>content</p>
+      </BottomSheet>,
+    );
+
+    window.addEventListener("shell:scrim", handler);
+
+    unmount();
+
+    expect(events).toContain(false);
+
+    window.removeEventListener("shell:scrim", handler);
+  });
+
+  it("does NOT dispatch a truthy shell:scrim event when initially rendered closed", () => {
+    const events: boolean[] = [];
+    const handler = (e: Event) => events.push((e as CustomEvent).detail.active);
+    window.addEventListener("shell:scrim", handler);
+
+    render(
+      <BottomSheet open={false} onClose={vi.fn()}>
+        <p>Hidden content</p>
+      </BottomSheet>,
+    );
+
+    expect(events).not.toContain(true);
+
+    window.removeEventListener("shell:scrim", handler);
   });
 });

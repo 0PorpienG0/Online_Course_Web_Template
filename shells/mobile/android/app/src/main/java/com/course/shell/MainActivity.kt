@@ -90,6 +90,33 @@ class MainActivity : BridgeActivity() {
   document.addEventListener('webkitfullscreenchange', notify, true);
 })();
 """
+
+        /**
+         * Issue 2c — injected into the baked-origin top frame (same
+         * origin gate as [FULLSCREEN_BRIDGE_JS]). Listens for the web app's
+         * `shell:scrim` CustomEvent -- dispatched on `window` when a bottom
+         * sheet opens/closes -- and forwards `detail.active` to
+         * [ShellUiPlugin.setStatusBarScrim], which recolors the status/nav
+         * bars via [setStatusBarScrim]. Idempotent via the
+         * `__shellScrimBridge` guard (SPA re-injection is harmless).
+         * Fail-safe: any error is swallowed so it can never break the page.
+         */
+        private const val SCRIM_BRIDGE_JS = """
+(function () {
+  var w = window;
+  if (w.__shellScrimBridge) return;
+  w.__shellScrimBridge = true;
+  w.addEventListener('shell:scrim', function (e) {
+    try {
+      var active = e && e.detail && e.detail.active;
+      var p = w.Capacitor && w.Capacitor.Plugins && w.Capacitor.Plugins.ShellUi;
+      if (p && typeof p.setStatusBarScrim === 'function') {
+        p.setStatusBarScrim({ active: !!active });
+      }
+    } catch (e2) {}
+  });
+})();
+"""
     }
 
     /** Cached contents of assets/shim.js. Loaded lazily; empty on failure. */
@@ -184,6 +211,10 @@ class MainActivity : BridgeActivity() {
                     // (see ShellUiPlugin). Same origin gate as the shim -- only
                     // the baked S8 origin ever gets the ShellUi bridge call.
                     view.evaluateJavascript(FULLSCREEN_BRIDGE_JS, null)
+                    // Issue 2c: bottom-sheet scrim bridge -- forwards the web
+                    // app's `shell:scrim` CustomEvent to setStatusBarScrim.
+                    // Same origin gate as the shim and the fullscreen bridge.
+                    view.evaluateJavascript(SCRIM_BRIDGE_JS, null)
                 }
             }
         }
@@ -282,6 +313,38 @@ class MainActivity : BridgeActivity() {
             if (active) FullscreenPolicy.onShowCustomView()
             else FullscreenPolicy.onHideCustomView()
         )
+    }
+
+    /**
+     * Issue 2c — web-authoritative bottom-sheet scrim signal, forwarded from
+     * the page's `shell:scrim` CustomEvent by [ShellUiPlugin]. Recolors the
+     * status bar and navigation bar to gray (`#B3B3B3`) while [active], and
+     * reverts both to white on close, mirroring the Fix 4 windowed baseline
+     * in `onCreate` -- colors are always set explicitly rather than assumed,
+     * so this is robust regardless of prior state. Icons stay DARK in both
+     * states (`isAppearanceLightStatusBars` / `isAppearanceLightNavigationBars`
+     * stay `true`), since the app is light-only and gray is light enough for
+     * dark icons to remain legible.
+     *
+     * Bottom sheets are only reachable from non-fullscreen windowed touch, so
+     * this never runs concurrently with [applyWindowState]'s fullscreen
+     * immersive path in practice; it only ever touches `statusBarColor` /
+     * `navigationBarColor` / bar-appearance, never orientation or bar
+     * visibility, so even a theoretical overlap can't fight the fullscreen
+     * state machine.
+     *
+     * Already invoked on the UI thread by [ShellUiPlugin.setStatusBarScrim]
+     * (via `host.runOnUiThread`), matching how [onWebFullscreenChange] is
+     * threaded -- no double-wrap here.
+     */
+    fun setStatusBarScrim(active: Boolean) {
+        val color = if (active) Color.parseColor("#B3B3B3") else Color.WHITE
+        window.statusBarColor = color
+        window.navigationBarColor = color
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
     }
 
     /**

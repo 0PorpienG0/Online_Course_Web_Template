@@ -28,6 +28,7 @@ import {
   act,
   waitFor,
   fireEvent,
+  within,
 } from "@testing-library/react";
 import React from "react";
 
@@ -1538,6 +1539,126 @@ describe("CoursePlayer — touch reveal tap is swallowed (CP19)", () => {
 
     // Wide touch → popover (role="menu"). Swallow must NOT apply here.
     expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+});
+
+// ===========================================================================
+// CP22 — Bug: reveal tap that materializes the center ⏸ under the finger
+// must be swallowed too, not just control-bar-wrap buttons.
+//
+// CenterControls lives on its own z-15 layer, a SIBLING of control-bar-wrap
+// (z-20) — so the swallowRevealClickRef guard that CP19 verified for the
+// control bar did not cover a reveal-tap that lands on the center button.
+// Root cause: the click-capture guard was wired only onto control-bar-wrap.
+// The fix reuses the same guard on the CenterControls layer.
+//
+// RED state before impl: test 1 fails because today the trailing synthetic
+// click on the center Pause button is NOT swallowed → video.pause() fires.
+// Test 2 (control) should already be green (bar visible → click goes through).
+// ===========================================================================
+
+describe("CoursePlayer — touch reveal tap on the center button is swallowed (CP22)", () => {
+  it("reveal tap that materializes the center Pause button does not toggle play", async () => {
+    // Wide touch: coarse pointer so the touch center-pause-button model applies.
+    setupMatchMediaMatching((q) => q.includes("pointer: coarse"));
+
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    const pauseSpy = vi.spyOn(video, "pause");
+    const frame = video.parentElement as HTMLElement;
+
+    // jsdom's HTMLMediaElement never actually flips `.paused` on play()/a
+    // dispatched "play" event — togglePlay() branches on the real DOM
+    // property, so stub it directly to model an actually-playing video.
+    // The "play" event still drives the React isPlaying mirror (aria-label /
+    // showPauseButton) via the onPlay listener.
+    Object.defineProperty(video, "paused", {
+      value: false,
+      writable: true,
+      configurable: true,
+    });
+
+    // Start playing so the center ⏸ button is eligible to render once the bar
+    // is visible (showPauseButton = isTouch && isPlaying && controlsVisible).
+    await act(async () => {
+      video.dispatchEvent(new Event("play"));
+    });
+
+    // Force bar hidden via mouse-leave (mirrors CP19).
+    await act(async () => {
+      fireEvent.pointerLeave(frame, { pointerType: "mouse" });
+    });
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "false",
+    );
+
+    // Touch reveal tap on the frame: arms the swallow ref + reveals the bar
+    // (which also materializes the center Pause button under the finger).
+    await act(async () => {
+      fireEvent.pointerDown(frame, { pointerType: "touch" });
+    });
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "true",
+    );
+
+    // The trailing synthetic click on the now-visible center Pause button
+    // must be swallowed — it was part of the reveal gesture, not a deliberate
+    // tap on the button. Scoped to the center-controls layer: the control bar
+    // renders its own "Pause" button too, and both are visible right now.
+    const centerLayer = screen.getByTestId("center-controls");
+    await act(async () => {
+      fireEvent.click(
+        within(centerLayer).getByRole("button", { name: "Pause" }),
+      );
+    });
+
+    expect(pauseSpy).not.toHaveBeenCalled();
+  });
+
+  it("control — a click on the center button when the bar is already visible DOES toggle play", async () => {
+    setupMatchMediaMatching((q) => q.includes("pointer: coarse"));
+
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    const pauseSpy = vi.spyOn(video, "pause");
+
+    // See the sibling test above: stub `.paused` directly since jsdom never
+    // flips it from the dispatched "play" event.
+    Object.defineProperty(video, "paused", {
+      value: false,
+      writable: true,
+      configurable: true,
+    });
+
+    await act(async () => {
+      video.dispatchEvent(new Event("play"));
+    });
+
+    // Bar is visible already (no pointerLeave/hide) — this is a deliberate
+    // tap on a steady-state button, not a reveal gesture. Must NOT be swallowed.
+    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
+      "data-visible",
+      "true",
+    );
+
+    const centerLayer = screen.getByTestId("center-controls");
+    await act(async () => {
+      fireEvent.click(
+        within(centerLayer).getByRole("button", { name: "Pause" }),
+      );
+    });
+
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
   });
 });
 

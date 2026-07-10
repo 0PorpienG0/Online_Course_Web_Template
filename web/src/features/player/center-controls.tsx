@@ -504,6 +504,14 @@ export function CenterControls({
             type="button"
             aria-label={showPlayButton ? "Play" : "Pause"}
             onClick={handleButtonClick}
+            // Stop pointerdown/pointerup bubbling to the outer layer's own
+            // handlers (handlePointerDown/handlePointerUp above) — otherwise a
+            // touch tap on this button also resolves as a centre-zone tap on
+            // the surrounding div, which (on pointerup, bar visible) hides the
+            // chrome via onToggleControls. The button is a real control: it
+            // must toggle play/pause ONLY, never the chrome.
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
             // Stop key events bubbling to the container handler so Space/Enter
             // activate the button once instead of toggling twice.
             onKeyDown={(e) => e.stopPropagation()}

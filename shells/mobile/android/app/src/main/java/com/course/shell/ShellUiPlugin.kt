@@ -40,4 +40,22 @@ class ShellUiPlugin : Plugin() {
         }
         call.resolve()
     }
+
+    /**
+     * Bridges the web layer's bottom-sheet "scrim" signal (Issue 2c) to the
+     * native shell: recolors the status bar and navigation bar to gray while
+     * a sheet is open, and reverts to white on close, via the injected
+     * `shell:scrim` DOM listener (MainActivity.SCRIM_BRIDGE_JS). Same
+     * async-plugin-bridge shape as [setVideoFullscreen]. Fail-safe: never
+     * rejects. A missing or non-[MainActivity] host simply resolves without
+     * effect.
+     */
+    @PluginMethod
+    fun setStatusBarScrim(call: PluginCall) {
+        val active = call.getBoolean("active", false) ?: false
+        (activity as? MainActivity)?.let { host ->
+            host.runOnUiThread { host.setStatusBarScrim(active) }
+        }
+        call.resolve()
+    }
 }

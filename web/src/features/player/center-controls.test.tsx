@@ -169,6 +169,71 @@ describe("CenterControls — persistent button (CC2)", () => {
 });
 
 // ===========================================================================
+// CC8 — Bug: a touch tap DIRECTLY on the center ▶/⏸ button must toggle
+// play/pause ONLY — it must not also bubble to the outer layer's own
+// pointerdown/pointerup handlers, which (on pointerup, center zone, bar
+// visible) call onToggleControls() and hide the chrome out from under the
+// button. Root cause: the button only stopped `click` propagation, not
+// `pointerdown`/`pointerup`, so on touch those events bubbled to the
+// surrounding div before the synthetic click ever fired.
+// ===========================================================================
+describe("CenterControls — touch tap on the center button toggles play only (CC8)", () => {
+  it("touch tap directly on the center Pause button toggles play only, never the chrome", () => {
+    const onTogglePlay = vi.fn();
+    const onToggleControls = vi.fn();
+    const onSetControlsVisible = vi.fn();
+    render(
+      <CenterControls
+        {...makeProps({
+          onTogglePlay,
+          onToggleControls,
+          onSetControlsVisible,
+          isPlaying: true,
+          isTouch: true,
+          controlsVisible: true,
+        })}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Pause" });
+
+    fireEvent.pointerDown(button, { pointerType: "touch", clientX: 0, clientY: 0 });
+    fireEvent.pointerUp(button, { pointerType: "touch", clientX: 0, clientY: 0 });
+    fireEvent.click(button);
+
+    expect(onTogglePlay).toHaveBeenCalledTimes(1);
+    expect(onToggleControls).not.toHaveBeenCalled();
+    expect(onSetControlsVisible).not.toHaveBeenCalled();
+  });
+
+  it("touch tap directly on the center Play button toggles play only, never the chrome", () => {
+    const onTogglePlay = vi.fn();
+    const onToggleControls = vi.fn();
+    const onSetControlsVisible = vi.fn();
+    render(
+      <CenterControls
+        {...makeProps({
+          onTogglePlay,
+          onToggleControls,
+          onSetControlsVisible,
+          isPlaying: false,
+          isTouch: true,
+          controlsVisible: true,
+        })}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Play" });
+
+    fireEvent.pointerDown(button, { pointerType: "touch", clientX: 0, clientY: 0 });
+    fireEvent.pointerUp(button, { pointerType: "touch", clientX: 0, clientY: 0 });
+    fireEvent.click(button);
+
+    expect(onTogglePlay).toHaveBeenCalledTimes(1);
+    expect(onToggleControls).not.toHaveBeenCalled();
+    expect(onSetControlsVisible).not.toHaveBeenCalled();
+  });
+});
+
+// ===========================================================================
 // CC7 — scrubbing suppresses the center play button
 //
 // While a scrub gesture is active the video pauses (pause-on-scrub), which
