@@ -286,3 +286,52 @@ describe("ChapterAuthoringPanel — WYSIWYG rail", () => {
     expect(lastRailCount).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe("ChapterAuthoringPanel — concurrent rollback isolation", () => {
+  it("rolling back a failed move does not clobber a concurrent successful edit on another row", async () => {
+    // ch-1 move is slow and will FAIL; ch-2 title edit succeeds meanwhile.
+    let resolveMove!: (v: { ok: false; reason: string }) => void;
+    mockMove.mockReturnValue(
+      new Promise((r) => {
+        resolveMove = r;
+      }) as ReturnType<typeof moveChapterAction>,
+    );
+    mockUpdate.mockResolvedValue({ ok: true });
+
+    render(
+      <ChapterAuthoringPanel
+        lessonId={LESSON_ID}
+        durationSeconds={100}
+        initialChapters={twoChapters()}
+      />,
+    );
+
+    // Start the slow move on ch-1 ("Intro") to the current playhead.
+    setPlayhead(50);
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /move intro to current time/i }),
+      );
+    });
+
+    // Concurrently rename ch-2 ("Middle" -> "Middle v2") and save (resolves ok).
+    fireEvent.click(screen.getByRole("button", { name: /edit title for middle/i }));
+    fireEvent.change(screen.getByLabelText(/chapter title for middle/i), {
+      target: { value: "Middle v2" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+    expect(screen.getByText("Middle v2")).toBeInTheDocument();
+
+    // Now the move fails -> item-local rollback of ch-1 only.
+    await act(async () => {
+      resolveMove({ ok: false, reason: "duplicate_second" });
+    });
+
+    // The concurrent edit survives; ch-1 is restored (not lost).
+    expect(screen.getByText("Middle v2")).toBeInTheDocument();
+    expect(screen.queryByText("Middle")).not.toBeInTheDocument();
+    expect(screen.getByText("Intro")).toBeInTheDocument();
+  });
+});

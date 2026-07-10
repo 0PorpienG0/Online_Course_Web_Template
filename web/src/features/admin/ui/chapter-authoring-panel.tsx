@@ -28,6 +28,7 @@ import {
   deleteChapterAction,
 } from "@/features/admin/chapters";
 import { dbChaptersToProps, normalizeChapters } from "@/features/player/chapters";
+import { formatTime } from "@/features/player/format-time";
 import { ChapterAuthoringPlayer } from "./chapter-authoring-player";
 
 // ---------------------------------------------------------------------------
@@ -85,13 +86,6 @@ function nextTempId(): string {
 
 function sortChapters(chapters: AuthorChapter[]): AuthorChapter[] {
   return [...chapters].sort((a, b) => a.startSeconds - b.startSeconds);
-}
-
-function formatTime(totalSeconds: number): string {
-  const s = Math.max(0, Math.floor(totalSeconds));
-  const m = Math.floor(s / 60);
-  const sec = s % 60;
-  return `${m}:${String(sec).padStart(2, "0")}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -193,19 +187,27 @@ export function ChapterAuthoringPanel({
   async function submitEdit(e: React.FormEvent, id: string) {
     e.preventDefault();
     const title = editingTitle.trim();
-    const snapshot = chapters;
+    // Rollback is item-local (restore just this chapter's prior title) so a
+    // concurrent optimistic edit on another row is never clobbered.
+    const prevTitle = chapters.find((c) => c.id === id)?.title;
     setMessage(null);
     setChapters((cs) => cs.map((c) => (c.id === id ? { ...c, title } : c)));
     setEditingId(null);
     setPendingId(id);
+    const rollback = () =>
+      setChapters((cs) =>
+        prevTitle === undefined
+          ? cs
+          : cs.map((c) => (c.id === id ? { ...c, title: prevTitle } : c)),
+      );
     try {
       const res = await updateChapterTitleAction({ chapterId: id, title });
       if (!res.ok) {
-        setChapters(snapshot);
+        rollback();
         setMessage(reasonText(res.reason));
       }
     } catch {
-      setChapters(snapshot);
+      rollback();
       setMessage("Something went wrong. Refresh and try again.");
     } finally {
       clearPendingId(id);
@@ -218,20 +220,30 @@ export function ChapterAuthoringPanel({
   async function handleMove(id: string) {
     const startSeconds = readPlayhead();
     if (startSeconds === null) return;
-    const snapshot = chapters;
+    // Item-local rollback (restore just this chapter's prior startSeconds +
+    // re-sort) so a concurrent optimistic change on another row survives.
+    const prevStart = chapters.find((c) => c.id === id)?.startSeconds;
     setMessage(null);
     setChapters((cs) =>
       sortChapters(cs.map((c) => (c.id === id ? { ...c, startSeconds } : c))),
     );
     setPendingId(id);
+    const rollback = () =>
+      setChapters((cs) =>
+        prevStart === undefined
+          ? cs
+          : sortChapters(
+              cs.map((c) => (c.id === id ? { ...c, startSeconds: prevStart } : c)),
+            ),
+      );
     try {
       const res = await moveChapterAction({ chapterId: id, startSeconds });
       if (!res.ok) {
-        setChapters(snapshot);
+        rollback();
         setMessage(reasonText(res.reason));
       }
     } catch {
-      setChapters(snapshot);
+      rollback();
       setMessage("Something went wrong. Refresh and try again.");
     } finally {
       clearPendingId(id);
@@ -250,18 +262,26 @@ export function ChapterAuthoringPanel({
   // Delete — optimistic removal, rollback on refusal.
   // -------------------------------------------------------------------------
   async function handleDelete(id: string) {
-    const snapshot = chapters;
+    // Item-local rollback (re-insert just this chapter, sorted) so a concurrent
+    // optimistic change on another row is not reverted by the restore.
+    const removed = chapters.find((c) => c.id === id);
     setMessage(null);
     setChapters((cs) => cs.filter((c) => c.id !== id));
     setPendingId(id);
+    const rollback = () =>
+      setChapters((cs) =>
+        removed === undefined || cs.some((c) => c.id === id)
+          ? cs
+          : sortChapters([...cs, removed]),
+      );
     try {
       const res = await deleteChapterAction({ chapterId: id });
       if (!res.ok) {
-        setChapters(snapshot);
+        rollback();
         setMessage(reasonText(res.reason));
       }
     } catch {
-      setChapters(snapshot);
+      rollback();
       setMessage("Something went wrong. Refresh and try again.");
     } finally {
       clearPendingId(id);

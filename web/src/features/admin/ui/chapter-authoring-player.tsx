@@ -140,10 +140,6 @@ export function ChapterAuthoringPlayer({
   // TokenRef ({ current: TokenValue | null }).
   const tokenRef = useRef<TokenValue | null>(null);
 
-  // Exactly one outstanding re-mint timer at a time (see the mount effect).
-  // Held in a ref only so nothing else is tempted to schedule a second one.
-  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   const [ready, setReady] = useState(false);
   const [failReason, setFailReason] = useState<MintFailReason | null>(null);
 
@@ -168,9 +164,11 @@ export function ChapterAuthoringPlayer({
   // ---------------------------------------------------------------------------
   const handleCapture = useCallback(() => {
     const video = videoRef.current;
-    if (!video) return;
+    // Guard on canPlay so an early click (before HLS attaches, currentTime 0)
+    // can't create a spurious marker at second 0. The button is also disabled.
+    if (!video || !canPlay) return;
     onCapture?.(Math.floor(video.currentTime));
-  }, [onCapture]);
+  }, [onCapture, canPlay]);
 
   // ---------------------------------------------------------------------------
   // Mount effect: mint bootstrap + HLS attach + single re-mint timer.
@@ -232,7 +230,6 @@ export function ChapterAuthoringPlayer({
         timerId = null;
         void refresh();
       }, delay);
-      refreshTimerRef.current = timerId;
     }
 
     // Re-mint on the timer: fetch a fresh token, swap it into the shared ref so
@@ -285,7 +282,6 @@ export function ChapterAuthoringPlayer({
         clearTimeout(timerId);
         timerId = null;
       }
-      refreshTimerRef.current = null;
       if (hls) hls.destroy();
     };
     // lessonId is the only external input; the player is expected to be
@@ -325,6 +321,7 @@ export function ChapterAuthoringPlayer({
         <button
           type="button"
           onClick={handleCapture}
+          disabled={!canPlay}
           className="rounded bg-white/90 px-3 py-1.5 text-sm font-semibold text-black shadow transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
         >
           Capture chapter
