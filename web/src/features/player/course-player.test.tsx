@@ -2592,3 +2592,406 @@ describe("CoursePlayer — safe-area insets (M4)", () => {
     );
   });
 });
+
+// ===========================================================================
+// T1 — frame/core split pins
+//
+// CoursePlayer is split into a stable outer FRAME (owns the fullscreen
+// element + useFullscreen) and a keyed inner CORE (per-lesson state, remounts
+// on key={lessonId}). These two tests pin the split's structural intent:
+// the fullscreen-class-bearing frame element is a stable ancestor of the
+// video, and the player still renders its core chrome (video + control bar)
+// after the split. The heavier fullscreen-survives-remount regression tests
+// belong to a later task (T7) — kept minimal here.
+// ===========================================================================
+
+describe("CoursePlayer — frame/core split (T1)", () => {
+  it("the video's grandparent (the fullscreen FRAME) wraps the core and carries the windowed sizing class", async () => {
+    await renderAndWaitForBootstrap();
+    await act(async () => {
+      _latestStatusCallback?.("ok");
+    });
+
+    const video = document.querySelector("video");
+    expect(video).not.toBeNull();
+
+    // video's direct parent is the keyed CORE's own root (it already contains
+    // both the video and the control bar). The FRAME — the stable element
+    // useFullscreen() actually fullscreens — is one level further up.
+    const coreRoot = video!.parentElement as HTMLElement;
+    const frame = coreRoot.parentElement as HTMLElement;
+    expect(frame).not.toBeNull();
+    expect(frame).not.toBe(coreRoot);
+    expect(frame.contains(coreRoot)).toBe(true);
+    expect(frame.contains(screen.getByTestId("control-bar-wrap"))).toBe(true);
+    // Windowed (not fullscreen) sizing class lives on the frame.
+    expect(frame.className).toContain("aspect-video");
+  });
+
+  it("the FRAME element identity survives a lessonId change while the CORE underneath it remounts", async () => {
+    const { rerender } = render(<CoursePlayer {...VALID_PROPS} />);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Enter fullscreen" })).toBeInTheDocument();
+    });
+
+    const video = document.querySelector("video");
+    expect(video).not.toBeNull();
+    const coreRoot = video!.parentElement as HTMLElement;
+    const frame = coreRoot.parentElement as HTMLElement;
+    expect(frame).not.toBeNull();
+
+    rerender(<CoursePlayer {...VALID_PROPS} lessonId="lesson-2" />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Enter fullscreen" })).toBeInTheDocument();
+    });
+
+    const newVideo = document.querySelector("video");
+    expect(newVideo).not.toBeNull();
+    const newCoreRoot = newVideo!.parentElement as HTMLElement;
+    const newFrame = newCoreRoot.parentElement as HTMLElement;
+    expect(newFrame).not.toBeNull();
+
+    // The FRAME element itself (identity, not just class) is unchanged across
+    // the lessonId swap — only the keyed CORE underneath it remounted (a
+    // fresh root element, distinct from the pre-swap one).
+    expect(newFrame).toBe(frame);
+    expect(newCoreRoot).not.toBe(coreRoot);
+  });
+});
+
+// ===========================================================================
+// T7 — 5 mandatory regressions for the in-place lesson-switch refactor.
+//
+// T1 (above) pins the STRUCTURAL split (frame identity survives, core
+// remounts). These five pin the five load-bearing BEHAVIORAL guarantees the
+// split + WatchShell (T2) exist to deliver: native fullscreen survives a
+// swap, pseudo-fullscreen survives a swap, the outgoing lesson's position is
+// committed before the swap completes, the outgoing core's protection
+// controller is fully torn down before the new core attaches, and the
+// windowed/fullscreen container classes still apply after the nested-div
+// split. A regression in any one of these must fail loudly here.
+// ===========================================================================
+
+describe("CoursePlayer — in-place lesson switching regressions (T7)", () => {
+  // -------------------------------------------------------------------------
+  // R1 — key={lessonId} remount does NOT drop NATIVE fullscreen.
+  // -------------------------------------------------------------------------
+  describe("R1 — native fullscreen survives a lesson swap", () => {
+    let savedRequestFullscreen:
+      | typeof HTMLElement.prototype.requestFullscreen
+      | undefined;
+    let savedExitFullscreen: typeof document.exitFullscreen | undefined;
+    let currentFsEl: Element | null = null;
+    const requestFullscreenMock = vi.fn(() => Promise.resolve());
+    const exitFullscreenMock = vi.fn(() => Promise.resolve());
+
+    function enableNativeFullscreen() {
+      savedRequestFullscreen = HTMLElement.prototype.requestFullscreen;
+      savedExitFullscreen = document.exitFullscreen;
+      Object.defineProperty(document, "fullscreenEnabled", {
+        configurable: true,
+        get: () => true,
+      });
+      HTMLElement.prototype.requestFullscreen = requestFullscreenMock;
+      document.exitFullscreen = exitFullscreenMock;
+      currentFsEl = null;
+      Object.defineProperty(document, "fullscreenElement", {
+        configurable: true,
+        get: () => currentFsEl,
+      });
+    }
+
+    function disableNativeFullscreen() {
+      Object.defineProperty(document, "fullscreenEnabled", {
+        configurable: true,
+        get: () => undefined,
+      });
+      if (savedRequestFullscreen !== undefined) {
+        HTMLElement.prototype.requestFullscreen = savedRequestFullscreen;
+      } else {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        delete (HTMLElement.prototype as any).requestFullscreen;
+      }
+      if (savedExitFullscreen !== undefined) {
+        document.exitFullscreen = savedExitFullscreen;
+      } else {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        delete (document as any).exitFullscreen;
+      }
+      Object.defineProperty(document, "fullscreenElement", {
+        configurable: true,
+        get: () => null,
+      });
+      currentFsEl = null;
+      requestFullscreenMock.mockClear();
+      exitFullscreenMock.mockClear();
+    }
+
+    afterEach(() => {
+      disableNativeFullscreen();
+    });
+
+    it("FRAME node identity + document.fullscreenElement survive the swap; the fullscreenchange listener isn't torn down", async () => {
+      enableNativeFullscreen();
+
+      const addEventListenerSpy = vi.spyOn(document, "addEventListener");
+      const removeEventListenerSpy = vi.spyOn(document, "removeEventListener");
+
+      const { rerender } = render(<CoursePlayer {...VALID_PROPS} />);
+      await waitFor(() => {
+        expect(
+          screen.getByRole("button", { name: "Enter fullscreen" }),
+        ).toBeInTheDocument();
+      });
+
+      const video = document.querySelector("video");
+      expect(video).not.toBeNull();
+      const coreRoot = video!.parentElement as HTMLElement;
+      const frame = coreRoot.parentElement as HTMLElement;
+
+      // Enter native fullscreen on the FRAME (mirrors the browser: request →
+      // fullscreenElement is set → fullscreenchange fires).
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+        currentFsEl = frame;
+        document.dispatchEvent(new Event("fullscreenchange"));
+      });
+
+      await waitFor(() => {
+        expect(
+          screen.getByRole("button", { name: "Exit fullscreen" }),
+        ).toBeInTheDocument();
+      });
+      expect(document.fullscreenElement).toBe(frame);
+
+      const fullscreenAddCallsBefore = addEventListenerSpy.mock.calls.filter(
+        (c) => c[0] === "fullscreenchange",
+      ).length;
+
+      // Swap the lesson — this remounts the keyed CORE only.
+      rerender(<CoursePlayer {...VALID_PROPS} lessonId="lesson-2" />);
+      await waitFor(() => {
+        expect(
+          screen.getByRole("button", { name: /fullscreen/i }),
+        ).toBeInTheDocument();
+      });
+
+      const newVideo = document.querySelector("video");
+      expect(newVideo).not.toBeNull();
+      const newCoreRoot = newVideo!.parentElement as HTMLElement;
+      const newFrame = newCoreRoot.parentElement as HTMLElement;
+
+      // (a) FRAME node identity unchanged; CORE root is a fresh node.
+      expect(newFrame).toBe(frame);
+      expect(newCoreRoot).not.toBe(coreRoot);
+
+      // (b) Native fullscreen is STILL engaged on that same node — nothing
+      // called exitFullscreen across the swap, and document.fullscreenElement
+      // is still valid (it points at a node that's still attached, unchanged).
+      expect(document.fullscreenElement).toBe(frame);
+      expect(exitFullscreenMock).not.toHaveBeenCalled();
+      expect(
+        screen.getByRole("button", { name: "Exit fullscreen" }),
+      ).toBeInTheDocument();
+
+      // (c) useFullscreen's fullscreenchange listener effect did not tear
+      // down and re-run across the swap — no extra add/remove calls for that
+      // event (its deps — mode/nativeApi/containerRef — never change because
+      // the FRAME component itself never unmounts on a lessonId change).
+      const fullscreenAddCallsAfter = addEventListenerSpy.mock.calls.filter(
+        (c) => c[0] === "fullscreenchange",
+      ).length;
+      const fullscreenRemoveCalls = removeEventListenerSpy.mock.calls.filter(
+        (c) => c[0] === "fullscreenchange",
+      ).length;
+      expect(fullscreenAddCallsAfter).toBe(fullscreenAddCallsBefore);
+      expect(fullscreenRemoveCalls).toBe(0);
+
+      addEventListenerSpy.mockRestore();
+      removeEventListenerSpy.mockRestore();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // R2 — key={lessonId} remount does NOT drop iOS PSEUDO fullscreen.
+  //
+  // jsdom has no Fullscreen API by default, so useFullscreen picks "pseudo"
+  // mode with zero setup (same as the M4 safe-area-insets tests above).
+  // -------------------------------------------------------------------------
+  describe("R2 — pseudo (iOS) fullscreen survives a lesson swap", () => {
+    it("FRAME identity, body scroll-lock, and the Esc-exit listener all survive the swap", async () => {
+      const { rerender } = render(<CoursePlayer {...VALID_PROPS} />);
+      await waitFor(() => {
+        expect(
+          screen.getByRole("button", { name: "Enter fullscreen" }),
+        ).toBeInTheDocument();
+      });
+
+      const video = document.querySelector("video");
+      expect(video).not.toBeNull();
+      const coreRoot = video!.parentElement as HTMLElement;
+      const frame = coreRoot.parentElement as HTMLElement;
+
+      // Enter pseudo-fullscreen.
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+      });
+      expect(document.body.style.overflow).toBe("hidden");
+
+      // Swap the lesson — remounts the keyed CORE only. While pseudo-
+      // fullscreen is active BOTH the standalone X button and ControlBar's
+      // own toggle read aria-label "Exit fullscreen" (see the M4 describe
+      // block above), so use getAllByRole here rather than getByRole.
+      rerender(<CoursePlayer {...VALID_PROPS} lessonId="lesson-2" />);
+      await waitFor(() => {
+        expect(
+          screen.getAllByRole("button", { name: /fullscreen/i }).length,
+        ).toBeGreaterThan(0);
+      });
+
+      const newVideo = document.querySelector("video");
+      expect(newVideo).not.toBeNull();
+      const newCoreRoot = newVideo!.parentElement as HTMLElement;
+      const newFrame = newCoreRoot.parentElement as HTMLElement;
+
+      // FRAME node identity survives; CORE root is a fresh node.
+      expect(newFrame).toBe(frame);
+      expect(newCoreRoot).not.toBe(coreRoot);
+
+      // Scroll-lock survives the swap — pseudo state was never reset.
+      expect(document.body.style.overflow).toBe("hidden");
+
+      // The Esc listener added when fullscreen was entered (BEFORE the swap)
+      // is still registered and functional — the FRAME (which owns
+      // useFullscreen) never unmounted, so the listener was never orphaned.
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      });
+      expect(document.body.style.overflow).not.toBe("hidden");
+      await waitFor(() => {
+        expect(
+          screen.getByRole("button", { name: "Enter fullscreen" }),
+        ).toBeInTheDocument();
+      });
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // R3 — flushSavePosition fires on the OUTGOING core's unmount, before swap.
+  //
+  // FORMERLY A KNOWN BUG (now fixed in player-core.tsx): PlayerCore's "flush
+  // on unmount" effect (the `useEffect(() => () => { flushSavePositionRef
+  // .current(); }, [])` block just after the pagehide/visibilitychange
+  // effect) used to read `videoRef.current` directly inside
+  // flushSavePosition() at cleanup time. React detaches a DOM ref (sets it to
+  // null) during the MUTATION phase of a deletion commit, which completes
+  // strictly BEFORE passive effect cleanups (useEffect's `return` functions)
+  // are flushed. So by the time that cleanup ran on a key={lessonId}
+  // remount, `videoRef.current` was already null and the flush silently
+  // no-op'd.
+  //
+  // The fix: a `lastPositionRef` snapshot is kept in sync on every
+  // timeupdate (see handleTimeUpdate), and flushSavePosition now falls back
+  // to that snapshot whenever the live video element is unavailable. This
+  // test asserts the INTENDED contract now holds: onCommitPosition (and the
+  // real savePosition network call) fires for the outgoing lesson on an
+  // in-place, same-document swap — not just on pagehide/visibilitychange.
+  // -------------------------------------------------------------------------
+  describe("R3 — outgoing lesson's position is committed on unmount", () => {
+    it("onCommitPosition fires for the OLD lessonId with the video's last-known currentTime", async () => {
+      const onCommitPosition = vi.fn();
+      const { rerender } = render(
+        <CoursePlayer {...VALID_PROPS} onCommitPosition={onCommitPosition} />,
+      );
+      await waitFor(() => {
+        expect(mockHlsLoadSource).toHaveBeenCalled();
+      });
+
+      const video = document.querySelector("video");
+      expect(video).not.toBeNull();
+      video!.currentTime = 42;
+      // Drive a timeupdate so PlayerCore's lastPositionRef snapshot picks up
+      // the new currentTime — mirrors real playback, where timeupdate fires
+      // continuously and is what keeps the fallback snapshot fresh.
+      await act(async () => {
+        video!.dispatchEvent(new Event("timeupdate"));
+      });
+
+      // Swap lessons — unmounts the OLD keyed core (lessonId unchanged prop
+      // reference for onCommitPosition, only lessonId differs).
+      rerender(
+        <CoursePlayer
+          {...VALID_PROPS}
+          lessonId="lesson-2"
+          onCommitPosition={onCommitPosition}
+        />,
+      );
+
+      // Fired for the OLD lesson id, with the position it was left at — not
+      // the new lesson, and not 0.
+      expect(onCommitPosition).toHaveBeenCalledWith(VALID_PROPS.lessonId, 42);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // R4 — outgoing core's protection controller (heartbeat/renew) fully stops
+  // before the new core's controller attaches — no double-heartbeat overlap.
+  // -------------------------------------------------------------------------
+  describe("R4 — old controller stops before the new one attaches", () => {
+    it("controller.stop() fires on unmount, ordered strictly before the new core's controller.attach()", async () => {
+      const { rerender } = render(<CoursePlayer {...VALID_PROPS} />);
+      await waitFor(() => {
+        expect(mockControllerAttach).toHaveBeenCalledTimes(1);
+      });
+
+      rerender(<CoursePlayer {...VALID_PROPS} lessonId="lesson-2" />);
+      await waitFor(() => {
+        expect(mockControllerAttach).toHaveBeenCalledTimes(2);
+      });
+
+      // The outgoing core's controller was stopped (heartbeat/renew torn
+      // down) — this is the mount effect's cleanup (`controllerInstance?.stop()`).
+      expect(mockControllerStop).toHaveBeenCalled();
+
+      // And that stop() happened BEFORE the new core's attach() — so there is
+      // never a window where the old controller could still be heartbeating
+      // while a new one starts claiming the lease.
+      const lastStopOrder =
+        mockControllerStop.mock.invocationCallOrder[
+          mockControllerStop.mock.invocationCallOrder.length - 1
+        ];
+      const secondAttachOrder = mockControllerAttach.mock.invocationCallOrder[1];
+      expect(lastStopOrder).toBeLessThan(secondAttachOrder);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // R5 — windowed vs. fullscreen container classes still apply after the
+  // nested-div split (strengthens T1's windowed-only assertion above).
+  // -------------------------------------------------------------------------
+  describe("R5 — container classes survive the nested-div split", () => {
+    it("windowed container carries aspect-video/rounded-xl; pseudo-fullscreen swaps to fixed inset-0", async () => {
+      await renderAndWaitForBootstrap();
+
+      const video = document.querySelector("video");
+      expect(video).not.toBeNull();
+      const coreRoot = video!.parentElement as HTMLElement;
+      const frame = coreRoot.parentElement as HTMLElement;
+
+      // Windowed.
+      expect(frame.className).toContain("aspect-video");
+      expect(frame.className).toContain("rounded-xl");
+      expect(frame.className).not.toContain("fixed inset-0");
+
+      // Enter pseudo-fullscreen (jsdom default — no native Fullscreen API).
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+      });
+
+      expect(frame.className).toContain("fixed inset-0");
+      expect(frame.className).not.toContain("aspect-video");
+      expect(frame.className).not.toContain("rounded-xl");
+    });
+  });
+});
