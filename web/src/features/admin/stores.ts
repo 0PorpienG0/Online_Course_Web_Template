@@ -35,6 +35,11 @@ import type {
   LessonVideoStatus,
   LessonVideoRef,
   VideoCleanupStore,
+  ChapterStore,
+  ChapterRow,
+  CreateChapterData,
+  LessonLookupStore,
+  LessonForChapterRow,
 } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -488,3 +493,68 @@ export const userProvisionStore = {
     }
   },
 } satisfies UserProvisionStore;
+
+// ---------------------------------------------------------------------------
+// Chapter creation tool PR-A (T2) — Prisma-backed ChapterStore: in-video
+// Chapter marker authoring (startSeconds + title per lesson node). Each method
+// a single prisma statement. Mirrors the nodeStore idiom above.
+// ---------------------------------------------------------------------------
+
+export const chapterStore = {
+  async findChapterById(id: string): Promise<ChapterRow | null> {
+    const row = await prisma.chapter.findUnique({
+      where: { id },
+      select: { id: true, lessonId: true, startSeconds: true, title: true },
+    });
+    return row as ChapterRow | null;
+  },
+
+  listByLesson(lessonId: string): Promise<ChapterRow[]> {
+    return prisma.chapter.findMany({
+      where: { lessonId },
+      select: { id: true, lessonId: true, startSeconds: true, title: true },
+      orderBy: { startSeconds: "asc" },
+    });
+  },
+
+  createChapter(data: CreateChapterData): Promise<{ id: string }> {
+    // Let a P2002 unique-violation (@@unique([lessonId,startSeconds])) throw —
+    // chapter-core's createChapter catches it via isUniqueViolation and maps it
+    // to "duplicate_second". Deliberately NOT caught here (ER1).
+    return prisma.chapter.create({ data, select: { id: true } });
+  },
+
+  async updateTitle(id: string, title: string): Promise<void> {
+    // Title-only edit — no unique constraint involved.
+    await prisma.chapter.update({ where: { id }, data: { title } });
+  },
+
+  async moveChapter(id: string, startSeconds: number): Promise<void> {
+    // Let a P2002 unique-violation (@@unique([lessonId,startSeconds])) throw —
+    // chapter-core's moveChapter maps it to "duplicate_second". NOT caught here.
+    await prisma.chapter.update({ where: { id }, data: { startSeconds } });
+  },
+
+  async deleteChapter(id: string): Promise<void> {
+    await prisma.chapter.delete({ where: { id } });
+  },
+} satisfies ChapterStore;
+
+// ---------------------------------------------------------------------------
+// Chapter creation tool PR-A (T2) — Prisma-backed LessonLookupStore: the
+// minimal lesson row (courseId/type/durationSeconds) chapter-core needs for the
+// ownership probe + ER2 duration bound. Kept a dedicated one-purpose const
+// (like leaseListStore) rather than folded into nodeStore: it is a distinct
+// read shape (LessonForChapterRow) and a distinct seam consumed only by
+// chapter-core.
+// ---------------------------------------------------------------------------
+
+export const lessonLookupStore = {
+  async findLessonForChapter(lessonId: string): Promise<LessonForChapterRow | null> {
+    const row = await prisma.contentNode.findUnique({
+      where: { id: lessonId },
+      select: { id: true, courseId: true, type: true, durationSeconds: true },
+    });
+    return row as LessonForChapterRow | null;
+  },
+} satisfies LessonLookupStore;
