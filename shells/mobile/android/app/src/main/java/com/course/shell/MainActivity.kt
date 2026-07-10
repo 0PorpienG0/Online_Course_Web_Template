@@ -165,12 +165,22 @@ class MainActivity : BridgeActivity() {
         bridge.webView.webChromeClient = object : BridgeWebChromeClient(bridge) {
 
             override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
-                isVideoFullscreen = true
                 // Let Capacitor attach the fullscreen custom view first (this
-                // keeps the FLAG_SECURE window + the watermark overlay
-                // intact), then apply our orientation/immersive decision on
-                // top.
+                // keeps the FLAG_SECURE window + the watermark overlay intact),
+                // then apply our orientation/immersive decision on top.
+                //
+                // CRITICAL ordering: super.onShowCustomView() synchronously
+                // invokes our onHideCustomView() -- the WebView hides any prior
+                // custom view before showing the new one. That nested hide sets
+                // isVideoFullscreen = false and applies the windowed default.
+                // We must therefore set the flag true and apply the fullscreen
+                // window state AFTER super returns; otherwise the nested hide
+                // leaves the flag false while we are actually in fullscreen,
+                // inverting every guard (belt, suspenders, back-button) and
+                // snapping the video straight back to portrait. Proven via the
+                // ShellFS logcat trace.
                 super.onShowCustomView(view, callback)
+                isVideoFullscreen = true
                 applyWindowState(FullscreenPolicy.onShowCustomView())
             }
 
@@ -178,14 +188,24 @@ class MainActivity : BridgeActivity() {
                 isVideoFullscreen = false
                 super.onHideCustomView()
                 applyWindowState(FullscreenPolicy.onHideCustomView())
-                // Fix 2 belt: the WebView's own fullscreen teardown can
-                // clobber the requestedOrientation set inside
-                // applyWindowState above (observed as the app getting stuck
-                // in landscape after exiting video fullscreen). Re-assert
-                // portrait once teardown has settled by posting to the
+                // Fix 2 belt: the WebView's own fullscreen teardown can clobber
+                // the orientation AND the system-bar visibility we restored
+                // above (observed as the app stuck in landscape, or the status
+                // bar missing, after exiting fullscreen). Re-assert the full
+                // windowed default once teardown has settled by posting to the
                 // decor view.
+                //
+                // GUARDED by !isVideoFullscreen -- the same invariant the
+                // suspenders use. super.onShowCustomView() triggers a nested
+                // onHideCustomView (which posts one of these) while ENTERING
+                // fullscreen; by the time that runnable executes, onShowCustomView
+                // has already set isVideoFullscreen = true, so the stale belt
+                // no-ops instead of dragging a legitimately-landscape fullscreen
+                // back to portrait with bars shown.
                 window.decorView.post {
-                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    if (!isVideoFullscreen) {
+                        applyWindowState(FullscreenPolicy.onHideCustomView())
+                    }
                 }
             }
         }
