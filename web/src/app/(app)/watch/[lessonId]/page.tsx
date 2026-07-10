@@ -1,25 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { CoursePlayer } from "@/features/player/course-player";
-import { dbChaptersToProps } from "@/features/player/chapters";
+import { WatchShell } from "@/features/player/watch-shell";
 import { maskedSampleId } from "@/features/player/identity";
-import {
-  deriveOutlineSummary,
-  flattenLessons,
-  formatTotalDuration,
-  nextInFlattenedOrder,
-  sumKnownDurations,
-} from "@/features/player/outline-core";
+import { loadWatchPayload } from "@/features/player/load-watch-payload";
 import { requireSession } from "@/features/auth/session-guard.server";
-import { CourseOutline } from "@/features/course-site/course-outline";
-import { getCourseOutline } from "@/features/course-site/get-course-outline";
-import { OutlineProgressHeader } from "@/features/course-site/outline-progress-header";
-import { deriveWatchRender } from "@/features/course-site/watch-render-core";
-import { getActiveEnrollment } from "@/shared/auth/enrollment-guard";
-import { enrollmentStore } from "@/features/video-protect/stores";
 import { NoAccessCard } from "@/features/video-protect/no-access-card";
-import { prisma } from "@/shared/db/client";
 
 // Lane E — gated watch route (E4). Auth runs BEFORE the lesson lookup/404
 // (closed-app auth rework): a logged-out hit on ANY lessonId — real or
@@ -41,7 +27,7 @@ import { prisma } from "@/shared/db/client";
 // Width-neutral: no max-w here. Each branch owns its own container width so
 // the enrolled/success branch can go wide (two-column rail) while the
 // no-access / 404 branches stay narrow, unchanged from before this refactor.
-function WatchShell({ children }: { children: React.ReactNode }) {
+function PageShell({ children }: { children: React.ReactNode }) {
   return (
     <main className="mx-auto w-full flex-1 px-4 py-12 sm:px-6">
       {children}
@@ -59,49 +45,37 @@ export default async function WatchPage({
   // authenticated do we look the id up and 404 on a bad one.
   const { user, session } = await requireSession();
 
-  const lesson = await prisma.contentNode.findUnique({
-    where: { id: lessonId },
-    select: {
-      title: true,
-      type: true,
-      courseId: true,
-      bunnyVideoId: true, // T6 — null = title-only lesson, no video recorded yet
-      bunnyStatus: true, // PR-3A — playability gates on === 'finished'
-      course: { select: { title: true, slug: true } },
-      chapters: {
-        orderBy: { startSeconds: "asc" },
-        select: { startSeconds: true, title: true },
-      },
-    },
-  });
-  if (!lesson || lesson.type !== "lesson") notFound();
+  // T3 — single shared loader: lesson-lookup + enrollment + coming-soon +
+  // outline derivation all live in loadWatchPayload so this render and the
+  // future in-place lesson-swap server action can never drift apart on the
+  // security gate. This page never touches prisma/getActiveEnrollment/
+  // deriveWatchRender/getCourseOutline directly anymore.
+  const payload = await loadWatchPayload(user.id, lessonId);
 
-  const access = await getActiveEnrollment(
-    enrollmentStore,
-    user.id,
-    lesson.courseId,
-  );
+  if (payload.kind === "not_found") {
+    notFound();
+  }
 
-  if (!access.ok) {
+  if (payload.kind === "no_access") {
     return (
-      <WatchShell>
+      <PageShell>
         <NoAccessCard
-          reason={access.reason}
-          backHref={`/courses/${lesson.course.slug}`}
+          reason={payload.reason}
+          backHref={`/courses/${payload.courseSlug}`}
           backLabel="Back to course"
         />
-      </WatchShell>
+      </PageShell>
     );
   }
 
   const backLink = (
     <div className="mb-4">
       <Link
-        href={`/courses/${lesson.course.slug}`}
+        href={`/courses/${payload.courseSlug}`}
         className="flex min-w-0 items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
       >
         <span aria-hidden>←</span>
-        <span className="truncate">{lesson.course.title}</span>
+        <span className="truncate">{payload.courseTitle}</span>
       </Link>
     </div>
   );
@@ -109,17 +83,12 @@ export default async function WatchPage({
   // T6 — enrolled but the lesson has no recorded video yet (PR-3 hasn't
   // uploaded to Bunny for it). Show a "coming soon" card instead of mounting
   // <CoursePlayer>, which would otherwise fire mint/heartbeat calls for a
-  // video that doesn't exist. Order matters: this check runs AFTER the
-  // enrollment gate above, so a non-enrolled viewer still sees NoAccessCard
-  // first, never this message.
-  if (
-    deriveWatchRender({
-      bunnyVideoId: lesson.bunnyVideoId,
-      bunnyStatus: lesson.bunnyStatus,
-    }) === "coming_soon"
-  ) {
+  // video that doesn't exist. Order matters: loadWatchPayload runs this
+  // check AFTER the enrollment gate, so a non-enrolled viewer still sees
+  // NoAccessCard first, never this message.
+  if (payload.kind === "coming_soon") {
     return (
-      <WatchShell>
+      <PageShell>
         <div className="mx-auto max-w-md">
           {backLink}
           <div className="rounded-xl border border-border bg-background p-8 text-center shadow-sm">
@@ -132,88 +101,32 @@ export default async function WatchPage({
             </p>
           </div>
         </div>
-      </WatchShell>
+      </PageShell>
     );
   }
 
-  // Resume point + "up next" now come from LessonProgress (D5), not the
-  // legacy Enrollment.lastPositionSeconds column (still in the schema but no
-  // longer read). Reuse the shared getCourseOutline loader (D8) rather than
-  // a lean next-only query — the same outline shape feeds the PR2 watch-page
-  // sidebar, so loading it here keeps both call sites DRY.
-  const outline = await getCourseOutline(lesson.courseId, user.id);
-
-  // Flatten the outline once (E2/T3) for the resume-position lookup and the
-  // sidebar-rail gate below. (nextInFlattenedOrder re-derives its own order
-  // internally; that cost is negligible at course sizes.)
-  const flat = outline ? flattenLessons(outline) : [];
-  const initialPositionSeconds =
-    flat.find((l) => l.id === lessonId)?.progress.positionSeconds ?? 0;
-  const nextLessonId = outline
-    ? nextInFlattenedOrder(outline, lessonId)
-    : null;
-
-  // Rail only makes sense with an outline of >=2 lessons — a single-lesson
-  // course has nothing useful to browse, so it stays single-column (T3).
-  const showRail = flat.length >= 2;
-  const railOutline = showRail ? outline : null;
-  const summary = railOutline ? deriveOutlineSummary(railOutline) : null;
-  const courseTotal = railOutline
-    ? formatTotalDuration(sumKnownDurations(flat))
-    : null;
-
-  const player = (
-    <CoursePlayer
-      lessonId={lessonId}
-      name={user.name || user.email}
-      email={user.email}
-      maskedId={maskedSampleId(user.email)}
-      seed={session.id}
-      initialPositionSeconds={initialPositionSeconds}
-      nextLessonId={nextLessonId}
-      chapters={dbChaptersToProps(lesson.chapters)}
-      title={lesson.title}
-    />
-  );
-
-  // Enrolled and active -> the real player with the viewer's identity, plus
-  // (when the course outline has enough lessons to be worth browsing) a
-  // persistent sidebar rail with progress + the chapter/lesson outline.
-  if (railOutline && summary) {
-    return (
-      <WatchShell>
-        <div className="mx-auto max-w-6xl lg:flex lg:gap-8">
-          <div className="lg:flex-1">
-            {backLink}
-            {player}
-          </div>
-          <div className="mt-8 lg:mt-0 lg:w-80 lg:shrink-0">
-            <div className="space-y-6 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
-              <div className="space-y-2">
-                <OutlineProgressHeader
-                  completedCount={summary.completedCount}
-                  total={summary.total}
-                  courseTotal={courseTotal}
-                />
-              </div>
-              <CourseOutline
-                outline={railOutline}
-                mode="watch"
-                currentLessonId={lessonId}
-              />
-            </div>
-          </div>
-        </div>
-      </WatchShell>
-    );
-  }
-
+  // Enrolled and active -> the real player with the viewer's identity,
+  // delegated to the client shell (T2) that switches lessons IN PLACE — a
+  // rail click / Continue / back-forward never re-runs this server
+  // component, so the fullscreen frame (T1) survives a lesson swap.
   return (
-    <WatchShell>
-      <div className="mx-auto max-w-3xl">
-        {backLink}
-        {player}
-      </div>
-    </WatchShell>
+    <PageShell>
+      <WatchShell
+        initialLessonId={payload.lessonId}
+        initialOutline={payload.outline}
+        initialChapters={payload.chapters}
+        initialTitle={payload.title}
+        initialPositionSeconds={payload.initialPositionSeconds}
+        courseTitle={payload.courseTitle}
+        courseSlug={payload.courseSlug}
+        showRail={payload.showRail}
+        initialSummary={payload.summary}
+        initialCourseTotal={payload.courseTotal}
+        name={user.name || user.email}
+        email={user.email}
+        maskedId={maskedSampleId(user.email)}
+        seed={session.id}
+      />
+    </PageShell>
   );
 }
