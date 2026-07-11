@@ -7,9 +7,15 @@
 // module-level cells so a test can drive a capture and read the rail input, and
 // (b) renders a real <video> so the "move to current playhead" DOM read works.
 // These tests pin the optimistic + rollback contract for every mutation.
+//
+// Capture flow (name-then-create): Capture no longer inserts a row directly —
+// it opens a real ChapterTitleDialog (not mocked, so its a11y/behavior is
+// exercised for real) and the row is only created once the user confirms a
+// title. Cancel creates nothing.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("@/features/admin/chapters", () => ({
   createChapterAction: vi.fn(),
@@ -43,6 +49,7 @@ import {
   moveChapterAction,
   deleteChapterAction,
 } from "@/features/admin/chapters";
+import type { ChapterReason } from "@/features/admin/chapter-core";
 import { ChapterAuthoringPanel, type AuthorChapter } from "./chapter-authoring-panel";
 
 const mockCreate = vi.mocked(createChapterAction);
@@ -67,6 +74,18 @@ function setPlayhead(seconds: number) {
   });
 }
 
+// Drives a capture through the real ChapterTitleDialog: opens it, types the
+// title, and clicks Confirm.
+async function captureAndConfirm(second: number, title: string) {
+  await act(async () => {
+    capturedOnCapture?.(second);
+  });
+  const input = await screen.findByPlaceholderText("Chapter title");
+  const user = userEvent.setup();
+  await user.type(input, title);
+  await user.click(screen.getByRole("button", { name: /confirm/i }));
+}
+
 beforeEach(() => {
   mockCreate.mockReset();
   mockUpdate.mockReset();
@@ -81,29 +100,58 @@ afterEach(() => {
 });
 
 describe("ChapterAuthoringPanel — create (capture)", () => {
-  it("inserts an optimistic row on capture, then reconciles the temp id on success", async () => {
+  it("opens a title dialog on capture and creates nothing until confirmed", async () => {
+    render(
+      <ChapterAuthoringPanel lessonId={LESSON_ID} durationSeconds={100} initialChapters={[]} />,
+    );
+
+    await act(async () => {
+      capturedOnCapture?.(42);
+    });
+
+    expect(
+      await screen.findByRole("dialog", { name: /new chapter at 0:42/i }),
+    ).toBeInTheDocument();
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("chapter-row")).not.toBeInTheDocument();
+  });
+
+  it("pauses the video when a capture opens the dialog", async () => {
+    const pauseSpy = vi
+      .spyOn(HTMLMediaElement.prototype, "pause")
+      .mockImplementation(() => {});
+    render(
+      <ChapterAuthoringPanel lessonId={LESSON_ID} durationSeconds={100} initialChapters={[]} />,
+    );
+
+    await act(async () => {
+      capturedOnCapture?.(42);
+    });
+
+    expect(pauseSpy).toHaveBeenCalled();
+    pauseSpy.mockRestore();
+  });
+
+  it("confirming the dialog creates the chapter with the typed title", async () => {
     mockCreate.mockResolvedValue({ ok: true, chapterId: "ch-real" });
     render(
       <ChapterAuthoringPanel lessonId={LESSON_ID} durationSeconds={100} initialChapters={[]} />,
     );
 
-    await act(async () => {
-      capturedOnCapture?.(42);
-    });
+    await captureAndConfirm(42, "Intro");
 
     expect(mockCreate).toHaveBeenCalledWith({
       lessonId: LESSON_ID,
       startSeconds: 42,
-      title: "New chapter",
+      title: "Intro",
     });
-    // Optimistic row is present (placeholder title + formatted time).
-    await waitFor(() => expect(screen.getByText("New chapter")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Intro")).toBeInTheDocument());
     expect(screen.getByText("0:42")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("rolls the optimistic row back and shows the reason when create is refused", async () => {
-    mockCreate.mockResolvedValue({ ok: false, reason: "out_of_range" });
+  it("cancelling the dialog (Escape) creates nothing", async () => {
     render(
       <ChapterAuthoringPanel lessonId={LESSON_ID} durationSeconds={100} initialChapters={[]} />,
     );
@@ -111,14 +159,37 @@ describe("ChapterAuthoringPanel — create (capture)", () => {
     await act(async () => {
       capturedOnCapture?.(42);
     });
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
 
-    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
-    expect(screen.getByRole("alert")).toHaveTextContent(/outside the video/i);
-    // Optimistic row removed.
-    expect(screen.queryByText("New chapter")).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "Escape" });
+    });
+
+    expect(mockCreate).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByTestId("chapter-row")).not.toBeInTheDocument();
   });
 
-  it("maps duplicate_second to the friendly inline message and leaves the list unchanged", async () => {
+  it("cancelling the dialog (Cancel button) creates nothing", async () => {
+    render(
+      <ChapterAuthoringPanel lessonId={LESSON_ID} durationSeconds={100} initialChapters={[]} />,
+    );
+
+    await act(async () => {
+      capturedOnCapture?.(42);
+    });
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
+    });
+
+    expect(mockCreate).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByTestId("chapter-row")).not.toBeInTheDocument();
+  });
+
+  it("rolls the optimistic row back and shows the reason when create is refused", async () => {
     mockCreate.mockResolvedValue({ ok: false, reason: "duplicate_second" });
     render(
       <ChapterAuthoringPanel
@@ -128,14 +199,13 @@ describe("ChapterAuthoringPanel — create (capture)", () => {
       />,
     );
 
-    await act(async () => {
-      capturedOnCapture?.(30); // same second as ch-2
-    });
+    await captureAndConfirm(30, "Newcap"); // same second as ch-2
 
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(/already exists at that second/i),
     );
-    // The two seed rows remain; the optimistic dup was rolled back.
+    // The optimistic row is rolled back; only the two seed rows remain.
+    expect(screen.queryByText("Newcap")).not.toBeInTheDocument();
     expect(screen.getAllByTestId("chapter-row")).toHaveLength(2);
   });
 });
@@ -290,7 +360,7 @@ describe("ChapterAuthoringPanel — WYSIWYG rail", () => {
 describe("ChapterAuthoringPanel — concurrent rollback isolation", () => {
   it("rolling back a failed move does not clobber a concurrent successful edit on another row", async () => {
     // ch-1 move is slow and will FAIL; ch-2 title edit succeeds meanwhile.
-    let resolveMove!: (v: { ok: false; reason: string }) => void;
+    let resolveMove!: (v: { ok: false; reason: ChapterReason }) => void;
     mockMove.mockReturnValue(
       new Promise((r) => {
         resolveMove = r;
@@ -333,5 +403,34 @@ describe("ChapterAuthoringPanel — concurrent rollback isolation", () => {
     expect(screen.getByText("Middle v2")).toBeInTheDocument();
     expect(screen.queryByText("Middle")).not.toBeInTheDocument();
     expect(screen.getByText("Intro")).toBeInTheDocument();
+  });
+
+  it("cancelling one capture dialog does not affect a concurrent confirmed capture", async () => {
+    mockCreate.mockResolvedValue({ ok: true, chapterId: "ch-real" });
+    render(
+      <ChapterAuthoringPanel lessonId={LESSON_ID} durationSeconds={100} initialChapters={[]} />,
+    );
+
+    // Open + cancel a capture at 10s — creates nothing.
+    await act(async () => {
+      capturedOnCapture?.(10);
+    });
+    await screen.findByRole("dialog");
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "Escape" });
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    // Then capture + confirm at 20s — creates exactly one row.
+    await captureAndConfirm(20, "Kept");
+
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    expect(mockCreate).toHaveBeenCalledWith({
+      lessonId: LESSON_ID,
+      startSeconds: 20,
+      title: "Kept",
+    });
+    await waitFor(() => expect(screen.getByText("Kept")).toBeInTheDocument());
+    expect(screen.getAllByTestId("chapter-row")).toHaveLength(1);
   });
 });

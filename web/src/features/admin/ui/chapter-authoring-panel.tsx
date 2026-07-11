@@ -30,6 +30,7 @@ import {
 import { dbChaptersToProps, normalizeChapters } from "@/features/player/chapters";
 import { formatTime } from "@/features/player/format-time";
 import { ChapterAuthoringPlayer } from "./chapter-authoring-player";
+import { ChapterTitleDialog } from "./chapter-title-dialog";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -71,10 +72,6 @@ function reasonText(reason: string): string {
 /** D10 client hint — the server is the real gate. */
 const TITLE_MAX = 100;
 
-/** New captures default to a non-empty placeholder the user then edits — an
- *  empty title would be refused by the server (empty_title). */
-const DEFAULT_CHAPTER_TITLE = "New chapter";
-
 // Deterministic temp ids for optimistic create (module-level counter, no
 // crypto dependency — matches course-tree-editor's nextTempId). The prefix
 // can't collide with a real DB cuid.
@@ -105,6 +102,7 @@ export function ChapterAuthoringPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [captureSecond, setCaptureSecond] = useState<number | null>(null);
 
   // Wrapper around the T5 player — the only handle we have on its <video>, used
   // for read-playhead (move) and seek (jump). Best-effort by design.
@@ -146,14 +144,30 @@ export function ChapterAuthoringPanel({
       // Best-effort — some environments reject a direct currentTime write.
     }
   }
+  function pauseVideo() {
+    const video = getVideo();
+    if (!video) return;
+    try {
+      video.pause();
+    } catch {
+      // Best-effort — some environments reject a direct pause() call.
+    }
+  }
 
   // -------------------------------------------------------------------------
-  // Create — capture the playhead, insert an optimistic temp row with a
-  // placeholder title, fire createChapterAction, reconcile or roll back.
+  // Create — the Capture button opens a title dialog (pausing the video); the
+  // chapter row is only inserted (optimistically) once the user confirms a
+  // title. Cancel creates nothing.
   // -------------------------------------------------------------------------
-  async function handleCapture(startSeconds: number) {
+  function openCaptureDialog(startSeconds: number) {
+    const second = Math.floor(startSeconds);
+    setMessage(null);
+    pauseVideo();
+    setCaptureSecond(second);
+  }
+
+  async function handleCapture(startSeconds: number, title: string) {
     const tempId = nextTempId();
-    const title = DEFAULT_CHAPTER_TITLE;
     setMessage(null);
     setChapters((cs) => sortChapters([...cs, { id: tempId, startSeconds, title }]));
     setPendingId(tempId);
@@ -293,10 +307,21 @@ export function ChapterAuthoringPanel({
       <div ref={wrapperRef}>
         <ChapterAuthoringPlayer
           lessonId={lessonId}
-          onCapture={(startSeconds) => void handleCapture(startSeconds)}
+          onCapture={(startSeconds) => openCaptureDialog(startSeconds)}
           chapters={railChapters}
         />
       </div>
+
+      <ChapterTitleDialog
+        open={captureSecond !== null}
+        startSeconds={captureSecond ?? 0}
+        onConfirm={(title) => {
+          const s = captureSecond;
+          setCaptureSecond(null);
+          if (s !== null) void handleCapture(s, title);
+        }}
+        onCancel={() => setCaptureSecond(null)}
+      />
 
       <div className="space-y-3">
         <div className="space-y-1">
