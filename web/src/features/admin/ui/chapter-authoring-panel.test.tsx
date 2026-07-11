@@ -189,6 +189,73 @@ describe("ChapterAuthoringPanel — create (capture)", () => {
     expect(screen.queryByTestId("chapter-row")).not.toBeInTheDocument();
   });
 
+  it("resumes the video after confirm when it was playing", async () => {
+    const playSpy = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockImplementation(() => Promise.resolve());
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    mockCreate.mockResolvedValue({ ok: true, chapterId: "ch-real" });
+    render(
+      <ChapterAuthoringPanel lessonId={LESSON_ID} durationSeconds={100} initialChapters={[]} />,
+    );
+
+    const video = screen.getByTestId("authoring-video") as HTMLVideoElement;
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
+
+    await captureAndConfirm(42, "Intro");
+
+    expect(playSpy).toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it("resumes the video after cancel when it was playing", async () => {
+    const playSpy = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockImplementation(() => Promise.resolve());
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    render(
+      <ChapterAuthoringPanel lessonId={LESSON_ID} durationSeconds={100} initialChapters={[]} />,
+    );
+
+    const video = screen.getByTestId("authoring-video") as HTMLVideoElement;
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
+
+    await act(async () => {
+      capturedOnCapture?.(42);
+    });
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
+    });
+
+    expect(playSpy).toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it("does not resume after close when the video was already paused", async () => {
+    const playSpy = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockImplementation(() => Promise.resolve());
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    render(
+      <ChapterAuthoringPanel lessonId={LESSON_ID} durationSeconds={100} initialChapters={[]} />,
+    );
+
+    // jsdom video.paused defaults to true — do not override it.
+    await act(async () => {
+      capturedOnCapture?.(42);
+    });
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
+    });
+
+    expect(playSpy).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
   it("rolls the optimistic row back and shows the reason when create is refused", async () => {
     mockCreate.mockResolvedValue({ ok: false, reason: "duplicate_second" });
     render(

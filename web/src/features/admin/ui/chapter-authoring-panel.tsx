@@ -108,6 +108,11 @@ export function ChapterAuthoringPanel({
   // for read-playhead (move) and seek (jump). Best-effort by design.
   const wrapperRef = useRef<HTMLDivElement>(null);
 
+  // Remembers whether the video was playing at the moment Capture was
+  // clicked, so the dialog can resume playback on close (Confirm or Cancel)
+  // instead of leaving it paused.
+  const wasPlayingRef = useRef(false);
+
   // Duration-resolved chapters for the WYSIWYG rail. normalizeChapters returns
   // [] for <2 usable chapters (or an unknown duration), so the rail hides
   // exactly as it does on the student watch page.
@@ -153,6 +158,16 @@ export function ChapterAuthoringPanel({
       // Best-effort — some environments reject a direct pause() call.
     }
   }
+  function playVideo() {
+    const video = getVideo();
+    if (!video) return;
+    try {
+      const p = video.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    } catch {
+      // Best-effort — some environments reject/don't implement play().
+    }
+  }
 
   // -------------------------------------------------------------------------
   // Create — the Capture button opens a title dialog (pausing the video); the
@@ -162,8 +177,17 @@ export function ChapterAuthoringPanel({
   function openCaptureDialog(startSeconds: number) {
     const second = Math.floor(startSeconds);
     setMessage(null);
+    const video = getVideo();
+    wasPlayingRef.current = !!video && !video.paused;
     pauseVideo();
     setCaptureSecond(second);
+  }
+
+  // Resumes playback if the video was playing when Capture was clicked, then
+  // resets the flag so it can't leak into a later capture.
+  function resumeVideoIfWasPlaying() {
+    if (wasPlayingRef.current) playVideo();
+    wasPlayingRef.current = false;
   }
 
   async function handleCapture(startSeconds: number, title: string) {
@@ -318,9 +342,13 @@ export function ChapterAuthoringPanel({
         onConfirm={(title) => {
           const s = captureSecond;
           setCaptureSecond(null);
+          resumeVideoIfWasPlaying();
           if (s !== null) void handleCapture(s, title);
         }}
-        onCancel={() => setCaptureSecond(null)}
+        onCancel={() => {
+          setCaptureSecond(null);
+          resumeVideoIfWasPlaying();
+        }}
       />
 
       <div className="space-y-3">
