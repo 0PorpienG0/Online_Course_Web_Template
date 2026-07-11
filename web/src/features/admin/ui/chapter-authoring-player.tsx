@@ -60,6 +60,18 @@ const MINT_URL = "/api/admin/chapters/mint";
  */
 const REFRESH_BUFFER_SECONDS = 30;
 
+/**
+ * A background re-mint (refresh) that blips shouldn't tear down a working
+ * player: retry a few times on a short delay before giving up. 5 × 5s = 25s of
+ * retrying, which stays inside the 30s buffer above (the current token is still
+ * valid the whole time), so a transient failure recovers gap-free. Only after
+ * all retries are exhausted — by which point the old token has actually expired
+ * — does the refresh path surface the terminal error. The INITIAL mint
+ * (bootstrap) keeps failing fast; there is no working stream to preserve there.
+ */
+const REFRESH_RETRY_MS = 5000;
+const REFRESH_MAX_RETRIES = 5;
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -187,8 +199,16 @@ export function ChapterAuthoringPlayer({
     let timerId: ReturnType<typeof setTimeout> | null = null;
 
     // POST /api/admin/chapters/mint — the ONLY network call. Returns the parsed
-    // body on 200, or null (after setting failReason) on any failure.
-    async function mint(): Promise<MintOkResponse | null> {
+    // body on 200, or null on any failure. On failure it sets failReason unless
+    // `silent` is passed (the background refresh path retries first and only
+    // surfaces the terminal error once its retries are exhausted, so it must
+    // not tear down the working player on the first blip).
+    async function mint(
+      options: { silent?: boolean } = {},
+    ): Promise<MintOkResponse | null> {
+      const fail = (reason: MintFailReason) => {
+        if (!cancelled && !options.silent) setFailReason(reason);
+      };
       let res: Response;
       try {
         res = await fetch(MINT_URL, {
@@ -197,14 +217,14 @@ export function ChapterAuthoringPlayer({
           body: JSON.stringify({ lessonId }),
         });
       } catch {
-        if (!cancelled) setFailReason("misconfigured");
+        fail("misconfigured");
         return null;
       }
       if (cancelled) return null;
 
       if (!res.ok) {
         const reason = await reasonFromResponse(res);
-        if (!cancelled) setFailReason(reason);
+        fail(reason);
         return null;
       }
 
@@ -212,7 +232,7 @@ export function ChapterAuthoringPlayer({
         const body = (await res.json()) as MintOkResponse;
         return cancelled ? null : body;
       } catch {
-        if (!cancelled) setFailReason("misconfigured");
+        fail("misconfigured");
         return null;
       }
     }
@@ -234,10 +254,23 @@ export function ChapterAuthoringPlayer({
 
     // Re-mint on the timer: fetch a fresh token, swap it into the shared ref so
     // the loader picks it up on the next request (gap-free), then reschedule.
-    // ZERO heartbeat, ZERO lease — just another mint.
-    async function refresh(): Promise<void> {
-      const body = await mint();
-      if (cancelled || !body) return;
+    // ZERO heartbeat, ZERO lease — just another mint. A transient failure does
+    // NOT go fatal: retry (silent) on a short delay while the current token is
+    // still valid, and only surface the terminal error once retries run out.
+    async function refresh(retriesLeft = REFRESH_MAX_RETRIES): Promise<void> {
+      const body = await mint({ silent: true });
+      if (cancelled) return;
+      if (!body) {
+        if (retriesLeft > 0) {
+          timerId = setTimeout(() => {
+            timerId = null;
+            void refresh(retriesLeft - 1);
+          }, REFRESH_RETRY_MS);
+        } else {
+          setFailReason("misconfigured");
+        }
+        return;
+      }
       tokenRef.current = { token: body.token, expires: body.expires };
       scheduleRefresh(body.expires);
     }

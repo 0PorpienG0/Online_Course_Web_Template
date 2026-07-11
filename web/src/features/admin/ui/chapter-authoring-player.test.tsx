@@ -54,6 +54,9 @@ import { ChapterAuthoringPlayer } from "./chapter-authoring-player";
 const MINT_URL = "/api/admin/chapters/mint";
 const HEARTBEAT_URL = "/api/video-protect/heartbeat";
 const REFRESH_BUFFER_SECONDS = 30;
+// Kept in sync with the component's refresh-retry policy.
+const REFRESH_RETRY_MS = 5000;
+const REFRESH_MAX_RETRIES = 5;
 
 // Whole-second base time so computeRefreshDelay lands on an exact ms boundary.
 const NOW_MS = Date.UTC(2026, 6, 11, 0, 0, 0);
@@ -186,6 +189,79 @@ describe("ChapterAuthoringPlayer — re-mint scheduling", () => {
     });
     await flushMicrotasks();
     expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ChapterAuthoringPlayer — re-mint retry resilience", () => {
+  it("recovers from a transient re-mint failure without tearing down the player", async () => {
+    // Bootstrap OK (call 1); the boundary re-mint (call 2) blips; the retry
+    // (call 3) succeeds — rotation must resume with no error surfaced.
+    let call = 0;
+    global.fetch = vi.fn(() => {
+      call += 1;
+      if (call === 2) return Promise.reject(new Error("transient blip"));
+      return Promise.resolve(mintOk());
+    });
+
+    await act(async () => {
+      render(<ChapterAuthoringPlayer lessonId="lesson-1" />);
+    });
+    await flushMicrotasks();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+
+    // Cross the refresh boundary — the re-mint fires and fails silently.
+    await act(async () => {
+      vi.advanceTimersByTime(REFRESH_DELAY_MS);
+    });
+    await flushMicrotasks();
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    // A background blip must NOT drop an error overlay over a working player.
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // The scheduled retry fires and succeeds — rotation is healthy again.
+    await act(async () => {
+      vi.advanceTimersByTime(REFRESH_RETRY_MS);
+    });
+    await flushMicrotasks();
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("surfaces the terminal error only after all retries are exhausted", async () => {
+    // Bootstrap OK (call 1); every re-mint thereafter fails.
+    let call = 0;
+    global.fetch = vi.fn(() => {
+      call += 1;
+      if (call === 1) return Promise.resolve(mintOk());
+      return Promise.reject(new Error("mint down"));
+    });
+
+    await act(async () => {
+      render(<ChapterAuthoringPlayer lessonId="lesson-1" />);
+    });
+    await flushMicrotasks();
+
+    // Boundary re-mint fails (call 2) and schedules the first retry — still no
+    // error, the current token is presumed valid through the retry window.
+    await act(async () => {
+      vi.advanceTimersByTime(REFRESH_DELAY_MS);
+    });
+    await flushMicrotasks();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Exhaust every retry (each on its own REFRESH_RETRY_MS timer).
+    for (let i = 0; i < REFRESH_MAX_RETRIES; i++) {
+      await act(async () => {
+        vi.advanceTimersByTime(REFRESH_RETRY_MS);
+      });
+      await flushMicrotasks();
+    }
+
+    // 1 bootstrap + 1 boundary + MAX_RETRIES failed retries.
+    expect(global.fetch).toHaveBeenCalledTimes(2 + REFRESH_MAX_RETRIES);
+    // Only now does the terminal error appear.
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent ?? "").toMatch(/unavailable/i);
   });
 });
 
