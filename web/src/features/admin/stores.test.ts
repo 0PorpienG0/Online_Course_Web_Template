@@ -8,7 +8,15 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("@/shared/db/client", () => ({ prisma: {} }));
 
-import { roleStore, courseStore, enrollmentWriteStore, userStore, nodeStore } from "./stores";
+import {
+  roleStore,
+  courseStore,
+  enrollmentWriteStore,
+  userStore,
+  nodeStore,
+  chapterStore,
+  lessonLookupStore,
+} from "./stores";
 import { prisma } from "@/shared/db/client";
 
 describe("roleStore.getUserRole", () => {
@@ -650,5 +658,229 @@ describe("nodeStore.setUploadDeadline", () => {
       where: { id: "node-1" },
       data: { bunnyUploadExpiresAt: deadline },
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Chapter creation tool PR-A (T2) — ChapterStore + LessonLookupStore. Asserts
+// the exact single prisma statement each method issues, and (createChapter/
+// moveChapter) that a P2002 rejection PROPAGATES — proving the try/catch lives
+// in chapter-core, not the store.
+// ---------------------------------------------------------------------------
+
+describe("chapterStore.findChapterById", () => {
+  beforeEach(() => {
+    (prisma as unknown as { chapter: unknown }).chapter = {
+      findUnique: vi.fn(),
+    };
+  });
+
+  it("issues a single findUnique scoped by id, selecting id/lessonId/startSeconds/title", async () => {
+    const { chapter } = prisma as unknown as {
+      chapter: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    const row = { id: "chap-1", lessonId: "lesson-1", startSeconds: 42, title: "Intro" };
+    chapter.findUnique.mockResolvedValueOnce(row);
+
+    const result = await chapterStore.findChapterById("chap-1");
+
+    expect(chapter.findUnique).toHaveBeenCalledTimes(1);
+    expect(chapter.findUnique).toHaveBeenCalledWith({
+      where: { id: "chap-1" },
+      select: { id: true, lessonId: true, startSeconds: true, title: true },
+    });
+    expect(result).toEqual(row);
+  });
+
+  it("missing chapter -> null", async () => {
+    const { chapter } = prisma as unknown as {
+      chapter: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    chapter.findUnique.mockResolvedValueOnce(null);
+
+    const result = await chapterStore.findChapterById("ghost");
+
+    expect(result).toBeNull();
+  });
+});
+
+describe("chapterStore.listByLesson", () => {
+  beforeEach(() => {
+    (prisma as unknown as { chapter: unknown }).chapter = {
+      findMany: vi.fn(),
+    };
+  });
+
+  it("issues a single findMany scoped by lessonId, ordered by startSeconds asc", async () => {
+    const { chapter } = prisma as unknown as {
+      chapter: { findMany: ReturnType<typeof vi.fn> };
+    };
+    const rows = [
+      { id: "chap-1", lessonId: "lesson-1", startSeconds: 0, title: "Intro" },
+      { id: "chap-2", lessonId: "lesson-1", startSeconds: 90, title: "Deep dive" },
+    ];
+    chapter.findMany.mockResolvedValueOnce(rows);
+
+    const result = await chapterStore.listByLesson("lesson-1");
+
+    expect(chapter.findMany).toHaveBeenCalledTimes(1);
+    expect(chapter.findMany).toHaveBeenCalledWith({
+      where: { lessonId: "lesson-1" },
+      select: { id: true, lessonId: true, startSeconds: true, title: true },
+      orderBy: { startSeconds: "asc" },
+    });
+    expect(result).toEqual(rows);
+  });
+});
+
+describe("chapterStore.createChapter", () => {
+  beforeEach(() => {
+    (prisma as unknown as { chapter: unknown }).chapter = {
+      create: vi.fn(),
+    };
+  });
+
+  it("issues a single create with the exact data shape and returns {id}", async () => {
+    const { chapter } = prisma as unknown as {
+      chapter: { create: ReturnType<typeof vi.fn> };
+    };
+    chapter.create.mockResolvedValueOnce({ id: "chap-1" });
+
+    const result = await chapterStore.createChapter({
+      lessonId: "lesson-1",
+      startSeconds: 42,
+      title: "Intro",
+    });
+
+    expect(chapter.create).toHaveBeenCalledTimes(1);
+    expect(chapter.create).toHaveBeenCalledWith({
+      data: { lessonId: "lesson-1", startSeconds: 42, title: "Intro" },
+      select: { id: true },
+    });
+    expect(result).toEqual({ id: "chap-1" });
+  });
+
+  it("propagates a P2002 unique-violation rejection (no catch — core maps it)", async () => {
+    const { chapter } = prisma as unknown as {
+      chapter: { create: ReturnType<typeof vi.fn> };
+    };
+    const p2002 = Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+    chapter.create.mockRejectedValueOnce(p2002);
+
+    await expect(
+      chapterStore.createChapter({ lessonId: "lesson-1", startSeconds: 42, title: "Intro" }),
+    ).rejects.toBe(p2002);
+  });
+});
+
+describe("chapterStore.updateTitle", () => {
+  beforeEach(() => {
+    (prisma as unknown as { chapter: unknown }).chapter = {
+      update: vi.fn(),
+    };
+  });
+
+  it("issues a single update scoped by id, setting title", async () => {
+    const { chapter } = prisma as unknown as {
+      chapter: { update: ReturnType<typeof vi.fn> };
+    };
+    chapter.update.mockResolvedValueOnce({});
+
+    await chapterStore.updateTitle("chap-1", "New Title");
+
+    expect(chapter.update).toHaveBeenCalledTimes(1);
+    expect(chapter.update).toHaveBeenCalledWith({
+      where: { id: "chap-1" },
+      data: { title: "New Title" },
+    });
+  });
+});
+
+describe("chapterStore.moveChapter", () => {
+  beforeEach(() => {
+    (prisma as unknown as { chapter: unknown }).chapter = {
+      update: vi.fn(),
+    };
+  });
+
+  it("issues a single update scoped by id, setting startSeconds", async () => {
+    const { chapter } = prisma as unknown as {
+      chapter: { update: ReturnType<typeof vi.fn> };
+    };
+    chapter.update.mockResolvedValueOnce({});
+
+    await chapterStore.moveChapter("chap-1", 120);
+
+    expect(chapter.update).toHaveBeenCalledTimes(1);
+    expect(chapter.update).toHaveBeenCalledWith({
+      where: { id: "chap-1" },
+      data: { startSeconds: 120 },
+    });
+  });
+
+  it("propagates a P2002 unique-violation rejection (no catch — core maps it)", async () => {
+    const { chapter } = prisma as unknown as {
+      chapter: { update: ReturnType<typeof vi.fn> };
+    };
+    const p2002 = Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+    chapter.update.mockRejectedValueOnce(p2002);
+
+    await expect(chapterStore.moveChapter("chap-1", 120)).rejects.toBe(p2002);
+  });
+});
+
+describe("chapterStore.deleteChapter", () => {
+  beforeEach(() => {
+    (prisma as unknown as { chapter: unknown }).chapter = {
+      delete: vi.fn(),
+    };
+  });
+
+  it("issues a single delete scoped by id", async () => {
+    const { chapter } = prisma as unknown as {
+      chapter: { delete: ReturnType<typeof vi.fn> };
+    };
+    chapter.delete.mockResolvedValueOnce({});
+
+    await chapterStore.deleteChapter("chap-1");
+
+    expect(chapter.delete).toHaveBeenCalledTimes(1);
+    expect(chapter.delete).toHaveBeenCalledWith({ where: { id: "chap-1" } });
+  });
+});
+
+describe("lessonLookupStore.findLessonForChapter", () => {
+  beforeEach(() => {
+    (prisma as unknown as { contentNode: unknown }).contentNode = {
+      findUnique: vi.fn(),
+    };
+  });
+
+  it("issues a single findUnique scoped by id, selecting id/courseId/type/durationSeconds", async () => {
+    const { contentNode } = prisma as unknown as {
+      contentNode: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    const row = { id: "lesson-1", courseId: "course-1", type: "lesson", durationSeconds: 600 };
+    contentNode.findUnique.mockResolvedValueOnce(row);
+
+    const result = await lessonLookupStore.findLessonForChapter("lesson-1");
+
+    expect(contentNode.findUnique).toHaveBeenCalledTimes(1);
+    expect(contentNode.findUnique).toHaveBeenCalledWith({
+      where: { id: "lesson-1" },
+      select: { id: true, courseId: true, type: true, durationSeconds: true },
+    });
+    expect(result).toEqual(row);
+  });
+
+  it("missing lesson -> null", async () => {
+    const { contentNode } = prisma as unknown as {
+      contentNode: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    contentNode.findUnique.mockResolvedValueOnce(null);
+
+    const result = await lessonLookupStore.findLessonForChapter("ghost");
+
+    expect(result).toBeNull();
   });
 });

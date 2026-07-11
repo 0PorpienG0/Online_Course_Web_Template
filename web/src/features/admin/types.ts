@@ -332,3 +332,54 @@ export interface VideoCleanupStore {
    *  delete cascades away its content nodes. */
   listCourseVideoGuids(courseId: string): Promise<string[]>;
 }
+
+// ---------------------------------------------------------------------------
+// Chapter creation tool PR-A — pure in-video Chapter authoring
+// (startSeconds + title per lesson ContentNode). Mirrors the T5 ContentNode
+// seams above: a narrow store interface per concern, local string-union
+// convention for enums, and a dedicated lookup shape (LessonForChapterRow)
+// rather than widening NodeRow (same reason LessonVideoRef is separate).
+// ---------------------------------------------------------------------------
+
+/** One Chapter marker row. */
+export interface ChapterRow {
+  id: string;
+  lessonId: string;
+  startSeconds: number;
+  title: string;
+}
+
+/** Insert shape for a new Chapter row (createChapter). */
+export interface CreateChapterData {
+  lessonId: string;
+  startSeconds: number;
+  title: string;
+}
+
+/** Chapter write/lookup seam for admin chapter authoring. */
+export interface ChapterStore {
+  findChapterById(id: string): Promise<ChapterRow | null>;
+  listByLesson(lessonId: string): Promise<ChapterRow[]>;
+  /** Insert one chapter. Throws Prisma P2002 on the
+   *  `@@unique([lessonId,startSeconds])` conflict. */
+  createChapter(data: CreateChapterData): Promise<{ id: string }>;
+  updateTitle(id: string, title: string): Promise<void>;
+  /** Throws Prisma P2002 on the `@@unique([lessonId,startSeconds])` conflict. */
+  moveChapter(id: string, startSeconds: number): Promise<void>;
+  deleteChapter(id: string): Promise<void>;
+}
+
+/** Minimal lesson row for ownership + ER2 duration-bound resolution
+ * (findLessonForChapter). A dedicated read shape rather than widening
+ * NodeRow — same reason LessonVideoRef is kept separate from NodeRow. */
+export interface LessonForChapterRow {
+  id: string;
+  courseId: string;
+  type: ContentNodeType;
+  durationSeconds: number | null;
+}
+
+/** Lesson lookup seam needed by chapter-core.ts. */
+export interface LessonLookupStore {
+  findLessonForChapter(lessonId: string): Promise<LessonForChapterRow | null>;
+}
