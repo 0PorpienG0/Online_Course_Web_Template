@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useId, useRef } from "react";
+import React, { useEffect, useId, useReducer, useRef } from "react";
 import { createPortal } from "react-dom";
 
 import { cn } from "@/shared/utils/cn";
@@ -13,7 +13,15 @@ import { cn } from "@/shared/utils/cn";
 // Tab focus-trap, save/restore focus, scroll lock) but renders as a simple
 // centered modal styled with the shadcn/base design tokens instead of the
 // player's bottom-sheet chrome/animation.
+//
+// Portal target: normally document.body, but when a native fullscreen
+// element is active (e.g. a fullscreened <video>/container), the dialog
+// portals INTO that element instead so it remains visible above it. See
+// features/player/use-fullscreen.ts for the same WebKit-prefixed-fullscreen
+// casting pattern.
 // ---------------------------------------------------------------------------
+
+type WebkitDoc = Document & { webkitFullscreenElement?: Element | null };
 
 export interface DialogProps {
   /** Whether the dialog is visible. */
@@ -38,6 +46,27 @@ function Dialog({ open, onClose, title, labelledBy, children }: DialogProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const savedFocus = useRef<Element | null>(null);
   const savedOverflow = useRef<string>("");
+  const [, bumpFullscreenTick] = useReducer((n: number) => n + 1, 0);
+
+  // Live re-target on fullscreen change — while open, listen for both the
+  // standard and WebKit-prefixed events and force a re-render so `target`
+  // (computed below, during render) is recomputed. The dialog must never
+  // close on fullscreen change; this only moves its portal target.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (!open) return;
+
+    function handleFullscreenChange() {
+      bumpFullscreenTick();
+    }
+
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
+    };
+  }, [open]);
 
   // Scroll lock + focus save/restore — restored synchronously on close/unmount.
   useEffect(() => {
@@ -127,6 +156,14 @@ function Dialog({ open, onClose, title, labelledBy, children }: DialogProps) {
   if (!open) return null;
   if (typeof document === "undefined") return null;
 
+  // Computed live during render (not in an effect) so the very first open —
+  // including the already-fullscreen-when-opened case — mounts into the
+  // correct parent before the panel-focus setTimeout effect above runs.
+  const target =
+    document.fullscreenElement ??
+    (document as WebkitDoc).webkitFullscreenElement ??
+    document.body;
+
   const ariaLabelledBy = labelledBy ?? (title ? titleId : undefined);
 
   const portal = (
@@ -163,7 +200,7 @@ function Dialog({ open, onClose, title, labelledBy, children }: DialogProps) {
     </>
   );
 
-  return createPortal(portal, document.body);
+  return createPortal(portal, target);
 }
 
 export { Dialog };

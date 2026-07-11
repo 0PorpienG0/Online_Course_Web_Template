@@ -12,6 +12,12 @@ import { Dialog } from "./dialog";
 
 afterEach(() => {
   cleanup();
+  // Restore fullscreenElement back to a configurable null so tests don't leak
+  // fullscreen state into each other.
+  Object.defineProperty(document, "fullscreenElement", {
+    configurable: true,
+    value: null,
+  });
 });
 
 describe("Dialog", () => {
@@ -118,5 +124,82 @@ describe("Dialog", () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(trigger);
     });
+  });
+
+  it("portals to document.body when not fullscreen", () => {
+    const fsEl = document.createElement("div");
+    document.body.appendChild(fsEl);
+
+    render(
+      <Dialog open={true} onClose={() => {}}>
+        <p>Body</p>
+      </Dialog>
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(fsEl.contains(dialog)).toBe(false);
+    expect(document.body.contains(dialog)).toBe(true);
+
+    fsEl.remove();
+  });
+
+  it("portals into document.fullscreenElement when it is set at open time", () => {
+    const fsEl = document.createElement("div");
+    document.body.appendChild(fsEl);
+    Object.defineProperty(document, "fullscreenElement", {
+      configurable: true,
+      value: fsEl,
+    });
+
+    render(
+      <Dialog open={true} onClose={() => {}}>
+        <p>Body</p>
+      </Dialog>
+    );
+
+    const dialog = screen.getByRole("dialog");
+    expect(fsEl.contains(dialog)).toBe(true);
+
+    fsEl.remove();
+  });
+
+  it("re-targets body -> fsEl -> body on fullscreenchange while open", () => {
+    const fsEl = document.createElement("div");
+    document.body.appendChild(fsEl);
+
+    render(
+      <Dialog open={true} onClose={() => {}}>
+        <p>Body</p>
+      </Dialog>
+    );
+
+    let dialog = screen.getByRole("dialog");
+    expect(document.body.contains(dialog)).toBe(true);
+    expect(fsEl.contains(dialog)).toBe(false);
+
+    act(() => {
+      Object.defineProperty(document, "fullscreenElement", {
+        configurable: true,
+        value: fsEl,
+      });
+      document.dispatchEvent(new Event("fullscreenchange"));
+    });
+
+    dialog = screen.getByRole("dialog");
+    expect(fsEl.contains(dialog)).toBe(true);
+
+    act(() => {
+      Object.defineProperty(document, "fullscreenElement", {
+        configurable: true,
+        value: null,
+      });
+      document.dispatchEvent(new Event("fullscreenchange"));
+    });
+
+    dialog = screen.getByRole("dialog");
+    expect(document.body.contains(dialog)).toBe(true);
+    expect(fsEl.contains(dialog)).toBe(false);
+
+    fsEl.remove();
   });
 });
