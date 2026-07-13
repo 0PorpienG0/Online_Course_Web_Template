@@ -674,7 +674,7 @@ describe("CoursePlayer — status UI (CP5)", () => {
     expect(screen.getByText(/logged out/i)).toBeInTheDocument();
   });
 
-  it("capped → shows terminal message", async () => {
+  it("capped → shows terminal message + honest help copy + still has 'Back to course' (Q5 — display + copy only, no extend lever)", async () => {
     await renderAndWaitForBootstrap();
 
     await act(async () => {
@@ -682,6 +682,12 @@ describe("CoursePlayer — status UI (CP5)", () => {
     });
 
     expect(screen.getByText(/watch time/i)).toBeInTheDocument();
+    expect(
+      screen.getByText("Contact your tutor if you need more time.", { exact: false }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Back to course" }),
+    ).toBeInTheDocument();
   });
 
   it("ended → shows terminal message", async () => {

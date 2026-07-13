@@ -80,6 +80,7 @@ import { useRouter } from "next/navigation";
 import { Loader2, X } from "lucide-react";
 
 import { WatermarkOverlay } from "./watermark-overlay";
+import { WatchBudgetChip } from "@/features/video-protect/watch-budget-chip";
 import { CenterControls } from "./center-controls";
 import { SeekFlash, SEEK_FLASH_DURATION_MS, type SeekFlashState } from "./seek-flash";
 import { VolumeFlash, VOLUME_FLASH_DURATION_MS, type VolumeFlashState } from "./volume-flash";
@@ -217,6 +218,16 @@ const STATUS_TERMINAL_MESSAGES: Partial<Record<SessionStatus, string>> = {
   // A4: another device claimed the single-playhead lease. The session itself
   // stays valid (no logout) — this is purely a playback-layer takeover.
   takenover: "Playback was taken over on another device",
+};
+
+// F13/Q5: an optional secondary help line shown beneath the main terminal
+// message, for statuses whose next step isn't self-evident from the headline
+// alone. Display + copy only — no "extend"/one-click lever exists (or is
+// planned) here; a capped student's only path today is contacting their
+// tutor out-of-band.
+const STATUS_TERMINAL_HELP: Partial<Record<SessionStatus, string>> = {
+  capped:
+    "You've reached the watch-time limit for this course. Contact your tutor if you need more time.",
 };
 
 // F12: every terminal reason the player can land on, spanning BOTH sources —
@@ -566,6 +577,12 @@ export function PlayerCore({
   // --- Fail-closed state ---
   const [watermarkReady, setWatermarkReady] = useState(false);
   const [status, setStatus] = useState<SessionStatus>("idle");
+
+  // F13/Q4 — watch-time budget remaining (seconds), pushed by the session's
+  // heartbeat via SessionAttachContext.setRemaining. null = uncapped/unknown
+  // (no session has reported yet, or the session has no cap). Feeds the quiet
+  // WatchBudgetChip only — display-only, never gates canPlay.
+  const [remaining, setRemaining] = useState<number | null>(null);
 
   // Derived gate: watermark term only applies when a watermark capability is
   // injected (watch). Authoring has no watermark, so the gate drops that term
@@ -1477,6 +1494,9 @@ export function PlayerCore({
         setFailMessage: (message) => {
           if (!cancelled) setTerminalMessage(message);
         },
+        setRemaining: (s) => {
+          if (!cancelled) setRemaining(s);
+        },
       });
     }
 
@@ -1509,6 +1529,12 @@ export function PlayerCore({
     terminalMessage === null ? STATUS_TERMINAL_MESSAGES[status] ?? null : null;
   const showTerminalOverlay = terminalMessage !== null || statusTerminalMessage !== null;
   const terminalText = terminalMessage ?? statusTerminalMessage;
+
+  // F13/Q5: optional secondary help line, same status-driven precedence as
+  // statusTerminalMessage (a bootstrap/HLS terminalMessage has no status-keyed
+  // help — it already carries its own full user-facing message).
+  const terminalHelp =
+    terminalMessage === null ? STATUS_TERMINAL_HELP[status] ?? null : null;
 
   // The reason feeding the action button, mirroring terminalText's precedence:
   // a stored bootstrap/HLS reason wins; otherwise the status IS the reason when
@@ -1962,6 +1988,12 @@ export function PlayerCore({
         </WatermarkErrorBoundary>
       )}
 
+      {/* Watch-budget quiet chip — z-5. Strictly BELOW the watermark (z-10,
+          forensic — must never be occluded) and pointer-events-none so it
+          never intercepts clicks. Renders nothing until the session pushes a
+          remaining budget within the quiet threshold (watchWarningText). */}
+      <WatchBudgetChip remaining={remaining} />
+
       {/* Lesson-title overlay — z-15, pointer-events-none so it never steals the
           center click-to-toggle. Top-down gradient scrim mirrors the control bar's
           bottom-up gradient. Rides barVisible (same 300ms fade as the bar).
@@ -2130,6 +2162,11 @@ export function PlayerCore({
           <p className="px-6 text-sm font-medium text-foreground">
             {terminalText}
           </p>
+          {terminalHelp !== null && (
+            <p className="mt-2 px-6 text-xs text-foreground/60">
+              {terminalHelp}
+            </p>
+          )}
           <button
             ref={terminalButtonRef}
             type="button"
