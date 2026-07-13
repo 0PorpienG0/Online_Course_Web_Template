@@ -12,8 +12,14 @@ export function DashboardEmptyState({ isStaff }: { isStaff: boolean }) {
     <div className="mx-auto max-w-md rounded-xl border border-border bg-background p-8 text-center shadow-sm">
       <h1 className="text-xl font-semibold tracking-tight">No courses yet</h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        Access to courses is assigned by an administrator. Contact your
-        instructor to get enrolled.
+        {isStaff ? (
+          <>You haven&apos;t created any courses yet. Manage your courses in the admin area.</>
+        ) : (
+          <>
+            Access to courses is assigned by an administrator. Contact your
+            instructor to get enrolled.
+          </>
+        )}
       </p>
       {isStaff && (
         <Link href="/admin" className={cn(buttonVariants({ variant: "outline" }), "mt-6")}>
