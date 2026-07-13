@@ -358,6 +358,7 @@ export function WatchShell({
       nextLessonId={nextRecordedInFlattenedOrder(outline, currentLessonId)}
       chapters={currentEntry?.chapters}
       title={currentEntry?.title}
+      backHref={`/courses/${courseSlug}`}
       onRequestNext={handleRequestNext}
       onCommitPosition={handleCommitPosition}
       autoPlay={autoPlayFlag}

@@ -105,7 +105,7 @@ import {
   normalizeChapters,
   chapterIndexAt,
 } from "./chapters";
-import { BOOTSTRAP_MESSAGES } from "./watch-session";
+import { BOOTSTRAP_MESSAGES, type BootstrapFailReason } from "./watch-session";
 import type {
   PlaybackSession,
   SessionStatus,
@@ -164,6 +164,12 @@ export interface PlayerCoreProps {
    * control bar. Omit/empty → no overlay. Non-interactive (label only).
    */
   title?: string;
+  /**
+   * F12: where the terminal "Back to course" button navigates. Watch supplies
+   * `/courses/${courseSlug}`; defaults to "/courses" when absent (authoring has
+   * no terminal-return concept).
+   */
+  backHref?: string;
   // --- Fullscreen, owned by the FRAME (course-player.tsx) and passed down ---
   /** Mirrors the frame's useFullscreen().isFullscreen. */
   isFullscreen: boolean;
@@ -212,6 +218,31 @@ const STATUS_TERMINAL_MESSAGES: Partial<Record<SessionStatus, string>> = {
   // stays valid (no logout) — this is purely a playback-layer takeover.
   takenover: "Playback was taken over on another device",
 };
+
+// F12: every terminal reason the player can land on, spanning BOTH sources —
+// bootstrap/HLS failures (BootstrapFailReason) and playback status
+// (loggedout/capped/ended/takenover). One union → one action map (below), so
+// no terminal state can be a dead end again.
+type TerminalReason = BootstrapFailReason | "ended" | "takenover";
+
+type TerminalAction = { label: string; kind: "signin" | "back" };
+
+// The single view-layer policy. loggedout → re-auth (closed-app model: bare
+// /login, NO returnTo). Everything else → back to the course.
+const TERMINAL_ACTIONS: Record<TerminalReason, TerminalAction> = {
+  loggedout: { label: "Sign in again", kind: "signin" },
+  capped: { label: "Back to course", kind: "back" },
+  expired: { label: "Back to course", kind: "back" },
+  none: { label: "Back to course", kind: "back" },
+  misconfigured: { label: "Back to course", kind: "back" },
+  unsupported: { label: "Back to course", kind: "back" },
+  ended: { label: "Back to course", kind: "back" },
+  takenover: { label: "Back to course", kind: "back" },
+};
+
+// Fallback when a terminal overlay shows but no reason is known (a runtime
+// setFailMessage after a successful bootstrap): default to "back".
+const DEFAULT_TERMINAL_ACTION: TerminalAction = { label: "Back to course", kind: "back" };
 
 // Standard rendition ladder Bunny encodes, as (vertical height, horizontal
 // width) pairs. Bunny's manifest reports the *width* in the field hls.js
@@ -521,6 +552,7 @@ export function PlayerCore({
   capture,
   chapters,
   title,
+  backHref = "/courses",
   isFullscreen,
   isPseudoFullscreen,
   toggleFullscreen,
@@ -549,6 +581,11 @@ export function PlayerCore({
   // failures (unsupported browser, fatal network/media — mapped via
   // BOOTSTRAP_MESSAGES below). Replaces the old bootstrapFailReason enum.
   const [terminalMessage, setTerminalMessage] = useState<string | null>(null);
+
+  // F12: the bootstrap/HLS failure reason stored ALONGSIDE terminalMessage so
+  // the terminal overlay can pick an exit action. Null for status-driven
+  // terminals (the status IS the reason) and for runtime setFailMessage.
+  const [terminalReason, setTerminalReason] = useState<BootstrapFailReason | null>(null);
 
   // D6: true while a fatal-NETWORK retry is in flight — reuses the reconnecting banner.
   const [hlsRecovering, setHlsRecovering] = useState(false);
@@ -1265,6 +1302,7 @@ export function PlayerCore({
 
       if (!result.ok) {
         setTerminalMessage(result.message);
+        setTerminalReason(result.reason ?? null);
         return;
       }
 
@@ -1299,6 +1337,7 @@ export function PlayerCore({
       // very old browsers). Show an honest message instead of a silent black box.
       if (!Hls.isSupported()) {
         setTerminalMessage(BOOTSTRAP_MESSAGES.unsupported);
+        setTerminalReason("unsupported");
         return;
       }
 
@@ -1367,8 +1406,11 @@ export function PlayerCore({
           } else {
             // Retries exhausted — give up, show terminal.
             hls.destroy();
+            hlsDestroyedRef.current = true;
+            hlsInstanceRef.current = null;
             setHlsRecovering(false);
             setTerminalMessage(BOOTSTRAP_MESSAGES.misconfigured);
+            setTerminalReason("misconfigured");
           }
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
           if (hlsMediaRetriesRef.current === 0) {
@@ -1383,13 +1425,19 @@ export function PlayerCore({
           } else {
             // Both recovery attempts failed — give up rather than loop forever.
             hls.destroy();
+            hlsDestroyedRef.current = true;
+            hlsInstanceRef.current = null;
             setHlsRecovering(false);
             setTerminalMessage(BOOTSTRAP_MESSAGES.misconfigured);
+            setTerminalReason("misconfigured");
           }
         } else {
           // Unknown fatal — give up.
           hls.destroy();
+          hlsDestroyedRef.current = true;
+          hlsInstanceRef.current = null;
           setTerminalMessage(BOOTSTRAP_MESSAGES.misconfigured);
+          setTerminalReason("misconfigured");
         }
       });
 
@@ -1453,21 +1501,55 @@ export function PlayerCore({
   }, [lessonId, session]);
 
   // ---------------------------------------------------------------------------
-  // A4 — Playback-lease takeover: pause + tear down HLS the moment another
-  // device claims the lease. The dialog is a hard stop; the video must not
-  // keep playing (audio) behind it. Session stays valid — no logout, no
-  // cookie clearing, no endpoint call. OK (rendered in the terminal overlay
-  // below) simply navigates away.
+  // F12: terminal derivations (hoisted above the teardown effect so it can
+  // depend on showTerminalOverlay). terminalMessage (bootstrap/HLS) wins over a
+  // status-driven message, exactly as before.
+  // ---------------------------------------------------------------------------
+  const statusTerminalMessage =
+    terminalMessage === null ? STATUS_TERMINAL_MESSAGES[status] ?? null : null;
+  const showTerminalOverlay = terminalMessage !== null || statusTerminalMessage !== null;
+  const terminalText = terminalMessage ?? statusTerminalMessage;
+
+  // The reason feeding the action button, mirroring terminalText's precedence:
+  // a stored bootstrap/HLS reason wins; otherwise the status IS the reason when
+  // it's a terminal status.
+  const statusReason: TerminalReason | null =
+    STATUS_TERMINAL_MESSAGES[status] != null ? (status as TerminalReason) : null;
+  const effectiveTerminalReason: TerminalReason | null =
+    terminalMessage !== null ? terminalReason : statusReason;
+  // The `?? DEFAULT_TERMINAL_ACTION` is load-bearing, not defensive dressing:
+  // statusReason reaches TERMINAL_ACTIONS via a `status as TerminalReason` cast
+  // that the compiler can't verify, so a future STATUS_TERMINAL_MESSAGES key
+  // that isn't a TerminalReason would resolve to `undefined` here. Falling back
+  // to "Back to course" keeps the "never a dead end" invariant even then.
+  const terminalAction: TerminalAction =
+    (effectiveTerminalReason !== null
+      ? TERMINAL_ACTIONS[effectiveTerminalReason]
+      : undefined) ?? DEFAULT_TERMINAL_ACTION;
+
+  // ---------------------------------------------------------------------------
+  // F12 — the moment the player reaches ANY terminal state, pause + tear down
+  // HLS so the video can't keep playing (audio) behind the overlay. Every
+  // terminal reason is non-recoverable; `reconnecting` is deliberately NOT
+  // terminal so it stays excluded. hlsDestroyedRef guards double-destroy (the
+  // bootstrap effect's own cleanup, and the fatal-HLS ERROR handlers above,
+  // may already have destroyed the same instance).
   // ---------------------------------------------------------------------------
   useEffect(() => {
-    if (status !== "takenover") return;
+    if (!showTerminalOverlay) return;
     videoRef.current?.pause();
     if (hlsInstanceRef.current && !hlsDestroyedRef.current) {
       hlsDestroyedRef.current = true;
       hlsInstanceRef.current.destroy();
       hlsInstanceRef.current = null;
     }
-  }, [status]);
+  }, [showTerminalOverlay]);
+
+  // F12/a11y: move focus to the exit button when the terminal overlay appears.
+  const terminalButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (showTerminalOverlay) terminalButtonRef.current?.focus();
+  }, [showTerminalOverlay]);
 
   // ---------------------------------------------------------------------------
   // Video event handlers
@@ -1762,15 +1844,9 @@ export function PlayerCore({
   // Render helpers
   // ---------------------------------------------------------------------------
 
-  // Status-driven terminal message (during playback, after bootstrap success).
-  // T3: terminalMessage now covers session mint failures AND PlayerCore's own
-  // HLS-layer failures (unsupported / fatal network/media) — it takes
-  // priority over a status-driven message exactly as bootstrapFailReason did.
-  const statusTerminalMessage =
-    terminalMessage === null ? STATUS_TERMINAL_MESSAGES[status] ?? null : null;
-
-  const showTerminalOverlay = terminalMessage !== null || statusTerminalMessage !== null;
-  const terminalText = terminalMessage ?? statusTerminalMessage;
+  // statusTerminalMessage / showTerminalOverlay / terminalText / terminalAction
+  // are now computed above (hoisted ahead of the teardown effect) — see F12
+  // terminal derivations block.
 
   // Reconnecting banner (non-blocking — do NOT pause).
   // D6: hlsRecovering reuses this banner for fatal-network startLoad() retries.
@@ -2039,33 +2115,36 @@ export function PlayerCore({
         </button>
       )}
 
-      {/* Terminal overlay — z-30: bootstrap failure OR session terminal status */}
+      {/* Terminal overlay — z-30: bootstrap failure OR session terminal status.
+          F12: OPAQUE (bg-background, not the old translucent bg-background/80)
+          — the teardown effect above already paused + tore down HLS, but an
+          opaque overlay is belt-and-suspenders against any residual frame
+          showing through, and every terminal reason now renders an exit
+          action button (never a dead end). */}
       {showTerminalOverlay && terminalText !== null && (
         <div
-          className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-background/80 text-center"
+          className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-background text-center"
           role="status"
           aria-live="assertive"
         >
           <p className="px-6 text-sm font-medium text-foreground">
             {terminalText}
           </p>
-          {/* A4: takenover is the only terminal status with an active next
-              step — the session is still valid, so OK just navigates the
-              user off the now-dead player rather than leaving them stuck. */}
-          {status === "takenover" && (
-            <button
-              type="button"
-              onClick={() => {
-                // TODO: point at a dedicated "My Courses" page once one
-                // exists — /courses is the catalog / de-facto courses
-                // landing page today.
-                router.push("/courses");
-              }}
-              className="mt-4 rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background hover:opacity-90"
-            >
-              OK
-            </button>
-          )}
+          <button
+            ref={terminalButtonRef}
+            type="button"
+            onClick={() => {
+              // Belt-and-suspenders: SPA nav should auto-exit the Fullscreen
+              // API, but exit explicitly first (safe when not fullscreen).
+              exitFullscreen();
+              // loggedout → re-auth (bare /login, no returnTo). Otherwise back
+              // to the course.
+              router.push(terminalAction.kind === "signin" ? "/login" : backHref);
+            }}
+            className="mt-4 rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background hover:opacity-90"
+          >
+            {terminalAction.label}
+          </button>
         </div>
       )}
 

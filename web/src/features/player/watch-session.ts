@@ -69,7 +69,7 @@ async function mint(lessonId: string): Promise<MintResult> {
       body: JSON.stringify({ lessonId }),
     });
   } catch {
-    return { ok: false, message: BOOTSTRAP_MESSAGES.misconfigured };
+    return { ok: false, message: BOOTSTRAP_MESSAGES.misconfigured, reason: "misconfigured" };
   }
 
   if (!response.ok) {
@@ -86,14 +86,14 @@ async function mint(lessonId: string): Promise<MintResult> {
         // fallthrough — use default "misconfigured"
       }
     }
-    return { ok: false, message: BOOTSTRAP_MESSAGES[reason] };
+    return { ok: false, message: BOOTSTRAP_MESSAGES[reason], reason };
   }
 
   let body: MintOkResponse;
   try {
     body = (await response.json()) as MintOkResponse;
   } catch {
-    return { ok: false, message: BOOTSTRAP_MESSAGES.misconfigured };
+    return { ok: false, message: BOOTSTRAP_MESSAGES.misconfigured, reason: "misconfigured" };
   }
 
   const value: MintOk = {

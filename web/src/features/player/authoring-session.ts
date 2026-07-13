@@ -99,7 +99,15 @@ async function mintOnce(lessonId: string): Promise<MintResult> {
 
   if (!res.ok) {
     const reason = await reasonFromResponse(res);
-    return { ok: false, message: FAIL_MESSAGES[reason] };
+    // F12: authoring's failure-reason set doesn't map onto BootstrapFailReason
+    // except for "loggedout" (the only reason shared with the watch side) —
+    // everything else omits `reason`, which the terminal overlay treats as
+    // "back to course" (there's no dedicated authoring exit action).
+    return {
+      ok: false,
+      message: FAIL_MESSAGES[reason],
+      reason: reason === "loggedout" ? "loggedout" : undefined,
+    };
   }
 
   let body: MintOkResponse;

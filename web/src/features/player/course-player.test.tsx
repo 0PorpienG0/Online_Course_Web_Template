@@ -530,7 +530,7 @@ describe("CoursePlayer — mint-bootstrap success (CP3)", () => {
 // ===========================================================================
 
 describe("CoursePlayer — bootstrap failure (CP4)", () => {
-  it("500 → shows 'Video unavailable' message", async () => {
+  it("500 → shows 'Video unavailable' message + F12 'Back to course' button → /courses", async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve(mintFailResponse(500, { ok: false, reason: "misconfigured" })),
     );
@@ -540,6 +540,10 @@ describe("CoursePlayer — bootstrap failure (CP4)", () => {
     await waitFor(() => {
       expect(screen.getByText(/video unavailable/i)).toBeInTheDocument();
     });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+    });
+    expect(mockRouterPush).toHaveBeenCalledWith("/courses");
   });
 
   it("500 → data-testid='watermark' STILL present (E2E contract)", async () => {
@@ -554,7 +558,7 @@ describe("CoursePlayer — bootstrap failure (CP4)", () => {
     });
   });
 
-  it("401 → shows 'logged out' message", async () => {
+  it("401 → shows 'logged out' message + F12 'Sign in again' button → /login", async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve(mintFailResponse(401, { ok: false })),
     );
@@ -564,9 +568,13 @@ describe("CoursePlayer — bootstrap failure (CP4)", () => {
     await waitFor(() => {
       expect(screen.getByText(/logged out/i)).toBeInTheDocument();
     });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+    });
+    expect(mockRouterPush).toHaveBeenCalledWith("/login");
   });
 
-  it("403 capped → shows 'watch time' message", async () => {
+  it("403 capped → shows 'watch time' message + F12 'Back to course' button → /courses", async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve(mintFailResponse(403, { ok: false, reason: "capped" })),
     );
@@ -576,9 +584,13 @@ describe("CoursePlayer — bootstrap failure (CP4)", () => {
     await waitFor(() => {
       expect(screen.getByText(/watch time/i)).toBeInTheDocument();
     });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+    });
+    expect(mockRouterPush).toHaveBeenCalledWith("/courses");
   });
 
-  it("403 expired → shows 'expired' message", async () => {
+  it("403 expired → shows 'expired' message + F12 'Back to course' button → /courses", async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve(mintFailResponse(403, { ok: false, reason: "expired" })),
     );
@@ -588,9 +600,13 @@ describe("CoursePlayer — bootstrap failure (CP4)", () => {
     await waitFor(() => {
       expect(screen.getByText(/expired/i)).toBeInTheDocument();
     });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+    });
+    expect(mockRouterPush).toHaveBeenCalledWith("/courses");
   });
 
-  it("403 none → shows 'No access' message", async () => {
+  it("403 none → shows 'No access' message + F12 'Back to course' button → /courses", async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve(mintFailResponse(403, { ok: false, reason: "none" })),
     );
@@ -600,6 +616,10 @@ describe("CoursePlayer — bootstrap failure (CP4)", () => {
     await waitFor(() => {
       expect(screen.getByText(/no access/i)).toBeInTheDocument();
     });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+    });
+    expect(mockRouterPush).toHaveBeenCalledWith("/courses");
   });
 
   it("bootstrap failure does NOT beat the controller", async () => {
@@ -2258,7 +2278,7 @@ describe("CoursePlayer — chapter system (CP24)", () => {
 // ===========================================================================
 
 describe("CoursePlayer — takenover terminal dialog (A4)", () => {
-  it("shows the taken-over message AND an OK button (unlike other terminal statuses)", async () => {
+  it("shows the taken-over message AND a 'Back to course' button (F12 — every terminal has an exit)", async () => {
     await renderAndWaitForBootstrap();
 
     await act(async () => {
@@ -2268,21 +2288,72 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
     expect(
       screen.getByText(/taken over on another device/i),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "OK" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Back to course" }),
+    ).toBeInTheDocument();
   });
 
-  it("other terminal statuses (capped) do NOT render an OK button", async () => {
+  it("F12: other terminal statuses (capped) ALSO render a 'Back to course' button that navigates to /courses", async () => {
     await renderAndWaitForBootstrap();
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    const pauseSpy = vi.spyOn(video, "pause");
+    expect(mockHlsDestroy).not.toHaveBeenCalled();
 
     await act(async () => {
       _latestStatusCallback?.("capped");
     });
 
     expect(screen.getByText(/watch time/i)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "OK" })).toBeNull();
+    // F12: the video must not keep playing (audio) behind ANY terminal overlay,
+    // not just takenover.
+    expect(pauseSpy).toHaveBeenCalled();
+    expect(mockHlsDestroy).toHaveBeenCalled();
+    // F12: the overlay is OPAQUE (bg-background), not the old translucent
+    // bg-background/80 — a content leak fix.
+    const overlay = screen.getByRole("status");
+    expect(overlay.classList.contains("bg-background")).toBe(true);
+    expect(overlay.classList.contains("bg-background/80")).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+    });
+
+    expect(mockRouterPush).toHaveBeenCalledWith("/courses");
   });
 
-  it("clicking OK navigates to /courses via router.push", async () => {
+  it("F12: ended STATUS renders a 'Back to course' button that navigates to /courses", async () => {
+    await renderAndWaitForBootstrap();
+
+    await act(async () => {
+      _latestStatusCallback?.("ended");
+    });
+
+    expect(screen.getByText(/access has ended/i)).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+    });
+    expect(mockRouterPush).toHaveBeenCalledWith("/courses");
+  });
+
+  it("F12: loggedout STATUS renders a 'Sign in again' button that navigates to /login (NOT backHref)", async () => {
+    await renderAndWaitForBootstrap();
+
+    await act(async () => {
+      _latestStatusCallback?.("loggedout");
+    });
+
+    expect(screen.getByText(/logged out/i)).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Sign in again" });
+    expect(button).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(mockRouterPush).toHaveBeenCalledWith("/login");
+  });
+
+  it("clicking 'Back to course' navigates to /courses via router.push (backHref default)", async () => {
     await renderAndWaitForBootstrap();
 
     await act(async () => {
@@ -2290,10 +2361,27 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "OK" }));
+      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
     });
 
     expect(mockRouterPush).toHaveBeenCalledWith("/courses");
+  });
+
+  it("F12: honors a custom backHref prop instead of the /courses default", async () => {
+    await renderAndWaitForBootstrap({
+      ...VALID_PROPS,
+      backHref: "/courses/some-slug",
+    });
+
+    await act(async () => {
+      _latestStatusCallback?.("takenover");
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+    });
+
+    expect(mockRouterPush).toHaveBeenCalledWith("/courses/some-slug");
   });
 
   it("pauses the video and tears down the HLS instance on takeover", async () => {
@@ -2323,13 +2411,36 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
       _latestStatusCallback?.("takenover");
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "OK" }));
+      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
     });
 
     // No additional fetch calls (no logout endpoint hit) — session stays valid.
     expect(
       (global.fetch as ReturnType<typeof vi.fn>).mock.calls.length,
     ).toBe(fetchCallsBefore);
+    expect(mockRouterPush).toHaveBeenCalledWith("/courses");
+  });
+
+  it("F12: clicking the exit button while pseudo-fullscreen exits fullscreen (jsdom has no native Fullscreen API)", async () => {
+    await renderAndWaitForBootstrap();
+
+    // Enter pseudo-fullscreen via the control bar's fullscreen toggle.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+    });
+    expect(document.body.style.overflow).toBe("hidden");
+
+    await act(async () => {
+      _latestStatusCallback?.("capped");
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+    });
+
+    // exit() restores body overflow — an observable proof exitFullscreen ran
+    // before the navigation.
+    expect(document.body.style.overflow).not.toBe("hidden");
     expect(mockRouterPush).toHaveBeenCalledWith("/courses");
   });
 });
