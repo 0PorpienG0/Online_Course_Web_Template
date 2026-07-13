@@ -223,6 +223,7 @@ describe("createWatchSession().attach", () => {
       tokenRef,
       setStatus: vi.fn(),
       setFailMessage: vi.fn(),
+      setRemaining: vi.fn(),
       ...overrides,
     };
   }
@@ -242,6 +243,17 @@ describe("createWatchSession().attach", () => {
     );
     expect(mockControllerAttach).toHaveBeenCalledWith(ctx.video);
     expect(mockControllerAccessCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it("wires onRemaining to ctx.setRemaining", () => {
+    const ctx = makeCtx();
+    const session = createWatchSession();
+
+    session.attach(ctx);
+
+    expect(mockCreateProtectionController).toHaveBeenCalledWith(
+      expect.objectContaining({ onRemaining: ctx.setRemaining }),
+    );
   });
 
   it("wires onStatusChange to ctx.setStatus", () => {

@@ -313,6 +313,69 @@ describe("C4 — client heartbeat loop", () => {
 });
 
 // ---------------------------------------------------------------------------
+// onRemaining — server-authoritative remaining watch-budget seconds, parsed
+// from the {ok:true} heartbeat body and surfaced via the optional dep.
+// ---------------------------------------------------------------------------
+
+describe("onRemaining", () => {
+  it("{ok:true, remainingSeconds:42} → onRemaining is called with 42", async () => {
+    const fetchImpl = makeFetch({ ok: true, token: "tok", expires: 9999, remainingSeconds: 42 });
+    const tokenRef = createTokenRef();
+    const onRemaining = vi.fn();
+    const ctrl = createProtectionController({
+      lessonId: "L1",
+      tokenRef,
+      fetchImpl,
+      onRemaining,
+    });
+
+    await ctrl.beatNow();
+
+    expect(onRemaining).toHaveBeenCalledWith(42);
+  });
+
+  it("{ok:true, remainingSeconds:null} → onRemaining is called with null (uncapped)", async () => {
+    const fetchImpl = makeFetch({ ok: true, token: "tok", expires: 9999, remainingSeconds: null });
+    const tokenRef = createTokenRef();
+    const onRemaining = vi.fn();
+    const ctrl = createProtectionController({
+      lessonId: "L1",
+      tokenRef,
+      fetchImpl,
+      onRemaining,
+    });
+
+    await ctrl.beatNow();
+
+    expect(onRemaining).toHaveBeenCalledWith(null);
+  });
+
+  it("{ok:true} response missing remainingSeconds entirely → onRemaining is called with null (defensive)", async () => {
+    const fetchImpl = makeFetch(okBody());
+    const tokenRef = createTokenRef();
+    const onRemaining = vi.fn();
+    const ctrl = createProtectionController({
+      lessonId: "L1",
+      tokenRef,
+      fetchImpl,
+      onRemaining,
+    });
+
+    await ctrl.beatNow();
+
+    expect(onRemaining).toHaveBeenCalledWith(null);
+  });
+
+  it("does not throw when onRemaining is not provided", async () => {
+    const fetchImpl = makeFetch({ ok: true, token: "tok", expires: 9999, remainingSeconds: 7 });
+    const tokenRef = createTokenRef();
+    const ctrl = createProtectionController({ lessonId: "L1", tokenRef, fetchImpl });
+
+    await expect(ctrl.beatNow()).resolves.not.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Stale-closure guard — ref identity + content after an ok beat
 // ---------------------------------------------------------------------------
 

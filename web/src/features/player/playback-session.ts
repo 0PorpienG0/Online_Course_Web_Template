@@ -93,6 +93,11 @@ export interface SessionAttachContext {
    * (e.g. authoring's re-mint retries exhausted). Renders the terminal overlay.
    */
   setFailMessage: (message: string) => void;
+  /**
+   * Server-authoritative remaining watch-budget seconds from the last beat;
+   * null = uncapped.
+   */
+  setRemaining?: (seconds: number | null) => void;
 }
 
 /**

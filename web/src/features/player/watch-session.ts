@@ -111,6 +111,7 @@ function attach(ctx: SessionAttachContext): () => void {
     lessonId: ctx.lessonId,
     tokenRef: ctx.tokenRef,
     onStatusChange: ctx.setStatus,
+    onRemaining: ctx.setRemaining,
   });
   const detach = controller.attach(ctx.video);
   // Fire one access-check beat so access is confirmed (status → "ok") right

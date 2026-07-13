@@ -108,6 +108,13 @@ export interface ControllerDeps {
    */
   genToken?: () => string;
   onStatusChange?: (s: ProtectionStatus) => void;
+  /**
+   * Server-authoritative remaining watch-budget seconds from the last {ok:true}
+   * heartbeat response's `remainingSeconds` field (see watch-budget.ts).
+   * Called with `null` when uncapped, or when the field is absent from the
+   * response (defensive — an older server or a mismatched mock body).
+   */
+  onRemaining?: (seconds: number | null) => void;
 }
 
 export interface ProtectionController {
@@ -167,6 +174,7 @@ export function createProtectionController(
     now = () => Date.now(),
     genToken = () => crypto.randomUUID(),
     onStatusChange,
+    onRemaining,
   } = deps;
 
   let status: ProtectionStatus = "idle";
@@ -321,6 +329,12 @@ export function createProtectionController(
         };
         tokenRef.current = newValue;
         setStatus("ok");
+        // Defensive: an absent/non-number field (older server, mismatched
+        // mock body) reports as null rather than leaking `undefined` out
+        // through the DI seam.
+        onRemaining?.(
+          typeof body.remainingSeconds === "number" ? body.remainingSeconds : null,
+        );
         return;
       }
 
@@ -475,6 +489,8 @@ interface OkHeartbeatResponse {
   ok: true;
   token: string;
   expires: number;
+  /** Server-authoritative remaining watch-budget seconds; absent on older servers. */
+  remainingSeconds?: number | null;
 }
 
 interface CappedHeartbeatResponse {
