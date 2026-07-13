@@ -43,7 +43,7 @@ export default async function AdminCourseEditorPage({
       </div>
       <div className="space-y-8">
         <CourseEditorForm course={course} />
-        <CourseTreeEditor courseId={course.id} tree={tree} />
+        <CourseTreeEditor courseId={course.id} tree={tree} isAdmin={role === "admin"} />
         <CourseDeleteSection
           courseId={course.id}
           title={course.title}

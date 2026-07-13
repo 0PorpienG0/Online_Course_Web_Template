@@ -49,9 +49,18 @@ const REASON_COPY: Record<string, string> = {
   invalid_input: "Enter a title before saving.",
   not_found: "That item no longer exists — refresh and try again.",
   invalid_parent: "That section no longer exists — refresh and try again.",
-  misconfigured: "Video service is not configured — contact an admin.",
   bunny_error: "Couldn't reach the video service. Try again.",
 };
+
+// F1 — role-aware copy for the "video service not configured" upload
+// failure. An admin can actually fix this (server settings), so they get an
+// actionable nudge; a non-admin teacher can't, so they're pointed at the
+// person who can. Pure + exported so it's unit-testable without rendering.
+export function misconfiguredUploadCopy(isAdmin: boolean): string {
+  return isAdmin
+    ? "Video hosting isn't set up yet. Add your video service credentials in the server settings to enable uploads."
+    : "Video hosting isn't set up yet. Ask your platform administrator to finish setting it up.";
+}
 
 // T8 — per-lesson upload progress. Deliberately SEPARATE from `pendingNodes`
 // below: a multi-minute TUS upload for one lesson must never disable the
@@ -261,9 +270,11 @@ function patchSwapNode(
 export function CourseTreeEditor({
   courseId,
   tree: treeProp,
+  isAdmin,
 }: {
   courseId: string;
   tree: AdminCourseTree;
+  isAdmin: boolean;
 }) {
   const router = useRouter();
   // T1 — local tree mirror. Local state is now authoritative (D1 groundwork
@@ -547,9 +558,14 @@ export function CourseTreeEditor({
     }
 
     if (!res.ok) {
+      // F1 — "misconfigured" is role-branched (an admin can fix it, a
+      // teacher can't), so it's handled separately from the shared
+      // REASON_COPY/reasonText lookup used for every other reason.
+      const message =
+        res.reason === "misconfigured" ? misconfiguredUploadCopy(isAdmin) : reasonText(res.reason);
       setUploads((u) => ({
         ...u,
-        [lesson.id]: { phase: "error", progress: 0, message: reasonText(res.reason) },
+        [lesson.id]: { phase: "error", progress: 0, message },
       }));
       // Best-effort: createVideoAction persisted a guid + "uploading" but
       // minting failed (e.g. "misconfigured"), so the deadline was never set
@@ -673,7 +689,10 @@ export function CourseTreeEditor({
       )}
 
       {tree.sections.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No sections yet.</p>
+        <p className="text-sm text-muted-foreground">
+          No sections yet. Add a section to get started — sections hold lessons, and each lesson
+          holds one video.
+        </p>
       ) : (
         <ul className="space-y-4">
           {tree.sections.map((section, sectionIndex) => (
@@ -771,7 +790,9 @@ export function CourseTreeEditor({
               )}
 
               {section.lessons.length === 0 ? (
-                <p className="pl-4 text-sm text-muted-foreground">No lessons yet.</p>
+                <p className="pl-4 text-sm text-muted-foreground">
+                  No lessons yet — add a lesson to hold a video.
+                </p>
               ) : (
                 <ul className="space-y-2 pl-4">
                   {section.lessons.map((lesson, lessonIndex) => (

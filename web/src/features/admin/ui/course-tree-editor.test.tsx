@@ -78,7 +78,7 @@ import {
   markUploadInterruptedAction,
   heartbeatUploadAction,
 } from "@/features/admin/content-video";
-import { CourseTreeEditor } from "./course-tree-editor";
+import { CourseTreeEditor, misconfiguredUploadCopy } from "./course-tree-editor";
 import type { AdminCourseTree, NodeMutationResult } from "@/features/admin/content-node-core";
 
 const mockCreateSection = vi.mocked(createSectionAction);
@@ -150,9 +150,35 @@ afterEach(() => {
   cleanup();
 });
 
+// F1 — pure helper backing the role-branched "misconfigured" upload copy.
+// Tested directly (no render) so the role split is pinned independently of
+// the upload-failure render path.
+describe("misconfiguredUploadCopy", () => {
+  it("gives an admin actionable credential-setup copy, not an 'ask an administrator' instruction", () => {
+    const copy = misconfiguredUploadCopy(true);
+    expect(copy).toMatch(/credentials|server settings/i);
+    expect(copy).not.toMatch(/ask/i);
+    expect(copy).not.toMatch(/administrator/i);
+  });
+
+  it("tells a non-admin to ask their platform administrator", () => {
+    const copy = misconfiguredUploadCopy(false);
+    expect(copy).toMatch(/ask/i);
+    expect(copy).toMatch(/administrator/i);
+  });
+
+  it("gives admin and non-admin different copy, and neither is the old static string", () => {
+    const adminCopy = misconfiguredUploadCopy(true);
+    const nonAdminCopy = misconfiguredUploadCopy(false);
+    expect(adminCopy).not.toEqual(nonAdminCopy);
+    expect(adminCopy).not.toBe("Video service is not configured — contact an admin.");
+    expect(nonAdminCopy).not.toBe("Video service is not configured — contact an admin.");
+  });
+});
+
 describe("CourseTreeEditor", () => {
   it("renders sections and lessons in order", () => {
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
     const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
     expect(headings).toEqual(["Section One", "Section Two"]);
@@ -162,14 +188,23 @@ describe("CourseTreeEditor", () => {
     expect(screen.getByText(/no lessons yet/i)).toBeInTheDocument();
   });
 
+  // F7 — empty-tree guidance: a first-time author is told the section →
+  // lesson → video structure, not just that the list is empty.
   it("shows the empty state when there are no sections", () => {
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} isAdmin={false} />);
     expect(screen.getByText(/no sections yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/sections hold lessons/i)).toBeInTheDocument();
+  });
+
+  it("hints at adding a lesson to hold a video when a section has no lessons", () => {
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
+    expect(screen.getByText(/no lessons yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/add a lesson/i)).toBeInTheDocument();
   });
 
   it("optimistically adds a section with the right args and does not refresh on success", async () => {
     mockCreateSection.mockResolvedValue({ ok: true, nodeId: "new-sec" });
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} isAdmin={false} />);
 
     fireEvent.change(screen.getByLabelText(/new section title/i), {
       target: { value: "Intro" },
@@ -187,7 +222,7 @@ describe("CourseTreeEditor", () => {
 
   it("optimistically adds a lesson under the right section and does not refresh on success", async () => {
     mockCreateLesson.mockResolvedValue({ ok: true, nodeId: "new-les" });
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
     const lessonInput = screen.getByLabelText(/new lesson title for section one/i);
     fireEvent.change(lessonInput, { target: { value: "Lesson C" } });
@@ -209,7 +244,7 @@ describe("CourseTreeEditor", () => {
         resolveCreate = resolve;
       }),
     );
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} isAdmin={false} />);
 
     fireEvent.change(screen.getByLabelText(/new section title/i), {
       target: { value: "Intro" },
@@ -234,7 +269,7 @@ describe("CourseTreeEditor", () => {
 
   it("removes the optimistic section and refreshes when create is refused", async () => {
     mockCreateSection.mockResolvedValue({ ok: false, reason: "not_owner" });
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} isAdmin={false} />);
 
     fireEvent.change(screen.getByLabelText(/new section title/i), {
       target: { value: "Intro" },
@@ -250,7 +285,7 @@ describe("CourseTreeEditor", () => {
 
   it("renames a node via the inline form (optimistic — no refresh)", async () => {
     mockRename.mockResolvedValue({ ok: true });
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
     fireEvent.click(screen.getByRole("button", { name: /rename section section one/i }));
     const input = screen.getByLabelText(/rename section section one/i);
@@ -268,7 +303,7 @@ describe("CourseTreeEditor", () => {
 
   it("reverts the title and refreshes when rename is refused", async () => {
     mockRename.mockResolvedValue({ ok: false, reason: "not_owner" });
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
     fireEvent.click(screen.getByRole("button", { name: /rename section section one/i }));
     const input = screen.getByLabelText(/rename section section one/i);
@@ -293,7 +328,7 @@ describe("CourseTreeEditor", () => {
         resolveRename = resolve;
       }),
     );
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
     fireEvent.click(screen.getByRole("button", { name: /rename section section one/i }));
     const input = screen.getByLabelText(/rename section section one/i);
@@ -315,7 +350,7 @@ describe("CourseTreeEditor", () => {
 
   it("deletes a node only after the confirm click (optimistic — no refresh)", async () => {
     mockDelete.mockResolvedValue({ ok: true });
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
     fireEvent.click(screen.getByRole("button", { name: /delete lesson lesson a/i }));
     expect(mockDelete).not.toHaveBeenCalled();
@@ -329,7 +364,7 @@ describe("CourseTreeEditor", () => {
 
   it("reverts a delete and refreshes when the delete action is refused", async () => {
     mockDelete.mockResolvedValue({ ok: false, reason: "not_owner" });
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
     fireEvent.click(screen.getByRole("button", { name: /delete lesson lesson a/i }));
     fireEvent.click(screen.getByRole("button", { name: /confirm delete/i }));
@@ -340,7 +375,7 @@ describe("CourseTreeEditor", () => {
   });
 
   it("cancels a pending delete confirm without calling the action", () => {
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
     fireEvent.click(screen.getByRole("button", { name: /delete lesson lesson a/i }));
     fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
@@ -357,7 +392,7 @@ describe("CourseTreeEditor", () => {
 
   it("reorders a node optimistically with the correct direction (no refresh)", async () => {
     mockReorder.mockResolvedValue({ ok: true });
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
     fireEvent.click(screen.getByRole("button", { name: /move lesson lesson b up/i }));
 
@@ -375,7 +410,7 @@ describe("CourseTreeEditor", () => {
     mockReorder.mockImplementation(
       () => new Promise<{ ok: true }>((resolve) => deferreds.push(resolve)),
     );
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={THREE_SECTION_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={THREE_SECTION_TREE} isAdmin={false} />);
 
     // Two rapid ↓ on Section One (index 0 → 1 → 2), both before any resolve.
     fireEvent.click(screen.getByRole("button", { name: /move section section one down/i }));
@@ -405,7 +440,7 @@ describe("CourseTreeEditor", () => {
     mockReorder.mockImplementation(
       () => new Promise<NodeMutationResult>((resolve) => deferreds.push(resolve)),
     );
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={THREE_SECTION_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={THREE_SECTION_TREE} isAdmin={false} />);
 
     fireEvent.click(screen.getByRole("button", { name: /move section section one down/i }));
     fireEvent.click(screen.getByRole("button", { name: /move section section one down/i }));
@@ -425,7 +460,7 @@ describe("CourseTreeEditor", () => {
   });
 
   it("disables up on the first sibling and down on the last sibling", () => {
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
     expect(screen.getByRole("button", { name: /move section section one up/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /move section section two down/i })).toBeDisabled();
@@ -439,7 +474,7 @@ describe("CourseTreeEditor", () => {
 
   it("shows the error copy when an action refuses", async () => {
     mockCreateSection.mockResolvedValue({ ok: false, reason: "not_owner" });
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} isAdmin={false} />);
 
     fireEvent.change(screen.getByLabelText(/new section title/i), {
       target: { value: "Intro" },
@@ -455,7 +490,7 @@ describe("CourseTreeEditor", () => {
 
   it("surfaces a fallback error when an action throws (does not hang pending)", async () => {
     mockCreateSection.mockRejectedValue(new Error("boom"));
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} isAdmin={false} />);
 
     fireEvent.change(screen.getByLabelText(/new section title/i), {
       target: { value: "Intro" },
@@ -477,7 +512,7 @@ describe("CourseTreeEditor", () => {
 
   it("keeps the delete confirm open when the delete action throws", async () => {
     mockDelete.mockRejectedValue(new Error("boom"));
-    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+    render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
     fireEvent.click(screen.getByRole("button", { name: /delete lesson lesson a/i }));
     fireEvent.click(screen.getByRole("button", { name: /confirm delete/i }));
@@ -501,7 +536,7 @@ describe("CourseTreeEditor", () => {
           expiration: 123,
         },
       });
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
       const inputA = screen.getByLabelText(/upload video for lesson a/i);
       const file = makeFile();
@@ -552,7 +587,7 @@ describe("CourseTreeEditor", () => {
       });
       mockRefreshStatus.mockResolvedValue({ ok: true, status: "finished", durationSeconds: 42 });
       const user = userEvent.setup();
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
       const inputA = screen.getByLabelText(/upload video for lesson a/i);
       await user.upload(inputA, makeFile());
@@ -584,7 +619,7 @@ describe("CourseTreeEditor", () => {
           },
         ],
       };
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} isAdmin={false} />);
 
       expect(screen.getByText(/video ready/i)).toBeInTheDocument();
       expect(screen.getByText(/uploading…/i)).toBeInTheDocument();
@@ -609,7 +644,7 @@ describe("CourseTreeEditor", () => {
         },
       });
       const user = userEvent.setup();
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
       const inputA = screen.getByLabelText(/upload video for lesson a/i);
       await user.upload(inputA, makeFile());
@@ -629,16 +664,33 @@ describe("CourseTreeEditor", () => {
     it("fires markUploadInterruptedAction when createVideoAction resolves ok:false (mint failure)", async () => {
       mockCreateVideo.mockResolvedValue({ ok: false, reason: "misconfigured" });
       const user = userEvent.setup();
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
       const inputA = screen.getByLabelText(/upload video for lesson a/i);
       await user.upload(inputA, makeFile());
 
       await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
-      expect(screen.getByRole("alert")).toHaveTextContent(/video service is not configured/i);
+      expect(screen.getByRole("alert")).toHaveTextContent(/ask your platform administrator/i);
       await waitFor(() =>
         expect(mockMarkInterrupted).toHaveBeenCalledWith({ lessonId: "les-1" }),
       );
+    });
+
+    // F1 — the "misconfigured" upload failure is role-branched: an admin
+    // viewer gets actionable setup copy (they can fix it themselves), a
+    // non-admin teacher gets pointed at the administrator (the case covered
+    // just above).
+    it("shows admin-actionable copy (not the 'ask an administrator' copy) when isAdmin=true and createVideoAction reports misconfigured", async () => {
+      mockCreateVideo.mockResolvedValue({ ok: false, reason: "misconfigured" });
+      const user = userEvent.setup();
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={true} />);
+
+      const inputA = screen.getByLabelText(/upload video for lesson a/i);
+      await user.upload(inputA, makeFile());
+
+      await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+      expect(screen.getByRole("alert")).toHaveTextContent(/server settings/i);
+      expect(screen.getByRole("alert")).not.toHaveTextContent(/ask your platform administrator/i);
     });
   });
 
@@ -671,12 +723,12 @@ describe("CourseTreeEditor", () => {
     }
 
     it("shows 'Uploading…' for a lesson with bunnyStatus: uploading", () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("uploading")} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("uploading")} isAdmin={false} />);
       expect(screen.getByText(/^uploading…$/i)).toBeInTheDocument();
     });
 
     it("shows 'Processing…' for a lesson with bunnyStatus: processing", () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("processing")} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("processing")} isAdmin={false} />);
       expect(screen.getByText(/^processing…$/i)).toBeInTheDocument();
     });
   });
@@ -706,7 +758,7 @@ describe("CourseTreeEditor", () => {
           },
         ],
       };
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} isAdmin={false} />);
 
       // 125s -> Math.round(125/60) = 2 -> "2 min" (formatLessonDuration).
       expect(screen.getByText("2 min")).toBeInTheDocument();
@@ -732,7 +784,7 @@ describe("CourseTreeEditor", () => {
           },
         ],
       };
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} isAdmin={false} />);
 
       expect(screen.queryByText(/min/i)).not.toBeInTheDocument();
     });
@@ -768,19 +820,19 @@ describe("CourseTreeEditor", () => {
     }
 
     it("shows the failure message as an alert for an errored lesson, unlike a processing lesson's plain status", () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("errored")} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("errored")} isAdmin={false} />);
       expect(screen.getByRole("alert")).toHaveTextContent(/upload failed/i);
 
       cleanup();
 
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("processing")} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("processing")} isAdmin={false} />);
       expect(screen.getByText(/processing…/i)).toBeInTheDocument();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
 
     it("wires the re-upload input on an errored lesson to createVideoAction", async () => {
       mockCreateVideo.mockResolvedValue({ ok: false, reason: "bunny_error" });
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("errored")} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("errored")} isAdmin={false} />);
 
       const input = screen.getByLabelText(/re-upload video for lesson a/i);
       fireEvent.change(input, { target: { files: [makeFile()] } });
@@ -791,7 +843,7 @@ describe("CourseTreeEditor", () => {
     });
 
     it("does not surface an alert or re-upload input for a finished lesson", () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("finished")} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithStatus("finished")} isAdmin={false} />);
       expect(screen.getByText(/video ready/i)).toBeInTheDocument();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(screen.queryByLabelText(/re-upload video for lesson a/i)).not.toBeInTheDocument();
@@ -838,7 +890,7 @@ describe("CourseTreeEditor", () => {
 
     it("polls refreshStatusAction on a ~5s interval while a lesson is processing", async () => {
       mockRefreshStatus.mockResolvedValue({ ok: true, status: "processing", durationSeconds: null });
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLesson("processing")} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLesson("processing")} isAdmin={false} />);
 
       expect(mockRefreshStatus).not.toHaveBeenCalled();
 
@@ -851,7 +903,7 @@ describe("CourseTreeEditor", () => {
 
     it("stops polling once the lesson reaches a terminal status", async () => {
       mockRefreshStatus.mockResolvedValue({ ok: true, status: "processing", durationSeconds: null });
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLesson("processing")} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLesson("processing")} isAdmin={false} />);
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(5000);
@@ -874,7 +926,7 @@ describe("CourseTreeEditor", () => {
     });
 
     it("never polls when every videoed lesson is already terminal on mount", async () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLesson("finished")} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLesson("finished")} isAdmin={false} />);
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(20000);
@@ -886,7 +938,7 @@ describe("CourseTreeEditor", () => {
     it("clears the interval on unmount so no further calls fire", async () => {
       mockRefreshStatus.mockResolvedValue({ ok: true, status: "processing", durationSeconds: null });
       const { unmount } = render(
-        <CourseTreeEditor courseId={COURSE_ID} tree={treeWithLesson("processing")} />,
+        <CourseTreeEditor courseId={COURSE_ID} tree={treeWithLesson("processing")} isAdmin={false} />,
       );
 
       await act(async () => {
@@ -948,7 +1000,7 @@ describe("CourseTreeEditor", () => {
     }
 
     it("beats an actively-uploading lesson every 30s", async () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
       await startUpload("lesson a");
 
       expect(mockHeartbeat).not.toHaveBeenCalled();
@@ -986,7 +1038,7 @@ describe("CourseTreeEditor", () => {
         ],
       };
       mockRefreshStatus.mockResolvedValue({ ok: true, status: "uploading", durationSeconds: null });
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} isAdmin={false} />);
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(90000);
@@ -997,7 +1049,7 @@ describe("CourseTreeEditor", () => {
 
     it("stops beating once the upload goes terminal (onSuccess)", async () => {
       mockRefreshStatus.mockResolvedValue({ ok: true, status: "finished", durationSeconds: 10 });
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
       const opts = await startUpload("lesson a");
 
       await act(async () => {
@@ -1016,7 +1068,7 @@ describe("CourseTreeEditor", () => {
     });
 
     it("stops beating once the upload errors (onError)", async () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
       const opts = await startUpload("lesson a");
 
       await act(async () => {
@@ -1035,7 +1087,7 @@ describe("CourseTreeEditor", () => {
     });
 
     it("stops beating on unmount", async () => {
-      const { unmount } = render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      const { unmount } = render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
       await startUpload("lesson a");
 
       unmount();
@@ -1079,7 +1131,7 @@ describe("CourseTreeEditor", () => {
     }
 
     it("wraps a long section title and lets its header row stack", () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLongTitles()} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLongTitles()} isAdmin={false} />);
 
       const sectionHeading = screen.getByRole("heading", { level: 3, name: LONG_TITLE });
       expect(sectionHeading).toHaveClass("break-words", "min-w-0");
@@ -1089,7 +1141,7 @@ describe("CourseTreeEditor", () => {
     });
 
     it("wraps a long lesson title and lets its row stack", () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLongTitles()} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLongTitles()} isAdmin={false} />);
 
       const lessonTitle = screen.getByText(LONG_TITLE, { selector: "span" });
       expect(lessonTitle).toHaveClass("break-words", "min-w-0");
@@ -1120,7 +1172,7 @@ describe("CourseTreeEditor", () => {
     }
 
     it("renders an enabled link with the chapters href when the video is finished", () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWith("guid-1", "finished")} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWith("guid-1", "finished")} isAdmin={false} />);
 
       const link = screen.getByRole("link", { name: /edit chapters for lesson a/i });
       expect(link).toHaveAttribute(
@@ -1130,7 +1182,7 @@ describe("CourseTreeEditor", () => {
     });
 
     it("renders a disabled button (with reason) when the video is not finished", () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWith("guid-1", "processing")} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWith("guid-1", "processing")} isAdmin={false} />);
 
       expect(screen.queryByRole("link", { name: /edit chapters for lesson a/i })).not.toBeInTheDocument();
       const button = screen.getByRole("button", { name: /edit chapters for lesson a/i });
@@ -1139,7 +1191,7 @@ describe("CourseTreeEditor", () => {
     });
 
     it("renders a disabled button when the lesson has no video at all", () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWith(null, null)} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWith(null, null)} isAdmin={false} />);
 
       const button = screen.getByRole("button", { name: /edit chapters for lesson a/i });
       expect(button).toBeDisabled();
@@ -1151,14 +1203,14 @@ describe("CourseTreeEditor", () => {
   // target per H6) is harder to mis-tap next to Rename/reorder.
   describe("action cluster spacing (M1)", () => {
     it("uses gap-2 on the section action cluster", () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
       const deleteButton = screen.getByRole("button", { name: /delete section section one/i });
       expect(deleteButton.closest("div")).toHaveClass("gap-2");
     });
 
     it("uses gap-2 on the lesson action cluster", () => {
-      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} />);
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
 
       const deleteButton = screen.getByRole("button", { name: /delete lesson lesson a/i });
       expect(deleteButton.closest("div")).toHaveClass("gap-2");
