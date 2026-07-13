@@ -38,7 +38,7 @@ describe("DashboardEmptyState", () => {
   it("shows staff-appropriate copy and not the student copy when isStaff is true", () => {
     render(<DashboardEmptyState isStaff={true} />);
 
-    expect(screen.getByText(/manage your courses in the admin area/i)).toBeInTheDocument();
+    expect(screen.getByText(/manage all courses in the admin area/i)).toBeInTheDocument();
     expect(
       screen.queryByText(/contact your instructor to get enrolled/i),
     ).not.toBeInTheDocument();
@@ -49,7 +49,7 @@ describe("DashboardEmptyState", () => {
 
     expect(screen.getByText(/contact your instructor to get enrolled/i)).toBeInTheDocument();
     expect(
-      screen.queryByText(/manage your courses in the admin area/i),
+      screen.queryByText(/manage all courses in the admin area/i),
     ).not.toBeInTheDocument();
   });
 });

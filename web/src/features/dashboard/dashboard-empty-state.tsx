@@ -13,7 +13,7 @@ export function DashboardEmptyState({ isStaff }: { isStaff: boolean }) {
       <h1 className="text-xl font-semibold tracking-tight">No courses yet</h1>
       <p className="mt-2 text-sm text-muted-foreground">
         {isStaff ? (
-          <>You haven&apos;t created any courses yet. Manage your courses in the admin area.</>
+          <>You&apos;re not enrolled in any courses yet. Manage all courses in the admin area.</>
         ) : (
           <>
             Access to courses is assigned by an administrator. Contact your
