@@ -3,21 +3,19 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { signIn, signUp, signOut, useSession } from "@/features/auth/client";
+import { signIn, signOut, useSession } from "@/features/auth/client";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 
-// Sign-in / sign-up card. On success it always redirects to "/" — this is a
-// fully-closed app with no returnTo/deep-link-back requirement, so every
+// Sign-in card. This is a fully-closed app: accounts are provisioned only by
+// admins (auth.api.createUser), so there is no public sign-up flow — server
+// side, `disableSignUp` in auth.ts backs this up. On success it always
+// redirects to "/" — no returnTo/deep-link-back requirement, so every
 // successful sign-in lands on the dashboard. Single active session is
 // enforced server-side (B2): signing in here silently boots any other device.
-type Mode = "sign-in" | "sign-up";
-
 export function AuthForm() {
   const router = useRouter();
   const { data: session, isPending, refetch } = useSession();
-  const [mode, setMode] = useState<Mode>("sign-in");
-  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -27,10 +25,7 @@ export function AuthForm() {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const res =
-      mode === "sign-in"
-        ? await signIn.email({ email, password })
-        : await signUp.email({ name, email, password });
+    const res = await signIn.email({ email, password });
     if (res.error) {
       setBusy(false);
       setError(res.error.message ?? res.error.statusText ?? "Something went wrong");
@@ -79,43 +74,13 @@ export function AuthForm() {
   return (
     <div className="w-full max-w-sm space-y-6 rounded-xl border border-border bg-background p-6 shadow-sm">
       <div className="space-y-1">
-        <h1 className="text-xl font-semibold tracking-tight">
-          {mode === "sign-in" ? "Sign in" : "Create your account"}
-        </h1>
+        <h1 className="text-xl font-semibold tracking-tight">Sign in</h1>
         <p className="text-sm text-muted-foreground">
-          {mode === "sign-in"
-            ? "Welcome back. Enter your details to continue."
-            : "Sign up to start watching."}
+          Welcome back. Enter your details to continue.
         </p>
       </div>
 
-      <div className="flex gap-1 rounded-lg bg-muted/50 p-1">
-        {(["sign-in", "sign-up"] as const).map((m) => (
-          <Button
-            key={m}
-            type="button"
-            variant={mode === m ? "default" : "ghost"}
-            className="flex-1"
-            onClick={() => {
-              setMode(m);
-              setError(null);
-            }}
-          >
-            {m === "sign-in" ? "Sign in" : "Sign up"}
-          </Button>
-        ))}
-      </div>
-
       <form onSubmit={handleSubmit} className="space-y-3">
-        {mode === "sign-up" && (
-          <Input
-            placeholder="Name"
-            autoComplete="name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            required
-          />
-        )}
         <Input
           type="email"
           placeholder="Email"
@@ -127,18 +92,14 @@ export function AuthForm() {
         <Input
           type="password"
           placeholder="Password (min 8 chars)"
-          autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
+          autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required
           minLength={8}
         />
         <Button type="submit" className="w-full" disabled={busy}>
-          {busy
-            ? "Working…"
-            : mode === "sign-in"
-              ? "Sign in"
-              : "Create account"}
+          {busy ? "Working…" : "Sign in"}
         </Button>
       </form>
 

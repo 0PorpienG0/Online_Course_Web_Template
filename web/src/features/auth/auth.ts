@@ -33,6 +33,11 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: false,
+    // Closed app: accounts are provisioned only by admins via
+    // `auth.api.createUser` (admin plugin, below). `disableSignUp` 403s the
+    // public `/sign-up/email` route server-side (defense in depth alongside
+    // the UI removal in auth-form.tsx) without touching admin provisioning.
+    disableSignUp: true,
   },
   // admin plugin — enables server-side `auth.api.createUser` for admin-direct
   // account provisioning (register students without a self-serve signup flow).
