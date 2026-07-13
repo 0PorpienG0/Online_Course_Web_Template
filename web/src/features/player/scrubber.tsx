@@ -141,6 +141,15 @@ export interface ScrubberProps {
    * Optional and fail-soft.
    */
   onScrubbingChange?(scrubbing: boolean): void;
+  /**
+   * Fires when the seek-preview card (timestamp bubble + optional thumbnail)
+   * appears or disappears — true on desktop hover AND on drag, false when it
+   * clears. Distinct from onScrubbingChange (which only tracks an active
+   * pointer/touch DRAG, never a bare hover). Lets a parent hide sibling chrome
+   * that would otherwise sit under the floating preview card (e.g. the
+   * authoring Add-chapter button). Optional and fail-soft.
+   */
+  onPreviewActiveChange?(active: boolean): void;
   /** When true the slider div is aria-disabled and ignores pointer events. */
   disabled?: boolean;
   /**
@@ -236,6 +245,7 @@ export function Scrubber({
   onScrubResume,
   onScrubPreview,
   onScrubbingChange,
+  onPreviewActiveChange,
   disabled = false,
   isTouch = false,
   thumbnailFor,
@@ -320,6 +330,13 @@ export function Scrubber({
   useEffect(() => {
     onScrubbingChangeRef.current = onScrubbingChange;
   }, [onScrubbingChange]);
+
+  // Latest onPreviewActiveChange callback, so the preview-visibility effect
+  // below can emit without re-subscribing on every parent re-render.
+  const onPreviewActiveChangeRef = useRef(onPreviewActiveChange);
+  useEffect(() => {
+    onPreviewActiveChangeRef.current = onPreviewActiveChange;
+  }, [onPreviewActiveChange]);
 
   // ---------------------------------------------------------------------------
   // Desktop hover state for seek-preview thumbnails.
@@ -800,6 +817,14 @@ export function Scrubber({
     : hoverState !== null
       ? { pct: hoverState.pct * 100, time: hoverState.time }
       : null;
+
+  // Lift preview-card visibility to the parent (drag OR hover). Keyed on the
+  // bare boolean so it fires only on show/hide transitions, not on every
+  // pointermove that shifts the card's position.
+  const previewActive = activePreview !== null;
+  useEffect(() => {
+    onPreviewActiveChangeRef.current?.(previewActive);
+  }, [previewActive]);
 
   // Hold-last thumbnail: never blanks mid-gesture; decodes new sprite sheets before
   // swapping, eliminating the one-frame black flicker on sheet boundaries.

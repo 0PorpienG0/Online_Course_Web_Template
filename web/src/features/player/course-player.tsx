@@ -18,17 +18,58 @@
 // (./player-core.tsx), keyed on lessonId so it remounts wholesale on a lesson
 // change while THIS frame — and the fullscreen element inside it — does not.
 //
-// CoursePlayer's public props are unchanged from before the split (byte-for-
-// byte identical CoursePlayerProps) — this is purely a structural refactor,
-// not a behavior change. `web/src/app/(app)/watch/[lessonId]/page.tsx` and
-// the existing test suite were written against the pre-split component and
-// both continue to work unmodified against this frame.
+// CoursePlayer's public watch API is unchanged from before the split — a
+// caller that passes today's exact watch prop set and no `session` gets
+// byte-identical behavior — this is purely a structural refactor, not a
+// behavior change for that call shape. `web/src/app/(app)/watch/[lessonId]/
+// page.tsx` and the existing test suite were written against the pre-split
+// component and both continue to work unmodified against this frame.
+//
+// T3 — PlayerCore is now driven by an injected `session` + capability bundles
+// (see playback-session.ts) instead of hardcoding the watch flow. This is the
+// component that builds the WATCH defaults so the guardrail — the ~3000-line
+// course-player.test.tsx, which renders CoursePlayer with today's flat watch
+// props (name/email/maskedId/seed/initialPositionSeconds/onCommitPosition/
+// nextLessonId/onRequestNext/…) — stays green unmodified: this file's own
+// public props never changed shape for that watch call site, only what it
+// wires INTO PlayerCore underneath.
+//   session   = createWatchSession() (memoized once — stable identity so the
+//               PlayerCore mount effect, keyed on [lessonId, session], never
+//               spuriously re-runs on an unrelated re-render).
+//   watermark = { name, email, maskedId, seed }
+//   progress  = { initialPositionSeconds, onCommit: onCommitPosition }
+//   endCard   = { nextLessonId, onRequestNext }
+//   capture   = absent (watch has no Add-chapter button / `C` hotkey — Q6).
+//
+// T5 — unify-player plan: CoursePlayer is now DI-AWARE so an authoring host
+// (AuthoringCoursePlayer, T5) can render through this SAME frame instead of
+// reinventing fullscreen/font/container chrome (grilled decision Q3 — "reuse
+// the WHOLE frame"). Six new OPTIONAL injection props — `session`,
+// `watermark`, `progress`, `endCard`, `capture`, `onPlayheadReady` — when
+// present, OVERRIDE the watch defaults below and are forwarded straight
+// through to PlayerCore. The watch-only identity/progress/next props
+// (name/email/maskedId/seed/initialPositionSeconds/onCommitPosition/
+// nextLessonId/onRequestNext) are now OPTIONAL themselves: they exist ONLY to
+// build the default watch capabilities, and ONLY when no `session` is
+// injected. When a `session` IS injected (authoring), we never synthesize
+// watch watermark/progress/endCard from whatever identity props happen to be
+// present — the authoring host simply never passes them, so authoring gets
+// none of the three (no watermark overlay, no progress writes, no end card).
 
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 
 import { useFullscreen } from "./use-fullscreen";
 import { PlayerCore } from "./player-core";
+import { createWatchSession } from "./watch-session";
 import type { Chapter } from "./chapters";
+import type {
+  PlaybackSession,
+  WatermarkCapability,
+  ProgressCapability,
+  EndCardCapability,
+  CaptureCapability,
+  PlayheadHandle,
+} from "./playback-session";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -36,11 +77,15 @@ import type { Chapter } from "./chapters";
 
 export interface CoursePlayerProps {
   lessonId: string;
-  name: string;
-  email: string;
-  maskedId: string;
-  seed: string;
-  initialPositionSeconds: number;
+  // --- Watch-only identity/progress/next props. OPTIONAL (T5): used ONLY to
+  // build the default watch capabilities (watermark/progress/endCard) below,
+  // and ONLY when `session` is absent. An authoring caller injects `session`
+  // and simply never passes these. ---
+  name?: string;
+  email?: string;
+  maskedId?: string;
+  seed?: string;
+  initialPositionSeconds?: number;
   /**
    * YouTube-style chapter markers. Optional; omitting or passing fewer than 2
    * usable chapters disables all chapter UI (segment rail, widget, nav).
@@ -69,6 +114,21 @@ export interface CoursePlayerProps {
   onCommitPosition?: (lessonId: string, positionSeconds: number) => void;
   /** T2 — forwarded verbatim to PlayerCore; see PlayerCoreProps. */
   autoPlay?: boolean;
+
+  // --- T5 — DI injection props (unify-player plan). Present → OVERRIDE the
+  // watch defaults built above and forward straight through to PlayerCore. ---
+  /** Override the default `createWatchSession()`. Authoring injects its own. */
+  session?: PlaybackSession;
+  /** Forwarded straight through to PlayerCore. Absent (authoring) → default. */
+  watermark?: WatermarkCapability;
+  /** Forwarded straight through to PlayerCore. Absent (authoring) → default. */
+  progress?: ProgressCapability;
+  /** Forwarded straight through to PlayerCore. Absent (authoring) → default. */
+  endCard?: EndCardCapability;
+  /** Forwarded straight through to PlayerCore. Absent (watch) → no button/hotkey. */
+  capture?: CaptureCapability;
+  /** Forwarded straight through to PlayerCore. */
+  onPlayheadReady?: (handle: PlayheadHandle) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -88,9 +148,67 @@ export function CoursePlayer({
   onRequestNext,
   onCommitPosition,
   autoPlay,
+  session: injectedSession,
+  watermark: injectedWatermark,
+  progress: injectedProgress,
+  endCard: injectedEndCard,
+  capture,
+  onPlayheadReady,
 }: CoursePlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const fullscreen = useFullscreen(containerRef);
+
+  // T3 — the default watch playback session. Memoized once per mount so its
+  // identity is stable across re-renders (it's a dependency of PlayerCore's
+  // bootstrap effect); PlayerCore itself is keyed on lessonId, so a lesson
+  // swap gets a fresh PlayerCore instance (and thus a fresh call to this
+  // component's own render) but this particular session object doesn't need
+  // to change with it — createWatchSession() carries no per-lesson state of
+  // its own. Only USED when the caller doesn't inject its own `session`
+  // (T5) — but always built so hook order stays unconditional.
+  const defaultSession = useMemo(() => createWatchSession(), []);
+  const session = injectedSession ?? defaultSession;
+
+  // T5 — default watch capability bundles, built from the (now optional)
+  // identity props, but ONLY when no `session` is injected — see file header.
+  // When `session` IS injected (authoring), these stay undefined regardless
+  // of whatever identity props happen to be present, so authoring never
+  // accidentally inherits a watch watermark/progress/endCard.
+  //
+  // For the watch path (no injected session) ALWAYS return a defined watermark
+  // capability, coercing any missing identity field to "". This preserves the
+  // pre-refactor invariant that watch can never play unwatermarked: an
+  // incomplete identity yields an all-empty (or partial) capability, which the
+  // WatermarkOverlay treats as no-identity (hasIdentity=false → onError →
+  // watermarkReady stays false → canPlay stays false — fail CLOSED). Returning
+  // `undefined` here would instead drop the watermark term from the gate and
+  // let a no-session render play with no overlay (fail OPEN).
+  const defaultWatermark = useMemo<WatermarkCapability | undefined>(() => {
+    if (injectedSession) return undefined;
+    return {
+      name: name ?? "",
+      email: email ?? "",
+      maskedId: maskedId ?? "",
+      seed: seed ?? "",
+    };
+  }, [injectedSession, name, email, maskedId, seed]);
+
+  const defaultProgress = useMemo<ProgressCapability | undefined>(() => {
+    if (injectedSession) return undefined;
+    if (initialPositionSeconds === undefined) return undefined;
+    return { initialPositionSeconds, onCommit: onCommitPosition };
+  }, [injectedSession, initialPositionSeconds, onCommitPosition]);
+
+  const defaultEndCard = useMemo<EndCardCapability | undefined>(() => {
+    if (injectedSession) return undefined;
+    return { nextLessonId, onRequestNext };
+  }, [injectedSession, nextLessonId, onRequestNext]);
+
+  // T5 — an explicitly injected capability always overrides the watch
+  // default (design rule: "when present, OVERRIDE the watch defaults").
+  const watermark = injectedWatermark ?? defaultWatermark;
+  const progress = injectedProgress ?? defaultProgress;
+  const endCard = injectedEndCard ?? defaultEndCard;
 
   // Pseudo-fullscreen layout swap (decision D1 + D-UI-4).
   const isPseudoFullscreen =
@@ -135,20 +253,18 @@ export function CoursePlayer({
         <PlayerCore
           key={lessonId}
           lessonId={lessonId}
-          name={name}
-          email={email}
-          maskedId={maskedId}
-          seed={seed}
-          initialPositionSeconds={initialPositionSeconds}
+          session={session}
+          watermark={watermark}
+          progress={progress}
+          endCard={endCard}
+          capture={capture}
+          onPlayheadReady={onPlayheadReady}
           chapters={chapters}
-          nextLessonId={nextLessonId}
           title={title}
           isFullscreen={fullscreen.isFullscreen}
           isPseudoFullscreen={isPseudoFullscreen}
           toggleFullscreen={fullscreen.toggle}
           exitFullscreen={fullscreen.exit}
-          onRequestNext={onRequestNext}
-          onCommitPosition={onCommitPosition}
           autoPlay={autoPlay}
         />
       </div>

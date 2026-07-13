@@ -122,14 +122,24 @@ function setupMatchMedia() {
 }
 
 import { PlayerCore, type PlayerCoreProps } from "./player-core";
+import { createWatchSession } from "./watch-session";
 
+// T3 — PlayerCore now takes an injected `session` + capability bundles
+// instead of the flat watch props (name/email/maskedId/seed/
+// initialPositionSeconds/nextLessonId/onRequestNext/onCommitPosition). These
+// tests exercise PlayerCore exactly as CoursePlayer's watch default wires it:
+// createWatchSession() (mint via the same mocked fetch, attach via the same
+// mocked createProtectionController) + a watermark capability so canPlay
+// still requires watermarkReady, matching pre-T3 behavior byte-for-byte.
 const BASE_PROPS: PlayerCoreProps = {
   lessonId: "lesson-1",
-  name: "Alice Example",
-  email: "alice@example.com",
-  maskedId: "ID ••• ••• 4242",
-  seed: "seed-1",
-  initialPositionSeconds: 0,
+  session: createWatchSession(),
+  watermark: {
+    name: "Alice Example",
+    email: "alice@example.com",
+    maskedId: "ID ••• ••• 4242",
+    seed: "seed-1",
+  },
   isFullscreen: false,
   isPseudoFullscreen: false,
   toggleFullscreen: vi.fn(),
@@ -193,7 +203,9 @@ async function renderAndOpenGate(props: Partial<PlayerCoreProps> = {}) {
 describe("PlayerCore — onRequestNext (PC1)", () => {
   it("Continue calls onRequestNext(nextLessonId) instead of router.push when provided", async () => {
     const onRequestNext = vi.fn();
-    await renderAndOpenGate({ nextLessonId: "lesson-2", onRequestNext });
+    await renderAndOpenGate({
+      endCard: { nextLessonId: "lesson-2", onRequestNext },
+    });
 
     const video = document.querySelector("video");
     expect(video).not.toBeNull();
@@ -213,7 +225,7 @@ describe("PlayerCore — onRequestNext (PC1)", () => {
   });
 
   it("Continue falls back to router.push when onRequestNext is absent (pre-T2 behavior)", async () => {
-    await renderAndOpenGate({ nextLessonId: "lesson-2" });
+    await renderAndOpenGate({ endCard: { nextLessonId: "lesson-2" } });
 
     const video = document.querySelector("video");
     await act(async () => {

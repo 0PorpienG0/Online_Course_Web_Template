@@ -363,6 +363,36 @@ describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
     expect(onSeek).not.toHaveBeenCalled();
   });
 
+  it("fires onPreviewActiveChange(true) when the preview card appears and (false) when it clears", async () => {
+    const onPreviewActiveChange = vi.fn();
+    const ref = buildVideoRef({ duration: 120, currentTime: 0 });
+
+    render(
+      <Scrubber
+        videoRef={ref}
+        onSeek={vi.fn()}
+        onPreviewActiveChange={onPreviewActiveChange}
+      />,
+    );
+    await act(async () => {
+      ref.current!.dispatchEvent(new Event("loadedmetadata"));
+    });
+
+    // Mount emits the initial inactive state; ignore anything before the drag.
+    onPreviewActiveChange.mockClear();
+
+    const slider = screen.getByRole("slider", { name: "Seek" });
+    await act(async () => {
+      dragStart(slider, 90, 120);
+    });
+    expect(onPreviewActiveChange).toHaveBeenLastCalledWith(true);
+
+    await act(async () => {
+      fireEvent.pointerUp(slider, { clientX: 90, pointerId: 1 });
+    });
+    expect(onPreviewActiveChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("shows a timestamp bubble with the dragged time while dragging", async () => {
     const ref = buildVideoRef({ duration: 120, currentTime: 0 });
 
