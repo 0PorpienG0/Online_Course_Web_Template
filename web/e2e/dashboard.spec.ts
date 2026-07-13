@@ -3,10 +3,12 @@ import { test, expect } from "@playwright/test";
 import {
   enroll,
   resetUser,
+  seedAuthUser,
   setRole,
   PLAYABLE_COURSE_ID,
   PLAYABLE_LESSON_ID,
 } from "./db";
+import { signIn } from "./auth";
 
 // T10 — dashboard/gate E2E coverage for the closed-app pivot (no returnTo:
 // every gated route bounces to a bare /login, and /login itself bounces an
@@ -39,14 +41,8 @@ test("gate: logged-out / redirects to /login; a fresh 0-enrollment signup sees t
   await page.goto("/");
   await expect(page).toHaveURL(/\/login/);
 
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(NAME);
-  await page.getByPlaceholder("Email").fill(EMAIL);
-  await page.getByPlaceholder(/Password/).fill(PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-
-  // Signup logs the user in and lands them on "/" — now the gated dashboard.
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(EMAIL, NAME, PASSWORD);
+  await signIn(page, EMAIL, PASSWORD);
 
   // Zero enrollments -> the closed-app empty state (dashboard-empty-state.tsx
   // copy), not a browse/marketing affordance — access here is admin-assigned,

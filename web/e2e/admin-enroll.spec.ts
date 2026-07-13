@@ -8,7 +8,9 @@ import {
   makeCourseForTeacher,
   removeCourse,
   PLAYABLE_COURSE_ID,
+  seedAuthUser,
 } from "./db";
+import { signIn } from "./auth";
 
 // T11 — admin-direct enrollment E2E (Branch B). Proves the whole surface end to
 // end against a real DB: an admin signs up through the UI, is promoted to admin,
@@ -78,13 +80,8 @@ test.afterAll(async () => {
 // Sign the admin up through the real UI (the only path that mints a Better-Auth
 // password), then promote to admin in the DB.
 test("an admin signs up and is promoted", async ({ page }) => {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(ADMIN_NAME);
-  await page.getByPlaceholder("Email").fill(ADMIN_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(ADMIN_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(ADMIN_EMAIL, ADMIN_NAME, ADMIN_PASSWORD);
+  await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD);
 
   setRole(ADMIN_EMAIL, "admin");
 
@@ -176,13 +173,8 @@ test("admin force-releases a stuck playback lease", async ({ page }) => {
 // enroll-core.ts (unchanged) — these tests only cover what's offered to pick.
 
 test("teacher sees only their own course in the enroll dropdown", async ({ page }) => {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(TEACHER_A_NAME);
-  await page.getByPlaceholder("Email").fill(TEACHER_A_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(TEACHER_A_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(TEACHER_A_EMAIL, TEACHER_A_NAME, TEACHER_A_PASSWORD);
+  await signIn(page, TEACHER_A_EMAIL, TEACHER_A_PASSWORD);
 
   setRole(TEACHER_A_EMAIL, "teacher");
   makeCourseForTeacher(COURSE_X_ID, COURSE_X_SLUG, COURSE_X_TITLE, TEACHER_A_EMAIL);
@@ -216,13 +208,8 @@ test("admin sees courses from every teacher in the enroll dropdown", async ({ pa
 });
 
 test("teacher with no courses sees the empty-state instead of the enroll form", async ({ page }) => {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(TEACHER_EMPTY_NAME);
-  await page.getByPlaceholder("Email").fill(TEACHER_EMPTY_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(TEACHER_EMPTY_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(TEACHER_EMPTY_EMAIL, TEACHER_EMPTY_NAME, TEACHER_EMPTY_PASSWORD);
+  await signIn(page, TEACHER_EMPTY_EMAIL, TEACHER_EMPTY_PASSWORD);
 
   setRole(TEACHER_EMPTY_EMAIL, "teacher");
 

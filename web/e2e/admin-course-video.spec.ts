@@ -5,11 +5,13 @@ import {
   setRole,
   enroll,
   seedVideoCourse,
+  seedAuthUser,
   removeCourse,
   VIDEO_COURSE_ID,
   VIDEO_LESSON_FINISHED_ID,
   VIDEO_LESSON_UPLOADING_ID,
 } from "./db";
+import { signIn } from "./auth";
 
 // PR-3A/T10 — proves the OUTCOME states a Bunny upload can leave a lesson in
 // (finished / uploading / not-started) drive both the admin editor UI and the
@@ -79,13 +81,8 @@ test.afterAll(async () => {
 });
 
 test("admin editor: the three lessons render their correct video affordance", async ({ page }) => {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(ADMIN_NAME);
-  await page.getByPlaceholder("Email").fill(ADMIN_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(ADMIN_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(ADMIN_EMAIL, ADMIN_NAME, ADMIN_PASSWORD);
+  await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD);
 
   setRole(ADMIN_EMAIL, "admin");
 
@@ -113,13 +110,8 @@ test("admin editor: the three lessons render their correct video affordance", as
 test("enrolled student: finished lesson plays, uploading lesson still gates to coming-soon", async ({
   page,
 }) => {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(STUDENT_NAME);
-  await page.getByPlaceholder("Email").fill(STUDENT_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(STUDENT_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(STUDENT_EMAIL, STUDENT_NAME, STUDENT_PASSWORD);
+  await signIn(page, STUDENT_EMAIL, STUDENT_PASSWORD);
 
   await enroll(STUDENT_EMAIL, VIDEO_COURSE_ID);
 

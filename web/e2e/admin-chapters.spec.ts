@@ -1,6 +1,7 @@
 import { test, expect, type Page, type BrowserContext } from "@playwright/test";
 
-import { resetUser, setRole, removeCourse } from "./db";
+import { resetUser, setRole, removeCourse, seedAuthUser } from "./db";
+import { signIn } from "./auth";
 import {
   seedChaptersCourse,
   CH_COURSE_ID,
@@ -78,13 +79,8 @@ async function seekVideoTo(seconds: number) {
 }
 
 test("a teacher signs up, is promoted, and owns the chapters fixture", async () => {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(TEACHER_NAME);
-  await page.getByPlaceholder("Email").fill(TEACHER_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(TEACHER_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(TEACHER_EMAIL, TEACHER_NAME, TEACHER_PASSWORD);
+  await signIn(page, TEACHER_EMAIL, TEACHER_PASSWORD);
 
   setRole(TEACHER_EMAIL, "teacher");
   seedChaptersCourse(TEACHER_EMAIL);

@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import { PrismaPg } from "@prisma/adapter-pg";
+import { hashPassword } from "better-auth/crypto";
 
 import { PrismaClient } from "../src/generated/prisma/client";
 
@@ -11,6 +12,15 @@ import { PrismaClient } from "../src/generated/prisma/client";
 //   enroll  <email> <courseId>  grant an active, uncapped enrollment
 //   setrole <email> <role>      set a user's role (promote to teacher/admin)
 //   mkuser  <email> <name>      create a bare student user (an enroll target)
+//   mkauthuser <email> <name> <password> [role]
+//                              create/replace an authenticatable user — one
+//                              that can log in through the real /login form
+//                              with the given email+password. Reset-then-
+//                              create, so idempotent across reruns. role
+//                              defaults to "student" (also accepts
+//                              "teacher"/"admin"). See the command body below
+//                              for why it hashes+upserts directly instead of
+//                              calling auth.api.createUser.
 //   mklease <email>             create a PlaybackLease row (force-release target)
 //   seed-solo-course <courseId> <slug> <chapterId> <lessonId>
 //                              upsert a course with exactly ONE chapter + ONE
@@ -429,6 +439,75 @@ async function main() {
       where: { email },
       update: { name },
       create: { id: `e2e-${email}`, email, name, emailVerified: true },
+    });
+    return;
+  }
+  if (cmd === "mkauthuser") {
+    const [email, name, password, role = "student"] = args;
+
+    // Idempotent: delete any existing row first (cascades to its account/
+    // session rows, same as "reset" above) so a rerun always yields a known
+    // password, then create fresh.
+    await prisma.user.deleteMany({ where: { email } });
+
+    // We'd strongly prefer to call auth.api.createUser (the same admin-
+    // provisioning path src/features/admin/stores.ts's createStudent uses)
+    // instead of reimplementing account creation here. That's not possible
+    // from this script: src/features/auth/auth.ts starts with
+    // `import "server-only"`, and that package's non-"react-server" export
+    // (node_modules/server-only/index.js) unconditionally throws
+    // "This module cannot be imported from a Client Component module." the
+    // instant it's required — verified empirically by importing
+    // src/features/auth/auth.ts under `tsx` directly, which throws before any
+    // DB call is even attempted. tsx has no bundler "react-server" condition
+    // to satisfy the guard, so importing `auth` (or anything that transitively
+    // imports auth.ts) from this CLI is a dead end.
+    //
+    // Fallback (this block): hash the password with the exact function
+    // better-auth's own request context would use, then write the user +
+    // credential account rows ourselves. This is provably equivalent, not a
+    // guess:
+    //   - node_modules/better-auth/dist/context/create-context.mjs:174-176
+    //     wires `ctx.context.password.hash = options.emailAndPassword?.
+    //     password?.hash || hashPassword` (the same `hashPassword` exported
+    //     from the public `better-auth/crypto` subpath, which carries no
+    //     "server-only" guard). auth.ts's `emailAndPassword` block never sets
+    //     a custom `password.hash`, so `ctx.context.password.hash` IS this
+    //     `hashPassword` — byte-identical output to what auth.api.createUser
+    //     would have produced.
+    //   - node_modules/better-auth/dist/plugins/admin/routes.mjs:161-176
+    //     (createUser's handler) creates the user, then links a "credential"
+    //     account via `internalAdapter.linkAccount({ accountId: user.id,
+    //     providerId: "credential", password: hashedPassword, userId:
+    //     user.id })` — mirrored below (accountId === the user's own id, not
+    //     a separate identifier; that's specific to the "credential"
+    //     provider).
+    //   - node_modules/better-auth/dist/api/routes/sign-in.mjs:211-229 (the
+    //     handler the real /login form posts to) looks up
+    //     `user.accounts.find(a => a.providerId === "credential")` and
+    //     verifies its `password` field with the matching `verifyPassword` —
+    //     it never inspects `accountId`, so this round-trips through the real
+    //     sign-in form. (Confirmed by an end-to-end hashPassword/verifyPassword
+    //     roundtrip run through this same `better-auth/crypto` import.)
+    const userId = `e2e-${email}`;
+    const hashedPassword = await hashPassword(password);
+    await prisma.user.create({
+      data: {
+        id: userId,
+        email,
+        name,
+        emailVerified: true,
+        role: role as "student" | "teacher" | "admin",
+      },
+    });
+    await prisma.account.create({
+      data: {
+        id: `e2e-account-${email}`,
+        userId,
+        accountId: userId,
+        providerId: "credential",
+        password: hashedPassword,
+      },
     });
     return;
   }

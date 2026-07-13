@@ -1,6 +1,7 @@
 import { test, expect, type Page, type BrowserContext } from "@playwright/test";
 
-import { resetUser, setRole, makeCourseForTeacher, removeCourse } from "./db";
+import { resetUser, setRole, makeCourseForTeacher, removeCourse, seedAuthUser } from "./db";
+import { signIn } from "./auth";
 
 // T3 — admin course-authoring E2E. Proves the whole surface end to end
 // against a real DB: an admin signs up, is promoted, creates a course
@@ -54,13 +55,8 @@ test.afterAll(async () => {
 // Sign the admin up through the real UI (the only path that mints a
 // Better-Auth password), then promote to admin in the DB.
 test("an admin signs up and is promoted", async () => {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(ADMIN_NAME);
-  await page.getByPlaceholder("Email").fill(ADMIN_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(ADMIN_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(ADMIN_EMAIL, ADMIN_NAME, ADMIN_PASSWORD);
+  await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD);
 
   setRole(ADMIN_EMAIL, "admin");
 
@@ -108,13 +104,8 @@ test("admin edits the new course's metadata and it persists on reload", async ()
 
 test("teacher sees only their own course in the courses list", async () => {
   await page.context().clearCookies();
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(TEACHER_A_NAME);
-  await page.getByPlaceholder("Email").fill(TEACHER_A_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(TEACHER_A_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(TEACHER_A_EMAIL, TEACHER_A_NAME, TEACHER_A_PASSWORD);
+  await signIn(page, TEACHER_A_EMAIL, TEACHER_A_PASSWORD);
 
   setRole(TEACHER_A_EMAIL, "teacher");
   makeCourseForTeacher(COURSE_X_ID, COURSE_X_SLUG, COURSE_X_TITLE, TEACHER_A_EMAIL);

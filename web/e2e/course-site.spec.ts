@@ -3,6 +3,7 @@ import { test, expect } from "@playwright/test";
 import {
   enroll,
   resetUser,
+  seedAuthUser,
   seedChapterlessCourse,
   seedSoloCourse,
   CHAPTERLESS_COURSE_ID,
@@ -13,6 +14,7 @@ import {
   SOLO_COURSE_ID,
   SOLO_LESSON_ID,
 } from "./db";
+import { signIn } from "./auth";
 
 // LE-8 / T8 — course-site click-path E2E (placeholder-level, no Bunny). Proves
 // the site + flow today: landing -> catalog -> gated detail -> gated watch,
@@ -65,15 +67,8 @@ test("gated watch: logged-out visitor to /watch/[lessonId] bounces to bare /logi
 test("not-enrolled: a fresh account is denied both the course home and the player", async ({
   page,
 }) => {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(NAME);
-  await page.getByPlaceholder("Email").fill(EMAIL);
-  await page.getByPlaceholder(/Password/).fill(PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-
-  // Signup logs the user in and lands them on the landing page.
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(EMAIL, NAME, PASSWORD);
+  await signIn(page, EMAIL, PASSWORD);
 
   // The fresh account is enrolled in nothing → the course-home gate refuses.
   await page.goto(`/courses/${PLAYABLE_COURSE_SLUG}`);

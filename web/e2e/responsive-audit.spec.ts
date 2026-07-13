@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 
 import {
   resetUser,
+  seedAuthUser,
   setRole,
   enroll,
   seedLongTitleCourse,
@@ -13,6 +14,7 @@ import {
   LONG_TITLE_COURSE_SLUG,
   LONG_TITLE_LESSON_ID,
 } from "./db";
+import { signIn } from "./auth";
 
 // Mobile-viewport horizontal-overflow AUDIT (responsive-mobile-polish branch).
 //
@@ -134,14 +136,9 @@ test("audit: no page-level horizontal overflow at 360x800 across authenticated r
   const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
   const page = await context.newPage();
 
-  // --- sign up + promote to admin (staff can reach every route below) ---
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(ADMIN_NAME);
-  await page.getByPlaceholder("Email").fill(ADMIN_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(ADMIN_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  // --- seed + sign in, then promote to admin (staff can reach every route below) ---
+  seedAuthUser(ADMIN_EMAIL, ADMIN_NAME, ADMIN_PASSWORD);
+  await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD);
 
   setRole(ADMIN_EMAIL, "admin");
   // Role is read fresh per request server-side, but the client route cache
