@@ -17,6 +17,12 @@ export const NO_ACCESS_MESSAGE: Record<NoAccessReason, string> = {
   capped: "You've used up your watch time for this course.",
 };
 
+export const NO_ACCESS_GUIDANCE: Record<NoAccessReason, string> = {
+  none: "Ask your tutor to enroll you.",
+  expired: "Contact your tutor to renew your access.",
+  capped: "Contact your tutor to renew your access.",
+};
+
 export function NoAccessCard({
   reason,
   backHref,
@@ -32,6 +38,7 @@ export function NoAccessCard({
       <p className="mt-2 text-sm text-muted-foreground">
         {NO_ACCESS_MESSAGE[reason]}
       </p>
+      <p className="mt-1 text-sm text-muted-foreground">{NO_ACCESS_GUIDANCE[reason]}</p>
       <Link
         href={backHref}
         className={cn(buttonVariants({ variant: "outline" }), "mt-6")}
