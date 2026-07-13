@@ -106,6 +106,7 @@ export default async function AdminLessonChaptersPage({
         lessonId={lesson.id}
         durationSeconds={lesson.durationSeconds ?? 0}
         initialChapters={chapterRows}
+        title={lesson.title}
       />
     </section>
   );
