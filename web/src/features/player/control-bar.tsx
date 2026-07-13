@@ -292,6 +292,13 @@ export interface ControlBarProps {
    */
   onScrubbingChange?: (scrubbing: boolean) => void;
   /**
+   * Seek-preview visibility signal from the Scrubber (true on hover OR drag,
+   * false when the preview card clears). Passed straight through; CoursePlayer
+   * lifts it into state so authoring can hide the Add-chapter button while the
+   * floating preview card is on screen. Optional + fail-soft.
+   */
+  onPreviewActiveChange?: (active: boolean) => void;
+  /**
    * Normalized chapters (duration-resolved) from CoursePlayer. Widget is hidden
    * when length < 2. Default [] so existing renders are unaffected.
    */
@@ -467,6 +474,7 @@ export function ControlBar({
   thumbnailFor,
   prefetchUrlsFor,
   onScrubbingChange,
+  onPreviewActiveChange,
   chapters = [],
   currentChapterIndex = -1,
   onSeekToChapter,
@@ -703,7 +711,7 @@ export function ControlBar({
   return (
     <div className="flex w-full flex-col gap-1.5 bg-gradient-to-t from-black/[0.78] via-black/40 to-transparent px-3 pb-2 pt-6">
       {/* ---- Row 1: full-width scrubber ---- */}
-      <Scrubber videoRef={videoRef} onSeek={controls.seek} onScrubPause={controls.pause} onScrubResume={controls.play} onScrubPreview={setScrubPreview} onScrubbingChange={onScrubbingChange} disabled={!canPlay} isTouch={isTouch} thumbnailFor={thumbnailFor} prefetchUrlsFor={prefetchUrlsFor} chapters={chapters} />
+      <Scrubber videoRef={videoRef} onSeek={controls.seek} onScrubPause={controls.pause} onScrubResume={controls.play} onScrubPreview={setScrubPreview} onScrubbingChange={onScrubbingChange} onPreviewActiveChange={onPreviewActiveChange} disabled={!canPlay} isTouch={isTouch} thumbnailFor={thumbnailFor} prefetchUrlsFor={prefetchUrlsFor} chapters={chapters} />
 
       {/* ---- Row 2: transport + controls (40px tall, 6px gaps — per mockup) ----
           Transport order (decision D-UI): play · back-5s · forward-5s. */}

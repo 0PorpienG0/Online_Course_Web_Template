@@ -8,13 +8,22 @@
 // lesson change.
 //
 // Composes:
-//   - WatermarkOverlay (identity + drift)
+//   - WatermarkOverlay (identity + drift) — when a `watermark` capability is injected
 //   - <video> element
-//   - ProtectionController (heartbeat, watch-cap)
+//   - the injected PlaybackSession (mint + attach — see playback-session.ts;
+//     watch injects createWatchSession()'s ProtectionController heartbeat/lease,
+//     authoring injects its own lean re-mint session)
 //   - hls.js (dynamic-imported in a mount effect — browser-only, never SSR)
-//   - savePosition (resume, debounced)
+//   - savePosition (resume, debounced) — when a `progress` capability is injected
 //   - usePlayerControls (media state + gated commands)
 //   - ControlBar (presentational bottom bar)
+//
+// T3 — PlayerCore no longer hardcodes the watch flow. It is driven by an
+// injected `session: PlaybackSession` (required) plus four optional
+// capability bundles (`watermark` / `progress` / `endCard` / `capture`) — see
+// playback-session.ts for the full DI contract. CoursePlayer (the watch
+// FRAME) builds the watch defaults so its own public API is unchanged; a
+// future authoring host builds its own session + `capture` instead.
 //
 // Fullscreen is NOT owned here — useFullscreen lives in the FRAME
 // (course-player.tsx). This component receives isFullscreen /
@@ -25,26 +34,35 @@
 //   1. Overlay signals onError (missing identity) → watermarkReady stays false.
 //   2. Overlay render throws → WatermarkErrorBoundary catches → watermarkReady=false.
 //   3. Default: watermarkReady = false (never-signalled default).
-//   canPlay = watermarkReady && status === "ok"
+//   canPlay = (watermark ? watermarkReady : true) && status === "ok"
+//   (no `watermark` capability, e.g. authoring → the watermark term drops out
+//   entirely rather than requiring a signal that will never come)
 //
 // hls.js is NEVER imported at module top level — it is browser-only and would
 // break SSR/RSC. The import lives inside a mount useEffect.
 //
 // Bootstrap sequence:
-//   Mount → POST /api/video-protect/mint → on 200:
+//   Mount → session.mint(lessonId) → on ok:
 //     seed tokenRef.current → createTokenLoaderConfig → new Hls({ loader }) →
 //     hls.loadSource(hlsUrl) → hls.attachMedia(video) →
-//     createProtectionController → controller.attach(video) → controller.start()
-//   On non-200: render terminal message + keep overlay over static poster.
+//     session.attach({ lessonId, video, tokenRef, setStatus, setFailMessage })
+//   On failure: render result.message in the terminal overlay + keep overlay
+//   over static poster. PlayerCore's OWN HLS-layer failures (unsupported
+//   browser, fatal network/media) map to the same terminal message state via
+//   BOOTSTRAP_MESSAGES.
 //
-// Resume: on loadedmetadata → seek to initialPositionSeconds (if > 0 and not near end).
+// Resume: on loadedmetadata → seek to progress.initialPositionSeconds (if a
+// `progress` capability is present, > 0, and not near end). No `progress` →
+// always opens at 0, and flushSavePosition/handleEnded never write.
 // Position save: debounced 10 s during play + flush on pagehide / visibility=hidden.
 // Speed: ephemeral pill-and-popover speed control in the ControlBar.
 //
 // Z-order layers (decision D3) — all rendered inside this component's root:
 //   z-0  video (base)
-//   z-10 WatermarkOverlay (ALWAYS rendered — E2E contract)
-//   z-20 ControlBar wrapper (auto-hidden; opacity/pointer-events transition)
+//   z-10 WatermarkOverlay (rendered whenever `watermark` is injected — ALWAYS true
+//        for watch, E2E contract; never for authoring)
+//   z-20 ControlBar wrapper (auto-hidden; opacity/pointer-events transition) +
+//        the Add-chapter button (rendered whenever `capture` is injected)
 //   z-30 terminal overlay / reconnecting banner / spinner / pseudo-fs exit button
 //   (the z-50 pseudo-fullscreen container class itself is applied by the FRAME)
 
@@ -76,10 +94,8 @@ import type { UseFullscreenResult } from "./use-fullscreen";
 import { useWakeLock } from "./use-wake-lock";
 import { savePosition } from "./save-position";
 import { isIOS } from "@/shared/utils/is-ios";
-import { createProtectionController } from "@/features/video-protect/controller";
 import { type TokenValue, appendToken } from "@/features/video-protect/token-ref";
 import { createTokenLoaderConfig } from "@/features/video-protect/hls-loader";
-import type { ProtectionStatus } from "@/features/video-protect/controller";
 import { useThumbnailTrack, useThumbnailPrefetch } from "./use-thumbnail-track";
 import { sheetUrlForTime } from "./thumbnail-frame";
 import { shouldPrefetchThumbnails } from "./should-prefetch-thumbnails";
@@ -89,6 +105,16 @@ import {
   normalizeChapters,
   chapterIndexAt,
 } from "./chapters";
+import { BOOTSTRAP_MESSAGES } from "./watch-session";
+import type {
+  PlaybackSession,
+  SessionStatus,
+  WatermarkCapability,
+  ProgressCapability,
+  EndCardCapability,
+  CaptureCapability,
+  PlayheadHandle,
+} from "./playback-session";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -96,23 +122,42 @@ import {
 
 export interface PlayerCoreProps {
   lessonId: string;
-  name: string;
-  email: string;
-  maskedId: string;
-  seed: string;
-  initialPositionSeconds: number;
+  /**
+   * T3 — the injected playback strategy (frozen DI contract, see
+   * playback-session.ts). Watch's CoursePlayer default-injects
+   * `createWatchSession()`; authoring injects its own admin session. Required
+   * — PlayerCore no longer hardcodes the mint+protection-controller bootstrap
+   * itself, it just drives whatever session it is handed.
+   */
+  session: PlaybackSession;
+  /**
+   * T3 — watch identity for the WatermarkOverlay. Present → overlay renders
+   * and the gate requires `watermarkReady`. Absent (authoring) → no overlay,
+   * gate drops the watermark term.
+   */
+  watermark?: WatermarkCapability;
+  /**
+   * T3 — progress persistence. Present (watch) → resume to
+   * initialPositionSeconds + debounced save + completion write + onCommit.
+   * Absent (authoring) → open at 0, NEVER write.
+   */
+  progress?: ProgressCapability;
+  /**
+   * T3 — end-of-video behavior. Present (watch) → end card + next-lesson
+   * navigation. Absent (authoring) → video sits paused on `ended`, no card.
+   */
+  endCard?: EndCardCapability;
+  /**
+   * T3 — chapter-capture (authoring only). Present → renders the Add Chapter
+   * button and enables the authoring-only `C` capture hotkey. Absent (watch)
+   * → neither exists, so watch can't inherit the hotkey.
+   */
+  capture?: CaptureCapability;
   /**
    * YouTube-style chapter markers. Optional; omitting or passing fewer than 2
    * usable chapters disables all chapter UI (segment rail, widget, nav).
    */
   chapters?: Chapter[];
-  /**
-   * The lesson to advance to when THIS lesson's video ends (flattened order,
-   * resolved server-side by the watch page via getCourseOutline). Null/undefined
-   * = this is the last lesson → the end card shows a course-complete state with
-   * no "continue" button.
-   */
-  nextLessonId?: string | null;
   /**
    * Lesson title shown as a top-of-frame overlay inside the player
    * (YouTube-style). Rides the same `barVisible` auto-hide signal as the
@@ -129,25 +174,13 @@ export interface PlayerCoreProps {
   /** Mirrors the frame's useFullscreen().exit. */
   exitFullscreen: () => void;
   /**
-   * T2 — in-place lesson switching. When provided, the end-card "Continue"
-   * button calls this INSTEAD of `router.push(/watch/${nextLessonId})`, so a
-   * host shell (WatchShell) can swap the lesson in place rather than doing a
-   * full navigation that would tear down the fullscreen frame. Absent →
-   * unchanged router.push fallback (pre-T2 behavior, e.g. a bare CoursePlayer
-   * rendered outside the shell).
+   * T3 — emits a clean imperative PlayheadHandle over the underlying <video>
+   * once it is available, so a host (the authoring panel) can drive playback
+   * without reaching in with `querySelector`. Called on mount and whenever
+   * the handle's dependencies change; the handle itself is referentially
+   * stable across renders that don't change those dependencies.
    */
-  onRequestNext?: (nextLessonId: string) => void;
-  /**
-   * T2 — fired everywhere flushSavePosition already fires (pagehide,
-   * visibilitychange=hidden, AND now on unmount — see the dedicated unmount
-   * effect below) with this lesson's id and the last-known playhead position.
-   * Lets a host shell warm a local outline mirror with the position the
-   * viewer was at when they left THIS lesson, so revisiting it (including an
-   * optimistic re-render before the server round-trip resolves) resumes from
-   * the right spot instead of 0. Purely a notification — never gates
-   * behavior here.
-   */
-  onCommitPosition?: (lessonId: string, positionSeconds: number) => void;
+  onPlayheadReady?: (handle: PlayheadHandle) => void;
   /**
    * T2 — when `true`, attempt a single best-effort `controls.play()` the
    * moment the gate opens (watermarkReady && status==="ok") after bootstrap.
@@ -163,40 +196,15 @@ export interface PlayerCoreProps {
   autoPlay?: boolean;
 }
 
-// Mint API response shapes.
-interface MintOkResponse {
-  token: string;
-  expires: number;
-  hlsUrl: string;
-  // Long-lived seek-scoped thumbnail token (D1/D2). Optional: a server that
-  // omits it triggers the fail-soft path (thumbnails fall back to the rotating
-  // stream token).
-  thumbToken?: string;
-  thumbExpires?: number;
-}
-
-type BootstrapFailReason =
-  | "misconfigured" // 500
-  | "capped" // 403 capped
-  | "expired" // 403 expired
-  | "none" // 403 none
-  | "loggedout" // 401
-  | "unsupported"; // D5: Hls.isSupported() returned false
-
-// Terminal messages per failure reason.
-const BOOTSTRAP_MESSAGES: Record<BootstrapFailReason, string> = {
-  misconfigured: "Video unavailable",
-  capped: "You've used up your watch time",
-  expired: "Your access has expired",
-  none: "No access",
-  loggedout: "You've been logged out",
-  // D5: honest message for pre-MMS iPhones / old browsers.
-  unsupported:
-    "Your browser can't play this video. Update iOS, or open it on a desktop or Android device.",
-};
+// BootstrapFailReason + BOOTSTRAP_MESSAGES moved to watch-session.ts (T2) — the
+// watch session's mint() owns 5 of the 6 reasons; "unsupported" is detected
+// here (Hls.isSupported()) and still reuses the same message table. T3: every
+// mint failure reason now arrives as a pre-mapped `message` string on the
+// session's MintResult, so PlayerCore itself no longer maps reasons at all —
+// it only maps its OWN HLS-layer failures (unsupported / fatal network/media).
 
 // Status messages during playback (non-bootstrap).
-const STATUS_TERMINAL_MESSAGES: Partial<Record<ProtectionStatus, string>> = {
+const STATUS_TERMINAL_MESSAGES: Partial<Record<SessionStatus, string>> = {
   loggedout: "You've been logged out",
   capped: "You've used up your watch time",
   ended: "Your access has ended",
@@ -506,20 +514,18 @@ function subscribeViewportNarrow(onChange: () => void): () => void {
 
 export function PlayerCore({
   lessonId,
-  name,
-  email,
-  maskedId,
-  seed,
-  initialPositionSeconds,
+  session,
+  watermark,
+  progress,
+  endCard,
+  capture,
   chapters,
-  nextLessonId,
   title,
   isFullscreen,
   isPseudoFullscreen,
   toggleFullscreen,
   exitFullscreen,
-  onRequestNext,
-  onCommitPosition,
+  onPlayheadReady,
   autoPlay,
 }: PlayerCoreProps) {
   // A4: navigate away from the takenover terminal dialog's OK button.
@@ -527,14 +533,22 @@ export function PlayerCore({
 
   // --- Fail-closed state ---
   const [watermarkReady, setWatermarkReady] = useState(false);
-  const [status, setStatus] = useState<ProtectionStatus>("idle");
+  const [status, setStatus] = useState<SessionStatus>("idle");
 
-  // Derived gate: BOTH required.
-  const canPlay = watermarkReady && status === "ok";
+  // Derived gate: watermark term only applies when a watermark capability is
+  // injected (watch). Authoring has no watermark, so the gate drops that term
+  // entirely rather than requiring a signal that will never come.
+  const canPlay = (watermark ? watermarkReady : true) && status === "ok";
 
-  // --- Bootstrap state ---
-  const [bootstrapFailReason, setBootstrapFailReason] =
-    useState<BootstrapFailReason | null>(null);
+  // T3 — end-card capability convenience aliases (used throughout render).
+  const nextLessonId = endCard?.nextLessonId;
+
+  // --- Bootstrap / terminal state ---
+  // T3: a single message string fed by BOTH the session's mint() failure
+  // (result.message, already user-facing) AND PlayerCore's own HLS-layer
+  // failures (unsupported browser, fatal network/media — mapped via
+  // BOOTSTRAP_MESSAGES below). Replaces the old bootstrapFailReason enum.
+  const [terminalMessage, setTerminalMessage] = useState<string | null>(null);
 
   // D6: true while a fatal-NETWORK retry is in flight — reuses the reconnecting banner.
   const [hlsRecovering, setHlsRecovering] = useState(false);
@@ -551,6 +565,12 @@ export function PlayerCore({
   // (showPlayButton = !isPlaying && !scrubbing). The Scrubber holds it true
   // through the resume so the button never flashes on release.
   const [scrubbing, setScrubbing] = useState(false);
+
+  // True while the Scrubber's seek-preview card (timestamp bubble + optional
+  // thumbnail) is on screen — on desktop hover OR drag. Distinct from
+  // `scrubbing`, which only tracks an active drag. Authoring uses it to hide the
+  // Add-chapter button so the floating preview card is never covered.
+  const [previewActive, setPreviewActive] = useState(false);
 
   // Published once the mint bootstrap seeds the HLS URL (inside the bootstrap
   // async function, guarded by !cancelled). useThumbnailTrack reads this to
@@ -694,6 +714,34 @@ export function PlayerCore({
   // ---------------------------------------------------------------------------
 
   const { state, controls } = usePlayerControls(videoRef, { canPlay });
+
+  // ---------------------------------------------------------------------------
+  // T3 — PlayheadHandle: a clean imperative handle over the <video> element,
+  // emitted to a host (the authoring panel, in T5/T6) so it can drive
+  // playback without `querySelector`. readPlayhead/seek/play/pause reuse the
+  // same videoRef/controls this component already drives itself, so the host
+  // and PlayerCore's own UI never fight over two different sources of truth.
+  // Re-emitted whenever `controls` or `onPlayheadReady` change identity; both
+  // are otherwise stable across re-renders (controls is useMemo'd).
+  // ---------------------------------------------------------------------------
+  const playheadHandle = useMemo<PlayheadHandle>(
+    () => ({
+      readPlayhead: () => {
+        const video = videoRef.current;
+        if (!video) return null;
+        return Math.floor(video.currentTime);
+      },
+      seek: (seconds: number) => controls.seek(seconds),
+      play: () => controls.play(),
+      pause: () => controls.pause(),
+      isPaused: () => videoRef.current?.paused ?? true,
+    }),
+    [controls],
+  );
+
+  useEffect(() => {
+    onPlayheadReady?.(playheadHandle);
+  }, [onPlayheadReady, playheadHandle]);
 
   // ---------------------------------------------------------------------------
   // T2 — best-effort autoplay (autoPlay === true only; see prop doc).
@@ -1107,6 +1155,18 @@ export function PlayerCore({
         case "KeyF":
           toggleFullscreen();
           break;
+        case "KeyC": {
+          // T3 — authoring-only capture hotkey. Absent `capture` (watch) →
+          // no-op, so watch never inherits it (Q6). Gated on canPlay to match
+          // the Add-chapter button (disabled={!canPlay}) — without this, `C`
+          // before the stream is ready would capture second 0.
+          if (!capture) break;
+          if (!canPlay) break;
+          const video = videoRef.current;
+          if (!video) break;
+          capture.onCapture(Math.floor(video.currentTime));
+          break;
+        }
         default:
           break;
       }
@@ -1120,6 +1180,8 @@ export function PlayerCore({
       toggleMuteWithFlash,
       goToPrevChapter,
       goToNextChapter,
+      capture,
+      canPlay,
     ],
   );
 
@@ -1140,6 +1202,9 @@ export function PlayerCore({
   // ---------------------------------------------------------------------------
 
   const flushSavePosition = useCallback(() => {
+    // T3: no progress capability (authoring) → NEVER write. Writing student
+    // progress from admin authoring would be data corruption.
+    if (!progress) return;
     // Prefer the live video element when it's still attached (pagehide /
     // visibilitychange call sites — the node is always live there). Fall back
     // to the last-known-position snapshot when it's not (the unmount-cleanup
@@ -1156,12 +1221,14 @@ export function PlayerCore({
     // T2 — notify the host shell (if any) so it can warm its local outline
     // mirror with the position this lesson is being left at. Every call site
     // of flushSavePosition (pagehide, visibility=hidden, and the unmount
-    // cleanup below) reports through this one function, so onCommitPosition
-    // fires everywhere the server-side save does.
-    onCommitPosition?.(lessonId, pos.currentTime);
-  }, [lessonId, onCommitPosition]);
+    // cleanup below) reports through this one function, so onCommit fires
+    // everywhere the server-side save does.
+    progress.onCommit?.(lessonId, pos.currentTime);
+  }, [lessonId, progress]);
 
   const scheduleSavePosition = useCallback(() => {
+    // T3: no progress capability (authoring) → never arm the save timer.
+    if (!progress) return;
     // Blocked once the video has ended (iron rule): stop trailing saves so the
     // reset-to-0 write from the `ended` handler is never clobbered.
     if (endedRef.current) return;
@@ -1176,7 +1243,7 @@ export function PlayerCore({
       flushSavePosition();
       saveTimerRef.current = null;
     }, SAVE_DEBOUNCE_MS);
-  }, [flushSavePosition]);
+  }, [flushSavePosition, progress]);
 
   // ---------------------------------------------------------------------------
   // Mount effect: mint-bootstrap + HLS setup + protection controller
@@ -1185,75 +1252,41 @@ export function PlayerCore({
   useEffect(() => {
     let cancelled = false;
     let hlsInstance: { loadSource: (url: string) => void; attachMedia: (el: HTMLVideoElement) => void; destroy: () => void } | null = null;
-    let detachController: (() => void) | null = null;
-    let controllerInstance: ReturnType<typeof createProtectionController> | null = null;
+    let teardownSession: (() => void) | null = null;
 
     async function bootstrap() {
       const video = videoRef.current;
       if (!video) return;
 
-      // POST /api/video-protect/mint
-      let mintResponse: Response;
-      try {
-        mintResponse = await fetch("/api/video-protect/mint", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ lessonId }),
-        });
-      } catch {
-        if (!cancelled) setBootstrapFailReason("misconfigured");
-        return;
-      }
-
+      // T3: the session owns the mint endpoint + every failure→message
+      // mapping. PlayerCore just renders result.message on failure.
+      const result = await session.mint(lessonId);
       if (cancelled) return;
 
-      if (!mintResponse.ok) {
-        // Parse the failure reason.
-        let reason: BootstrapFailReason = "misconfigured";
-        if (mintResponse.status === 401) {
-          reason = "loggedout";
-        } else if (mintResponse.status === 403) {
-          try {
-            const body = (await mintResponse.json()) as { reason?: string };
-            if (body.reason === "capped") reason = "capped";
-            else if (body.reason === "expired") reason = "expired";
-            else if (body.reason === "none") reason = "none";
-          } catch {
-            // fallthrough — use default "misconfigured"
-          }
-        }
-        if (!cancelled) setBootstrapFailReason(reason);
+      if (!result.ok) {
+        setTerminalMessage(result.message);
         return;
       }
 
-      // 200 OK — parse the token/hlsUrl.
-      let mintBody: MintOkResponse;
-      try {
-        mintBody = (await mintResponse.json()) as MintOkResponse;
-      } catch {
-        if (!cancelled) setBootstrapFailReason("misconfigured");
-        return;
-      }
-
-      if (cancelled) return;
+      const mintOk = result.value;
 
       // Seed the component-scope token cell. tokenRef is structurally a
       // TokenRef ({ current: TokenValue | null }); writing to tokenRef.current
       // here (inside an effect — not during render) is allowed by the lint
-      // rule. The HLS loader and protection controller share this ref object,
-      // so a token rotation by the controller is immediately picked up on the
-      // next loader request and by useThumbnailTrack's VTT fetch.
-      tokenRef.current = { token: mintBody.token, expires: mintBody.expires };
+      // rule. The HLS loader and the session share this ref object, so a
+      // token rotation by the session is immediately picked up on the next
+      // loader request and by useThumbnailTrack's VTT fetch.
+      tokenRef.current = { token: mintOk.token, expires: mintOk.expires };
 
       // Seed the seek-scoped thumbnail token (D1/D2). When the server provides
       // it, thumbnails resolve against this stable, long-lived token; flipping
       // thumbTokenReady re-renders so the thumbnail hooks switch to thumbTokenRef.
       // Fail-soft: if the server omits it, leave thumbTokenReady false so the
       // hooks keep using the rotating stream tokenRef (old behavior).
-      if (mintBody.thumbToken != null && mintBody.thumbExpires != null) {
+      if (mintOk.thumbToken != null && mintOk.thumbExpires != null) {
         thumbTokenRef.current = {
-          token: mintBody.thumbToken,
-          expires: mintBody.thumbExpires,
+          token: mintOk.thumbToken,
+          expires: mintOk.thumbExpires,
         };
         if (!cancelled) setThumbTokenReady(true);
       }
@@ -1265,7 +1298,7 @@ export function PlayerCore({
       // D5: Guard against browsers where hls.js MSE is unavailable (pre-MMS iPhones,
       // very old browsers). Show an honest message instead of a silent black box.
       if (!Hls.isSupported()) {
-        setBootstrapFailReason("unsupported");
+        setTerminalMessage(BOOTSTRAP_MESSAGES.unsupported);
         return;
       }
 
@@ -1335,7 +1368,7 @@ export function PlayerCore({
             // Retries exhausted — give up, show terminal.
             hls.destroy();
             setHlsRecovering(false);
-            setBootstrapFailReason("misconfigured");
+            setTerminalMessage(BOOTSTRAP_MESSAGES.misconfigured);
           }
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
           if (hlsMediaRetriesRef.current === 0) {
@@ -1351,12 +1384,12 @@ export function PlayerCore({
             // Both recovery attempts failed — give up rather than loop forever.
             hls.destroy();
             setHlsRecovering(false);
-            setBootstrapFailReason("misconfigured");
+            setTerminalMessage(BOOTSTRAP_MESSAGES.misconfigured);
           }
         } else {
           // Unknown fatal — give up.
           hls.destroy();
-          setBootstrapFailReason("misconfigured");
+          setTerminalMessage(BOOTSTRAP_MESSAGES.misconfigured);
         }
       });
 
@@ -1373,36 +1406,30 @@ export function PlayerCore({
         setHlsRecovering(false);
       });
 
-      hls.loadSource(mintBody.hlsUrl);
+      hls.loadSource(mintOk.hlsUrl);
       // Publish the HLS URL so useThumbnailTrack can fire its VTT fetch. Guard
       // with !cancelled: React.StrictMode double-invokes effects (mount →
       // cleanup → mount), and the first cancelled run must not pollute state.
-      if (!cancelled) setHlsUrl(mintBody.hlsUrl);
+      if (!cancelled) setHlsUrl(mintOk.hlsUrl);
       hls.attachMedia(video);
 
-      // Create and wire protection controller.
-      const controller = createProtectionController({
+      // T3: hand off to the injected session immediately after attachMedia,
+      // exactly where the inline protection-controller wiring used to run.
+      // Watch's session drives the full ProtectionController
+      // (heartbeat/lease/access-check); authoring's session schedules its
+      // lean re-mint timer. Either way PlayerCore just reads status/terminal
+      // signals back through the ctx callbacks.
+      teardownSession = session.attach({
         lessonId,
+        video,
         tokenRef,
-        onStatusChange: (s) => {
+        setStatus: (s) => {
           if (!cancelled) setStatus(s);
         },
+        setFailMessage: (message) => {
+          if (!cancelled) setTerminalMessage(message);
+        },
       });
-      controllerInstance = controller;
-      detachController = controller.attach(video);
-      // Fire one access-check beat so access is confirmed (status → "ok") right
-      // away. Without it, status stays "idle" and the play button — gated on
-      // status==="ok" — is disabled, so the player looks broken (black box, no
-      // way to start). accessCheck() resets the server clock to null instead of
-      // advancing it to now, so the idle gap between mount and the first play is
-      // never credited (the first play beat then hits the lastBeatAt==null →
-      // credit 0 path). It still retries/surfaces "reconnecting" on error.
-      //
-      // We deliberately do NOT arm the heartbeat interval here. The interval is
-      // play-driven: attach() wires the `play` event → onPlay (which arms it)
-      // and `pause` → onPause (which tears it down). Arming it at mount is what
-      // used to drain watch time before playback ever started.
-      void controller.accessCheck();
     }
 
     void bootstrap();
@@ -1417,14 +1444,13 @@ export function PlayerCore({
       }
       hlsRef.current = null;
       hlsInstanceRef.current = null;
-      detachController?.();
-      controllerInstance?.stop();
+      teardownSession?.();
       if (saveTimerRef.current !== null) {
         clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
     };
-  }, [lessonId]);
+  }, [lessonId, session]);
 
   // ---------------------------------------------------------------------------
   // A4 — Playback-lease takeover: pause + tear down HLS the moment another
@@ -1450,7 +1476,10 @@ export function PlayerCore({
   const handleLoadedMetadata = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
+    // T3: no progress capability (authoring) → always open at 0, never resume.
+    if (!progress) return;
 
+    const initialPositionSeconds = progress.initialPositionSeconds;
     if (initialPositionSeconds > 0) {
       const duration = video.duration;
       // Guard against seeking past duration. Use a 5 s buffer from end.
@@ -1462,7 +1491,7 @@ export function PlayerCore({
         video.currentTime = seekTarget;
       }
     }
-  }, [initialPositionSeconds]);
+  }, [progress]);
 
   // ---------------------------------------------------------------------------
   // Warm-on-ready: prime the sprite-sheet cache so the first hover is instant.
@@ -1564,11 +1593,14 @@ export function PlayerCore({
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    // Stamp completion: savePosition with completed=true resets position to 0
-    // and sets completedAt server-side (D3). Fire-and-forget; never throws.
-    void savePosition(lessonId, video?.duration || 0, video?.duration || null, true);
+    // T3: no progress capability (authoring) → never write completion either.
+    if (progress) {
+      // Stamp completion: savePosition with completed=true resets position to
+      // 0 and sets completedAt server-side (D3). Fire-and-forget; never throws.
+      void savePosition(lessonId, video?.duration || 0, video?.duration || null, true);
+    }
     setVideoEnded(true);
-  }, [lessonId]);
+  }, [lessonId, progress]);
 
   // "Watch again" from the end card: clear the ended state and replay from 0.
   const handleReplay = useCallback(() => {
@@ -1587,12 +1619,13 @@ export function PlayerCore({
     // lesson in place; falling all the way back to router.push would re-run
     // the server component and tear down the fullscreen frame. Absent (e.g.
     // a bare CoursePlayer outside the shell), preserve the pre-T2 behavior.
-    if (onRequestNext) {
-      onRequestNext(nextLessonId);
+    // T3: both now live on the endCard capability.
+    if (endCard?.onRequestNext) {
+      endCard.onRequestNext(nextLessonId);
     } else {
       router.push(`/watch/${nextLessonId}`);
     }
-  }, [router, nextLessonId, onRequestNext]);
+  }, [router, nextLessonId, endCard]);
 
   // ---------------------------------------------------------------------------
   // Flush on pagehide and visibilitychange (hidden).
@@ -1730,22 +1763,19 @@ export function PlayerCore({
   // ---------------------------------------------------------------------------
 
   // Status-driven terminal message (during playback, after bootstrap success).
+  // T3: terminalMessage now covers session mint failures AND PlayerCore's own
+  // HLS-layer failures (unsupported / fatal network/media) — it takes
+  // priority over a status-driven message exactly as bootstrapFailReason did.
   const statusTerminalMessage =
-    bootstrapFailReason === null
-      ? STATUS_TERMINAL_MESSAGES[status] ?? null
-      : null;
+    terminalMessage === null ? STATUS_TERMINAL_MESSAGES[status] ?? null : null;
 
-  // Bootstrap failure message.
-  const bootstrapMessage =
-    bootstrapFailReason !== null ? BOOTSTRAP_MESSAGES[bootstrapFailReason] : null;
-
-  const showTerminalOverlay = bootstrapMessage !== null || statusTerminalMessage !== null;
-  const terminalText = bootstrapMessage ?? statusTerminalMessage;
+  const showTerminalOverlay = terminalMessage !== null || statusTerminalMessage !== null;
+  const terminalText = terminalMessage ?? statusTerminalMessage;
 
   // Reconnecting banner (non-blocking — do NOT pause).
   // D6: hlsRecovering reuses this banner for fatal-network startLoad() retries.
   const showReconnecting =
-    bootstrapFailReason === null && (status === "reconnecting" || hlsRecovering);
+    terminalMessage === null && (status === "reconnecting" || hlsRecovering);
 
   // Centered spinner: gate pending (not terminal) OR mid-playback stall.
   const showSpinner =
@@ -1838,19 +1868,23 @@ export function PlayerCore({
         onEnded={handleEnded}
       />
 
-      {/* Watermark overlay — z-10. ALWAYS rendered (E2E contract).
+      {/* Watermark overlay — z-10. Rendered whenever a watermark capability is
+          injected (ALWAYS true for watch — E2E contract; never for
+          authoring, which has no viewer identity to burn in).
           Wraps in error boundary (fail-closed layer 2).
           WatermarkOverlay itself sets zIndex: 10 via inline style. */}
-      <WatermarkErrorBoundary onError={handleOverlayError}>
-        <WatermarkOverlay
-          name={name}
-          email={email}
-          maskedId={maskedId}
-          seed={seed}
-          onReady={handleOverlayReady}
-          onError={handleOverlayError}
-        />
-      </WatermarkErrorBoundary>
+      {watermark && (
+        <WatermarkErrorBoundary onError={handleOverlayError}>
+          <WatermarkOverlay
+            name={watermark.name}
+            email={watermark.email}
+            maskedId={watermark.maskedId}
+            seed={watermark.seed}
+            onReady={handleOverlayReady}
+            onError={handleOverlayError}
+          />
+        </WatermarkErrorBoundary>
+      )}
 
       {/* Lesson-title overlay — z-15, pointer-events-none so it never steals the
           center click-to-toggle. Top-down gradient scrim mirrors the control bar's
@@ -1964,6 +1998,7 @@ export function PlayerCore({
           thumbnailFor={thumbnailFor}
           prefetchUrlsFor={prefetchUrlsFor}
           onScrubbingChange={setScrubbing}
+          onPreviewActiveChange={setPreviewActive}
           chapters={normalizedChapters}
           currentChapterIndex={currentChapterIndex}
           onSeekToChapter={onSeekToChapter}
@@ -1971,6 +2006,38 @@ export function PlayerCore({
           onNextChapter={goToNextChapter}
         />
       </div>
+
+      {/* T3 — Add-chapter button (authoring only, `capture` capability).
+          Rides the same barVisible auto-hide fade as the control bar it sits
+          above, but is a sibling (not a ControlBar child) so this refactor
+          never has to touch control-bar.tsx. Never rendered for watch.
+
+          Hidden while a menu is open (menuOpen) OR while the seek-preview card
+          is showing (previewActive): both the Speed/Settings/Quality popovers
+          and the floating seek thumbnail overlap this bottom-right button, so it
+          steps aside for either. barVisible stays true while a menu is open (so
+          the bar itself doesn't auto-hide), hence the explicit extra terms.
+
+          No opacity transition: the menus and preview card appear/disappear
+          instantly (conditional render, no animation), so the button toggles
+          instantly too — a fade here would visibly lag what it's dodging. */}
+      {capture && (
+        <button
+          type="button"
+          data-testid="capture-chapter-button"
+          disabled={!canPlay}
+          onClick={() => {
+            const video = videoRef.current;
+            if (!video) return;
+            capture.onCapture(Math.floor(video.currentTime));
+          }}
+          className={`absolute bottom-20 right-3 z-20 rounded-md bg-foreground/90 px-3 py-1.5 text-xs font-medium text-background shadow hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 ${
+            barVisible && !menuOpen && !previewActive ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+          }`}
+        >
+          {capture.buttonLabel ?? "Add chapter"}
+        </button>
+      )}
 
       {/* Terminal overlay — z-30: bootstrap failure OR session terminal status */}
       {showTerminalOverlay && terminalText !== null && (
@@ -2006,8 +2073,10 @@ export function PlayerCore({
           access-ended terminal splash above (which is a ProtectionStatus,
           unrelated to this event) — different copy, different layer, never
           reuses "Your access has ended". The access-terminal always wins if
-          both could apply (gated on !showTerminalOverlay). */}
-      {videoEnded && !showTerminalOverlay && (
+          both could apply (gated on !showTerminalOverlay). T3: gated on
+          `endCard` too — authoring has no endCard capability, so the video
+          just sits paused on `ended` with no card and no next-lesson nav. */}
+      {videoEnded && !showTerminalOverlay && endCard && (
         <div
           data-testid="lesson-complete-card"
           className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-background/90 text-center"

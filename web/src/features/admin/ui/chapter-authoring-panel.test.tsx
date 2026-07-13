@@ -2,17 +2,22 @@
 //
 // T6 (PR-B) — ChapterAuthoringPanel: the optimistic marker-list surface.
 //
-// The four PR-A server actions are mocked; the T5 authoring player is mocked to
-// a lean stub that (a) captures the `onCapture`/`chapters` props into
-// module-level cells so a test can drive a capture and read the rail input, and
-// (b) renders a real <video> so the "move to current playhead" DOM read works.
-// These tests pin the optimistic + rollback contract for every mutation.
+// The four PR-A server actions are mocked; the T5 AuthoringCoursePlayer (now
+// the unified player, features/player/authoring-course-player.tsx) is mocked
+// to a lean stub that (a) captures the `onCapture`/`chapters` props into
+// module-level cells so a test can drive a capture and read the chapters
+// forwarded to the player, and (b) hands back a FAKE PlayheadHandle via
+// `onPlayheadReady` (mirroring the real T5 contract — no more DOM
+// `querySelector`) so "move to current playhead" / pause / resume can be
+// driven and asserted without a real <video>. These tests pin the
+// optimistic + rollback contract for every mutation.
 //
 // Capture flow (name-then-create): Capture no longer inserts a row directly —
 // it opens a real ChapterTitleDialog (not mocked, so its a11y/behavior is
 // exercised for real) and the row is only created once the user confirms a
 // title. Cancel creates nothing.
 
+import { useEffect } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -24,21 +29,52 @@ vi.mock("@/features/admin/chapters", () => ({
   deleteChapterAction: vi.fn(),
 }));
 
-// Lean player stub — no fetch/HLS. Grabs onCapture + chapters, renders a video.
+// Lean player stub — no fetch/HLS/real <video>. Grabs onCapture + chapters,
+// and synchronously hands the panel a fake PlayheadHandle via
+// onPlayheadReady so Move/Jump/pause/resume can be driven from the test.
 let capturedOnCapture: ((startSeconds: number) => void) | undefined;
-let lastRailCount = -1;
+let lastChapterCount = -1;
+let mockPlayheadRaw = 0;
+let mockIsPaused = true;
+const mockSeek = vi.fn();
+const mockPlay = vi.fn();
+const mockPause = vi.fn();
 
-vi.mock("./chapter-authoring-player", () => ({
-  ChapterAuthoringPlayer: (props: {
+vi.mock("@/features/player/authoring-course-player", () => ({
+  AuthoringCoursePlayer: (props: {
     onCapture?: (s: number) => void;
     chapters?: unknown[];
+    onPlayheadReady?: (handle: {
+      readPlayhead: () => number | null;
+      seek: (s: number) => void;
+      play: () => void;
+      pause: () => void;
+      isPaused: () => boolean;
+    }) => void;
   }) => {
     capturedOnCapture = props.onCapture;
-    lastRailCount = props.chapters?.length ?? 0;
+    lastChapterCount = props.chapters?.length ?? 0;
+    // Real effect (not a direct call during render) so this mirrors the real
+    // component's behavior of handing the handle out once mounted/ready.
+    useEffect(() => {
+      props.onPlayheadReady?.({
+        // Real PlayheadHandle.readPlayhead() contract: already floored.
+        readPlayhead: () => Math.floor(mockPlayheadRaw),
+        seek: (s: number) => mockSeek(s),
+        play: () => {
+          mockIsPaused = false;
+          mockPlay();
+        },
+        pause: () => {
+          mockIsPaused = true;
+          mockPause();
+        },
+        isPaused: () => mockIsPaused,
+      });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
     return (
-      <div data-testid="mock-player" data-rail-count={props.chapters?.length ?? 0}>
-        <video data-testid="authoring-video" />
-      </div>
+      <div data-testid="mock-player" data-chapter-count={props.chapters?.length ?? 0} />
     );
   },
 }));
@@ -66,12 +102,17 @@ function twoChapters(): AuthorChapter[] {
   ];
 }
 
+// Sets the RAW (unfloored) playhead the fake handle's readPlayhead() will
+// floor on read — mirrors the old helper's `video.currentTime = seconds`.
 function setPlayhead(seconds: number) {
-  const video = screen.getByTestId("authoring-video") as HTMLVideoElement;
-  Object.defineProperty(video, "currentTime", {
-    configurable: true,
-    value: seconds,
-  });
+  mockPlayheadRaw = seconds;
+}
+
+// Sets whether the fake handle reports "playing" (isPaused() === false)
+// BEFORE a capture opens the dialog — mirrors the old helper's
+// `Object.defineProperty(video, "paused", { value: false })`.
+function setMockPlaying(playing: boolean) {
+  mockIsPaused = !playing;
 }
 
 // Drives a capture through the real ChapterTitleDialog: opens it, types the
@@ -92,7 +133,12 @@ beforeEach(() => {
   mockMove.mockReset();
   mockDelete.mockReset();
   capturedOnCapture = undefined;
-  lastRailCount = -1;
+  lastChapterCount = -1;
+  mockPlayheadRaw = 0;
+  mockIsPaused = true;
+  mockSeek.mockClear();
+  mockPlay.mockClear();
+  mockPause.mockClear();
 });
 
 afterEach(() => {
@@ -117,9 +163,6 @@ describe("ChapterAuthoringPanel — create (capture)", () => {
   });
 
   it("pauses the video when a capture opens the dialog", async () => {
-    const pauseSpy = vi
-      .spyOn(HTMLMediaElement.prototype, "pause")
-      .mockImplementation(() => {});
     render(
       <ChapterAuthoringPanel lessonId={LESSON_ID} durationSeconds={100} initialChapters={[]} />,
     );
@@ -128,8 +171,7 @@ describe("ChapterAuthoringPanel — create (capture)", () => {
       capturedOnCapture?.(42);
     });
 
-    expect(pauseSpy).toHaveBeenCalled();
-    pauseSpy.mockRestore();
+    expect(mockPause).toHaveBeenCalled();
   });
 
   it("confirming the dialog creates the chapter with the typed title", async () => {
@@ -190,35 +232,24 @@ describe("ChapterAuthoringPanel — create (capture)", () => {
   });
 
   it("resumes the video after confirm when it was playing", async () => {
-    const playSpy = vi
-      .spyOn(HTMLMediaElement.prototype, "play")
-      .mockImplementation(() => Promise.resolve());
-    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     mockCreate.mockResolvedValue({ ok: true, chapterId: "ch-real" });
     render(
       <ChapterAuthoringPanel lessonId={LESSON_ID} durationSeconds={100} initialChapters={[]} />,
     );
 
-    const video = screen.getByTestId("authoring-video") as HTMLVideoElement;
-    Object.defineProperty(video, "paused", { configurable: true, value: false });
+    setMockPlaying(true);
 
     await captureAndConfirm(42, "Intro");
 
-    expect(playSpy).toHaveBeenCalled();
-    vi.restoreAllMocks();
+    expect(mockPlay).toHaveBeenCalled();
   });
 
   it("resumes the video after cancel when it was playing", async () => {
-    const playSpy = vi
-      .spyOn(HTMLMediaElement.prototype, "play")
-      .mockImplementation(() => Promise.resolve());
-    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     render(
       <ChapterAuthoringPanel lessonId={LESSON_ID} durationSeconds={100} initialChapters={[]} />,
     );
 
-    const video = screen.getByTestId("authoring-video") as HTMLVideoElement;
-    Object.defineProperty(video, "paused", { configurable: true, value: false });
+    setMockPlaying(true);
 
     await act(async () => {
       capturedOnCapture?.(42);
@@ -229,20 +260,16 @@ describe("ChapterAuthoringPanel — create (capture)", () => {
       fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
     });
 
-    expect(playSpy).toHaveBeenCalled();
-    vi.restoreAllMocks();
+    expect(mockPlay).toHaveBeenCalled();
   });
 
   it("does not resume after close when the video was already paused", async () => {
-    const playSpy = vi
-      .spyOn(HTMLMediaElement.prototype, "play")
-      .mockImplementation(() => Promise.resolve());
-    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     render(
       <ChapterAuthoringPanel lessonId={LESSON_ID} durationSeconds={100} initialChapters={[]} />,
     );
 
-    // jsdom video.paused defaults to true — do not override it.
+    // The fake handle defaults isPaused() -> true (mirrors jsdom's real
+    // video.paused default) — do not override it.
     await act(async () => {
       capturedOnCapture?.(42);
     });
@@ -252,8 +279,7 @@ describe("ChapterAuthoringPanel — create (capture)", () => {
       fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
     });
 
-    expect(playSpy).not.toHaveBeenCalled();
-    vi.restoreAllMocks();
+    expect(mockPlay).not.toHaveBeenCalled();
   });
 
   it("rolls the optimistic row back and shows the reason when create is refused", async () => {
@@ -398,8 +424,15 @@ describe("ChapterAuthoringPanel — delete", () => {
   });
 });
 
-describe("ChapterAuthoringPanel — WYSIWYG rail", () => {
-  it("hides the rail (empty chapters prop) when fewer than 2 chapters resolve", () => {
+// The WYSIWYG rail's normalizeChapters threshold (<2 usable chapters ->
+// render nothing) is no longer the panel's responsibility: T5's
+// AuthoringCoursePlayer -> CoursePlayer -> PlayerCore normalizes against the
+// REAL HLS video duration itself (the same shared code path the student
+// watch page uses, exercised by course-player.test.tsx and unit-tested
+// directly in chapters.test.ts's normalizeChapters suite). This panel's job
+// is now just to forward the authored (unnormalized) chapter rows through.
+describe("ChapterAuthoringPanel — forwards authored chapters to the player", () => {
+  it("forwards exactly one authored chapter per chapter row (unnormalized)", () => {
     render(
       <ChapterAuthoringPanel
         lessonId={LESSON_ID}
@@ -407,12 +440,11 @@ describe("ChapterAuthoringPanel — WYSIWYG rail", () => {
         initialChapters={[{ id: "ch-1", startSeconds: 0, title: "Only" }]}
       />,
     );
-    // A single chapter at 0 normalizes to length 1 -> [] (render nothing).
-    expect(lastRailCount).toBe(0);
-    expect(screen.getByTestId("mock-player")).toHaveAttribute("data-rail-count", "0");
+    expect(lastChapterCount).toBe(1);
+    expect(screen.getByTestId("mock-player")).toHaveAttribute("data-chapter-count", "1");
   });
 
-  it("passes a resolved rail (>=2 segments) when two chapters are present", () => {
+  it("forwards all authored chapters when several are present", () => {
     render(
       <ChapterAuthoringPanel
         lessonId={LESSON_ID}
@@ -420,7 +452,7 @@ describe("ChapterAuthoringPanel — WYSIWYG rail", () => {
         initialChapters={twoChapters()}
       />,
     );
-    expect(lastRailCount).toBeGreaterThanOrEqual(2);
+    expect(lastChapterCount).toBe(2);
   });
 });
 

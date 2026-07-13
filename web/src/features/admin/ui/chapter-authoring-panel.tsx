@@ -1,7 +1,7 @@
 "use client";
 
 // T6 (PR-B) — ChapterAuthoringPanel: the optimistic marker-list surface that
-// owns chapter CRUD for one lesson and drives the lean T5 authoring player.
+// owns chapter CRUD for one lesson and drives the unified T5 authoring player.
 //
 // Optimistic + rollback + per-item pending, mirroring course-tree-editor.tsx's
 // idiom: every mutation patches a local `useState` mirror of the chapter list
@@ -10,14 +10,13 @@
 // friendly reason inline. Success keeps the optimistic list (no refresh) — for
 // create it swaps the temp id for the real one in place.
 //
-// The player (chapter-authoring-player.tsx, T5) is deliberately minimal: it
-// exposes only `onCapture(startSeconds)` (floored playhead on the Capture
-// button) and takes `chapters` for the WYSIWYG segmented rail. It forwards no
-// ref and no seek/currentTime out, so "move to current playhead" and "jump to"
-// read/seek the underlying <video> via a DOM query on the wrapper (best-effort,
-// non-invasive — the T5 player is a consumed dependency we must not modify).
+// The player (features/player/authoring-course-player.tsx, T5) hands this
+// panel a clean imperative PlayheadHandle via `onPlayheadReady` (grilled
+// decision Q4), so "move to current playhead", "jump to", and the capture
+// pause/resume dance all go through `handle.readPlayhead()` / `.seek()` /
+// `.play()` / `.pause()` / `.isPaused()` — no more `querySelector("video")`.
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
@@ -27,9 +26,10 @@ import {
   moveChapterAction,
   deleteChapterAction,
 } from "@/features/admin/chapters";
-import { dbChaptersToProps, normalizeChapters } from "@/features/player/chapters";
+import { dbChaptersToProps } from "@/features/player/chapters";
 import { formatTime } from "@/features/player/format-time";
-import { ChapterAuthoringPlayer } from "./chapter-authoring-player";
+import { AuthoringCoursePlayer } from "@/features/player/authoring-course-player";
+import type { PlayheadHandle } from "@/features/player/playback-session";
 import { ChapterTitleDialog } from "./chapter-title-dialog";
 
 // ---------------------------------------------------------------------------
@@ -45,11 +45,17 @@ export interface AuthorChapter {
 
 export interface ChapterAuthoringPanelProps {
   lessonId: string;
-  /** Authoritative lesson duration (DB durationSeconds); 0 when unknown. Only
-   *  feeds the WYSIWYG rail's normalizeChapters — the server owns the real
-   *  out-of-range gate. */
+  /**
+   * Authoritative lesson duration (DB durationSeconds); 0 when unknown. Kept
+   * on the props contract for the route's convenience, but no longer used
+   * here to pre-resolve the WYSIWYG rail — AuthoringCoursePlayer's shared
+   * PlayerCore normalizes chapters itself against the REAL HLS video
+   * duration once it loads. The server owns the real out-of-range gate.
+   */
   durationSeconds: number;
   initialChapters: AuthorChapter[];
+  /** Lesson title shown as the player's top-of-frame overlay (same as watch). */
+  title?: string;
 }
 
 // ER4 — friendly copy for the reasons the four actions can return.
@@ -91,8 +97,8 @@ function sortChapters(chapters: AuthorChapter[]): AuthorChapter[] {
 
 export function ChapterAuthoringPanel({
   lessonId,
-  durationSeconds,
   initialChapters,
+  title,
 }: ChapterAuthoringPanelProps): React.JSX.Element {
   const [chapters, setChapters] = useState<AuthorChapter[]>(() =>
     sortChapters(initialChapters),
@@ -104,22 +110,27 @@ export function ChapterAuthoringPanel({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [captureSecond, setCaptureSecond] = useState<number | null>(null);
 
-  // Wrapper around the T5 player — the only handle we have on its <video>, used
-  // for read-playhead (move) and seek (jump). Best-effort by design.
-  const wrapperRef = useRef<HTMLDivElement>(null);
+  // The clean imperative handle the T5 player hands back via onPlayheadReady
+  // (grilled Q4) — read-playhead (move), seek (jump), and pause/play (capture
+  // pause + resume) all go through this instead of `querySelector("video")`.
+  // Held in a ref (not state) since it never needs to trigger a re-render.
+  const playheadHandleRef = useRef<PlayheadHandle | null>(null);
+  const handlePlayheadReady = useCallback((handle: PlayheadHandle) => {
+    playheadHandleRef.current = handle;
+  }, []);
 
   // Remembers whether the video was playing at the moment Capture was
   // clicked, so the dialog can resume playback on close (Confirm or Cancel)
   // instead of leaving it paused.
   const wasPlayingRef = useRef(false);
 
-  // Duration-resolved chapters for the WYSIWYG rail. normalizeChapters returns
-  // [] for <2 usable chapters (or an unknown duration), so the rail hides
-  // exactly as it does on the student watch page.
-  const railChapters = useMemo(
-    () => normalizeChapters(dbChaptersToProps(chapters), durationSeconds),
-    [chapters, durationSeconds],
-  );
+  // Authored chapters in the player's raw Chapter shape. Unlike the old
+  // player, AuthoringCoursePlayer -> CoursePlayer -> PlayerCore does its own
+  // normalizeChapters using the REAL video duration (from HLS metadata) —
+  // the same code path the student watch page uses — so this panel no longer
+  // needs `durationSeconds` to pre-resolve a rail; it just maps DB rows to
+  // the authored shape and lets the shared player do the WYSIWYG resolution.
+  const authoredChapters = useMemo(() => dbChaptersToProps(chapters), [chapters]);
 
   function setPendingId(id: string) {
     setPending((p) => ({ ...p, [id]: true }));
@@ -132,43 +143,6 @@ export function ChapterAuthoringPanel({
     });
   }
 
-  function getVideo(): HTMLVideoElement | null {
-    return wrapperRef.current?.querySelector("video") ?? null;
-  }
-  function readPlayhead(): number | null {
-    const video = getVideo();
-    if (!video) return null;
-    return Math.floor(video.currentTime);
-  }
-  function seekTo(startSeconds: number) {
-    const video = getVideo();
-    if (!video) return;
-    try {
-      video.currentTime = startSeconds;
-    } catch {
-      // Best-effort — some environments reject a direct currentTime write.
-    }
-  }
-  function pauseVideo() {
-    const video = getVideo();
-    if (!video) return;
-    try {
-      video.pause();
-    } catch {
-      // Best-effort — some environments reject a direct pause() call.
-    }
-  }
-  function playVideo() {
-    const video = getVideo();
-    if (!video) return;
-    try {
-      const p = video.play();
-      if (p && typeof p.catch === "function") p.catch(() => {});
-    } catch {
-      // Best-effort — some environments reject/don't implement play().
-    }
-  }
-
   // -------------------------------------------------------------------------
   // Create — the Capture button opens a title dialog (pausing the video); the
   // chapter row is only inserted (optimistically) once the user confirms a
@@ -177,16 +151,16 @@ export function ChapterAuthoringPanel({
   function openCaptureDialog(startSeconds: number) {
     const second = Math.floor(startSeconds);
     setMessage(null);
-    const video = getVideo();
-    wasPlayingRef.current = !!video && !video.paused;
-    pauseVideo();
+    const handle = playheadHandleRef.current;
+    wasPlayingRef.current = !!handle && !handle.isPaused();
+    handle?.pause();
     setCaptureSecond(second);
   }
 
   // Resumes playback if the video was playing when Capture was clicked, then
   // resets the flag so it can't leak into a later capture.
   function resumeVideoIfWasPlaying() {
-    if (wasPlayingRef.current) playVideo();
+    if (wasPlayingRef.current) playheadHandleRef.current?.play();
     wasPlayingRef.current = false;
   }
 
@@ -256,7 +230,7 @@ export function ChapterAuthoringPanel({
   // Move to current playhead — optimistic re-sort, rollback on collision.
   // -------------------------------------------------------------------------
   async function handleMove(id: string) {
-    const startSeconds = readPlayhead();
+    const startSeconds = playheadHandleRef.current?.readPlayhead() ?? null;
     if (startSeconds === null) return;
     // Item-local rollback (restore just this chapter's prior startSeconds +
     // re-sort) so a concurrent optimistic change on another row survives.
@@ -293,7 +267,7 @@ export function ChapterAuthoringPanel({
   // -------------------------------------------------------------------------
   function handleJump(chapter: AuthorChapter) {
     setSelectedId(chapter.id);
-    seekTo(chapter.startSeconds);
+    playheadHandleRef.current?.seek(chapter.startSeconds);
   }
 
   // -------------------------------------------------------------------------
@@ -328,13 +302,13 @@ export function ChapterAuthoringPanel({
 
   return (
     <div className="space-y-6">
-      <div ref={wrapperRef}>
-        <ChapterAuthoringPlayer
-          lessonId={lessonId}
-          onCapture={(startSeconds) => openCaptureDialog(startSeconds)}
-          chapters={railChapters}
-        />
-      </div>
+      <AuthoringCoursePlayer
+        lessonId={lessonId}
+        chapters={authoredChapters}
+        title={title}
+        onCapture={(startSeconds) => openCaptureDialog(startSeconds)}
+        onPlayheadReady={handlePlayheadReady}
+      />
 
       <ChapterTitleDialog
         open={captureSecond !== null}
