@@ -49,6 +49,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import { CoursePlayer } from "./course-player";
+import { LessonSwitchAlert } from "./lesson-switch-alert";
 import { switchLessonAction } from "./switch-lesson-action";
 import {
   flattenLessons,
@@ -163,6 +164,23 @@ export function WatchShell({
   // handleSelect call sets this explicitly afterwards (true for rail/
   // Continue, false for popstate restore or a failed-swap rollback).
   const [autoPlayFlag, setAutoPlayFlag] = useState<boolean | undefined>(undefined);
+  // F15 — silent failed lesson switch. null = hidden; an object (possibly
+  // with a null title) = shown. Cleared at the start of every fresh select
+  // attempt (so a retry — success or failure — never shows a stale banner)
+  // and via a 6s fallback timer so it never lingers forever unattended.
+  const [switchFailed, setSwitchFailed] = useState<{ title: string | null } | null>(
+    null,
+  );
+  const switchErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (switchErrorTimerRef.current) {
+        clearTimeout(switchErrorTimerRef.current);
+        switchErrorTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Live-value refs so handleSelect (kept referentially stable) never reads
   // stale closures without needing to be re-created on every outline/mirror
@@ -192,6 +210,14 @@ export function WatchShell({
       // response (below) re-sets this for the NEW lesson if it isn't.
       setComingSoonLessonId(null);
       setAutoPlayFlag(opts.autoPlay);
+
+      // F15 — a fresh attempt (whichever way it resolves) supersedes any
+      // banner left over from a previous failed one.
+      setSwitchFailed(null);
+      if (switchErrorTimerRef.current) {
+        clearTimeout(switchErrorTimerRef.current);
+        switchErrorTimerRef.current = null;
+      }
 
       // Warm the mirror with a best-effort entry so the optimistic render
       // has real title/position/chapters data instead of falling back to
@@ -258,6 +284,17 @@ export function WatchShell({
         setAutoPlayFlag(false);
         setCurrentLessonId(prevId);
         window.history.replaceState({ lessonId: prevId }, "", `/watch/${prevId}`);
+
+        // F15 — surface the failure instead of silently reverting. Resolve
+        // the title of the lesson we're staying on from the outline (the
+        // mirror may not have a warmed entry for a lesson we're merely
+        // returning to).
+        const stayTitle = entryFromOutline(outlineRef.current, prevId)?.title ?? null;
+        setSwitchFailed({ title: stayTitle });
+        switchErrorTimerRef.current = setTimeout(() => {
+          setSwitchFailed(null);
+          switchErrorTimerRef.current = null;
+        }, 6000);
       });
     },
     [],
@@ -334,6 +371,19 @@ export function WatchShell({
   const currentEntry = mirror[currentLessonId];
   const isComingSoon = comingSoonLessonId === currentLessonId;
 
+  const switchFailedAlert = switchFailed && (
+    <LessonSwitchAlert
+      currentTitle={switchFailed.title}
+      onDismiss={() => {
+        setSwitchFailed(null);
+        if (switchErrorTimerRef.current) {
+          clearTimeout(switchErrorTimerRef.current);
+          switchErrorTimerRef.current = null;
+        }
+      }}
+    />
+  );
+
   const player = isComingSoon ? (
     <div
       data-testid="watch-shell-coming-soon"
@@ -369,6 +419,7 @@ export function WatchShell({
     return (
       <div className="mx-auto max-w-3xl">
         {backLink}
+        {switchFailedAlert}
         {player}
       </div>
     );
@@ -378,6 +429,7 @@ export function WatchShell({
     <div className="mx-auto max-w-6xl lg:flex lg:gap-8">
       <div className="lg:flex-1">
         {backLink}
+        {switchFailedAlert}
         {player}
       </div>
       <div className="mt-8 lg:mt-0 lg:w-80 lg:shrink-0">
