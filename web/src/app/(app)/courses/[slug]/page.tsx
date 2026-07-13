@@ -17,6 +17,7 @@ import { requireSession } from "@/features/auth/session-guard.server";
 import { getActiveEnrollment } from "@/shared/auth/enrollment-guard";
 import { enrollmentStore } from "@/features/video-protect/stores";
 import { NoAccessCard } from "@/features/video-protect/no-access-card";
+import { WatchBudgetSummary } from "@/features/video-protect/watch-budget-summary";
 import { cn } from "@/shared/utils/cn";
 import { prisma } from "@/shared/db/client";
 
@@ -127,6 +128,10 @@ export default async function CourseDetailPage({
             Access until {access.enrollment.expiresAt.toLocaleDateString()}
           </p>
         )}
+        <WatchBudgetSummary
+          watchSecondsUsed={access.enrollment.watchSecondsUsed}
+          watchCapSeconds={access.enrollment.watchCapSeconds}
+        />
       </div>
 
       <section className="mt-10">
