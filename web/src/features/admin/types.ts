@@ -152,6 +152,8 @@ export interface CourseRow {
   accessType: CourseAccessType;
   durationDays: number | null;
   watchTimeCapHours: number | null;
+  /** F11 — publish/draft. New courses are born draft (Prisma default false). */
+  published: boolean;
 }
 
 /** Partial metadata update (T3 edit-course). */
@@ -267,6 +269,27 @@ export interface ContentNodeStore {
  * typing (it has isCourseTaughtBy). */
 export interface CourseOwnershipStore {
   isCourseTaughtBy(courseId: string, userId: string): Promise<boolean>;
+}
+
+// ---------------------------------------------------------------------------
+// F11 — publish/draft toggle seams. Kept as SEPARATE interfaces (same reason
+// CourseWriteStore is separate from CourseStore, and LessonVideoStore is
+// separate from ContentNodeStore): several existing tests type their fakes
+// as exact ContentNodeStore/CourseOwnershipStore object literals, and adding
+// a new required member to those interfaces directly would break them for no
+// benefit. The real nodeStore/courseStore in stores.ts implement these too.
+// ---------------------------------------------------------------------------
+
+/** Publish/draft toggle for a single ContentNode (a lesson, in practice —
+ * the UI only exposes this for lessons, though the field exists on every
+ * node). */
+export interface NodePublishStore {
+  setNodePublished(nodeId: string, published: boolean): Promise<void>;
+}
+
+/** Publish/draft toggle for a Course. */
+export interface CoursePublishStore {
+  setCoursePublished(courseId: string, published: boolean): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------

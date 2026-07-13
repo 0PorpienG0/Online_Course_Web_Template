@@ -28,6 +28,7 @@ export async function getCourseOutline(
           isPreview: true,
           bunnyVideoId: true, // T6 — feeds OutlineLesson.hasVideo
           bunnyStatus: true, // PR-3A — feeds OutlineLesson.hasVideo (finished gate)
+          published: true, // F11 — lets mapRowsToOutline drop unpublished lessons
           lessonProgress: {
             where: { enrollment: { is: { userId, courseId } } },
             select: {

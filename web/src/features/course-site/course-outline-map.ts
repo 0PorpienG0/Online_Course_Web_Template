@@ -20,6 +20,10 @@ export interface OutlineNodeRow {
   isPreview: boolean;
   bunnyVideoId: string | null; // T6 — null = title-only lesson, no video yet
   bunnyStatus: string | null; // PR-3A — playability gates on === 'finished'
+  // F11 — per-lesson release control WITHIN a published course. An
+  // unpublished lesson is dropped from the outline entirely (see
+  // mapRowsToOutline below); containers are unaffected by this flag.
+  published: boolean;
   lessonProgress: {
     positionSeconds: number;
     completedAt: Date | null;
@@ -73,7 +77,10 @@ export function mapRowsToOutline(course: OutlineCourseRow): CourseOutline {
     order: container.order,
     lessons: course.contentNodes
       .filter(
-        (node) => node.type === "lesson" && node.parentId === container.id,
+        (node) =>
+          node.type === "lesson" &&
+          node.parentId === container.id &&
+          node.published, // F11 — unpublished lessons never reach the outline
       )
       .sort(byOrder)
       .map(toOutlineLesson),

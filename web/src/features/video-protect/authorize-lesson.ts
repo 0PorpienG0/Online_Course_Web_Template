@@ -9,12 +9,23 @@
 // client enrollmentId (IDOR hole). The server resolves everything server-side.
 //
 // Refusal taxonomy:
-//   "not_found"  → lesson missing, type !== "lesson", or bunnyVideoId is null
-//                  (orphan, non-lesson, and no-video are all "nothing to authorize")
+//   "not_found"  → lesson missing, type !== "lesson", bunnyVideoId is null, the
+//                  lesson is unpublished, or its course is unpublished (orphan,
+//                  non-lesson, no-video, and draft content are all "nothing to
+//                  authorize")
 //   "none"       → not enrolled (propagated from getActiveEnrollment)
 //   "expired"    → enrollment window passed (propagated)
 //   "capped"     → watch-time budget exhausted (propagated); boundary matches
 //                  heartbeat's inclusive >= so mint and heartbeat agree
+//
+// F11 no-leak ordering: the published/coursePublished check runs AFTER the
+// enrollment gate resolves (not alongside the initial lesson-resolution
+// check). A non-enrolled user hitting unpublished content still gets their
+// ordinary enrollment refusal ("none"/"expired"/"capped") — only an otherwise-
+// authorized (enrolled, active) user hitting draft content is told "not_found",
+// same as if the lesson didn't exist. This keeps "is this content published"
+// indistinguishable from "does this lesson exist" for anyone who isn't already
+// cleared to watch.
 
 import {
   getActiveEnrollment,
@@ -28,6 +39,10 @@ export interface LessonRow {
   type: "container" | "lesson";
   courseId: string;
   bunnyVideoId: string | null;
+  /** The lesson's own release flag (per-lesson publish control). */
+  published: boolean;
+  /** The lesson's course's release flag (master privacy boundary). */
+  coursePublished: boolean;
 }
 
 export interface LessonStore {
@@ -81,6 +96,12 @@ export async function authorizeLesson(
 
   if (!enrollmentResult.ok) {
     return { ok: false, reason: enrollmentResult.reason };
+  }
+
+  // F11: draft/unpublished gate, checked only AFTER enrollment succeeds — see
+  // the no-leak ordering note above.
+  if (!lesson.published || !lesson.coursePublished) {
+    return { ok: false, reason: "not_found" };
   }
 
   return { ok: true, bunnyVideoId, courseId, enrollment: enrollmentResult.enrollment };

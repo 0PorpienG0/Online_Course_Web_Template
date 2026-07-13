@@ -40,6 +40,8 @@ import type {
   CreateChapterData,
   LessonLookupStore,
   LessonForChapterRow,
+  NodePublishStore,
+  CoursePublishStore,
 } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -130,6 +132,7 @@ export const courseStore = {
         accessType: true,
         durationDays: true,
         watchTimeCapHours: true,
+        published: true,
       },
     });
     return row as CourseRow | null;
@@ -163,7 +166,19 @@ export const courseStore = {
   async countEnrollments(id: string): Promise<number> {
     return prisma.enrollment.count({ where: { courseId: id } });
   },
-} satisfies CourseStore & CourseWriteStore;
+
+  // -------------------------------------------------------------------------
+  // F11 — CoursePublishStore: publish/draft toggle. Kept structurally on the
+  // same `courseStore` object (same reasoning as CourseWriteStore above).
+  // -------------------------------------------------------------------------
+
+  async setCoursePublished(id: string, published: boolean): Promise<void> {
+    await prisma.course.update({
+      where: { id },
+      data: { published },
+    });
+  },
+} satisfies CourseStore & CourseWriteStore & CoursePublishStore;
 
 // ---------------------------------------------------------------------------
 // Prisma-backed EnrollmentWriteStore — insert (enroll) + deleteMany (revoke).
@@ -465,7 +480,20 @@ export const nodeStore = {
       .map((r: { bunnyVideoId: string | null }) => r.bunnyVideoId)
       .filter((g: string | null): g is string => g !== null);
   },
-} satisfies ContentNodeStore & LessonVideoStore & VideoCleanupStore;
+
+  // -------------------------------------------------------------------------
+  // F11 — NodePublishStore: publish/draft toggle for a lesson (or, generically,
+  // any ContentNode). Kept structurally on the same `nodeStore` object (same
+  // reasoning as LessonVideoStore above).
+  // -------------------------------------------------------------------------
+
+  async setNodePublished(nodeId: string, published: boolean): Promise<void> {
+    await prisma.contentNode.update({
+      where: { id: nodeId },
+      data: { published },
+    });
+  },
+} satisfies ContentNodeStore & LessonVideoStore & VideoCleanupStore & NodePublishStore;
 
 export const userProvisionStore = {
   async createStudent({ email, name, password }): Promise<CreateStudentResult> {

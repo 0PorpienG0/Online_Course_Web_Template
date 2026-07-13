@@ -225,7 +225,7 @@ describe("courseStore.findById", () => {
     };
   });
 
-  it("issues a single findUnique scoped by id, selecting the full course row", async () => {
+  it("issues a single findUnique scoped by id, selecting the full course row (incl. published)", async () => {
     const { course } = prisma as unknown as {
       course: { findUnique: ReturnType<typeof vi.fn> };
     };
@@ -240,6 +240,7 @@ describe("courseStore.findById", () => {
       accessType: "lifetime",
       durationDays: null,
       watchTimeCapHours: null,
+      published: false,
     };
     course.findUnique.mockResolvedValueOnce(row);
 
@@ -259,6 +260,7 @@ describe("courseStore.findById", () => {
         accessType: true,
         durationDays: true,
         watchTimeCapHours: true,
+        published: true,
       },
     });
     expect(result).toEqual(row);
@@ -316,6 +318,30 @@ describe("courseStore.deleteCourse", () => {
 
     expect(course.delete).toHaveBeenCalledTimes(1);
     expect(course.delete).toHaveBeenCalledWith({ where: { id: "course-1" } });
+  });
+});
+
+// F11 — publish/draft toggle.
+describe("courseStore.setCoursePublished", () => {
+  beforeEach(() => {
+    (prisma as unknown as { course: unknown }).course = {
+      update: vi.fn(),
+    };
+  });
+
+  it("issues a single update scoped by id, setting published", async () => {
+    const { course } = prisma as unknown as {
+      course: { update: ReturnType<typeof vi.fn> };
+    };
+    course.update.mockResolvedValueOnce({});
+
+    await courseStore.setCoursePublished("course-1", true);
+
+    expect(course.update).toHaveBeenCalledTimes(1);
+    expect(course.update).toHaveBeenCalledWith({
+      where: { id: "course-1" },
+      data: { published: true },
+    });
   });
 });
 
@@ -634,6 +660,30 @@ describe("nodeStore.getVideoRef", () => {
     const ref = await nodeStore.getVideoRef("ghost");
 
     expect(ref).toBeNull();
+  });
+});
+
+// F11 — publish/draft toggle.
+describe("nodeStore.setNodePublished", () => {
+  beforeEach(() => {
+    (prisma as unknown as { contentNode: unknown }).contentNode = {
+      update: vi.fn(),
+    };
+  });
+
+  it("issues a single update scoped by id, setting published", async () => {
+    const { contentNode } = prisma as unknown as {
+      contentNode: { update: ReturnType<typeof vi.fn> };
+    };
+    contentNode.update.mockResolvedValueOnce({});
+
+    await nodeStore.setNodePublished("node-1", false);
+
+    expect(contentNode.update).toHaveBeenCalledTimes(1);
+    expect(contentNode.update).toHaveBeenCalledWith({
+      where: { id: "node-1" },
+      data: { published: false },
+    });
   });
 });
 

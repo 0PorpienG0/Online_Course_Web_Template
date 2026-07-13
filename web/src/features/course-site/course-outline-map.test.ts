@@ -17,6 +17,7 @@ function makeNode(overrides: Partial<OutlineNodeRow> = {}): OutlineNodeRow {
     isPreview: false,
     bunnyVideoId: "bunny-demo",
     bunnyStatus: "finished",
+    published: true,
     lessonProgress: [],
     ...overrides,
   };
@@ -425,5 +426,58 @@ describe("mapRowsToOutline", () => {
       c.lessons.map((l) => l.id),
     );
     expect(allLessonIds).toEqual(["l1"]);
+  });
+
+  // F11 — per-lesson release control WITHIN a published course. An
+  // unpublished lesson must never appear in the student-facing outline.
+  it("excludes lessons whose published is false, keeping published siblings", () => {
+    const course = makeCourse({
+      contentNodes: [
+        makeNode({ id: "c1", type: "container", order: 0 }),
+        makeNode({
+          id: "l1",
+          type: "lesson",
+          parentId: "c1",
+          order: 0,
+          title: "Released lesson",
+          published: true,
+        }),
+        makeNode({
+          id: "l2",
+          type: "lesson",
+          parentId: "c1",
+          order: 1,
+          title: "Draft lesson",
+          published: false,
+        }),
+      ],
+    });
+
+    const outline = mapRowsToOutline(course);
+
+    const allLessonIds = outline.chapters.flatMap((c) =>
+      c.lessons.map((l) => l.id),
+    );
+    expect(allLessonIds).toEqual(["l1"]);
+  });
+
+  it("gives a chapter an empty lessons array when every one of its lessons is unpublished", () => {
+    const course = makeCourse({
+      contentNodes: [
+        makeNode({ id: "c1", type: "container", order: 0 }),
+        makeNode({
+          id: "l1",
+          type: "lesson",
+          parentId: "c1",
+          order: 0,
+          published: false,
+        }),
+      ],
+    });
+
+    const outline = mapRowsToOutline(course);
+
+    expect(outline.chapters).toHaveLength(1);
+    expect(outline.chapters[0].lessons).toEqual([]);
   });
 });

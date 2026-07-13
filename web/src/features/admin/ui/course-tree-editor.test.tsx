@@ -34,6 +34,8 @@ vi.mock("@/features/admin/content-nodes", () => ({
   renameNodeAction: vi.fn(),
   deleteNodeAction: vi.fn(),
   reorderNodeAction: vi.fn(),
+  setLessonPublishedAction: vi.fn(),
+  setCoursePublishedAction: vi.fn(),
 }));
 
 vi.mock("@/features/admin/content-video", () => ({
@@ -71,6 +73,8 @@ import {
   renameNodeAction,
   deleteNodeAction,
   reorderNodeAction,
+  setLessonPublishedAction,
+  setCoursePublishedAction,
 } from "@/features/admin/content-nodes";
 import {
   createVideoAction,
@@ -90,6 +94,8 @@ const mockCreateVideo = vi.mocked(createVideoAction);
 const mockRefreshStatus = vi.mocked(refreshStatusAction);
 const mockMarkInterrupted = vi.mocked(markUploadInterruptedAction);
 const mockHeartbeat = vi.mocked(heartbeatUploadAction);
+const mockSetLessonPublished = vi.mocked(setLessonPublishedAction);
+const mockSetCoursePublished = vi.mocked(setCoursePublishedAction);
 
 const COURSE_ID = "course-1";
 
@@ -100,8 +106,8 @@ const TWO_SECTION_TREE: AdminCourseTree = {
       title: "Section One",
       order: 1,
       lessons: [
-        { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId: null, bunnyStatus: null, durationSeconds: null },
-        { id: "les-2", title: "Lesson B", order: 2, bunnyVideoId: null, bunnyStatus: null, durationSeconds: null },
+        { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId: null, bunnyStatus: null, durationSeconds: null, published: true },
+        { id: "les-2", title: "Lesson B", order: 2, bunnyVideoId: null, bunnyStatus: null, durationSeconds: null, published: true },
       ],
     },
     {
@@ -144,6 +150,8 @@ beforeEach(() => {
   mockHeartbeat.mockResolvedValue({ ok: true });
   mockTusStart.mockReset();
   mockCapturedTusOptions = [];
+  mockSetLessonPublished.mockReset();
+  mockSetCoursePublished.mockReset();
 });
 
 afterEach(() => {
@@ -613,8 +621,8 @@ describe("CourseTreeEditor", () => {
             title: "Section One",
             order: 1,
             lessons: [
-              { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId: "g", bunnyStatus: "finished", durationSeconds: null },
-              { id: "les-2", title: "Lesson B", order: 2, bunnyVideoId: "g2", bunnyStatus: "uploading", durationSeconds: null },
+              { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId: "g", bunnyStatus: "finished", durationSeconds: null, published: true },
+              { id: "les-2", title: "Lesson B", order: 2, bunnyVideoId: "g2", bunnyStatus: "uploading", durationSeconds: null, published: true },
             ],
           },
         ],
@@ -715,6 +723,7 @@ describe("CourseTreeEditor", () => {
                 bunnyVideoId: "guid-1",
                 bunnyStatus,
                 durationSeconds: null,
+                published: true,
               },
             ],
           },
@@ -753,6 +762,7 @@ describe("CourseTreeEditor", () => {
                 bunnyVideoId: "g",
                 bunnyStatus: "finished",
                 durationSeconds: 125,
+                published: true,
               },
             ],
           },
@@ -779,6 +789,7 @@ describe("CourseTreeEditor", () => {
                 bunnyVideoId: null,
                 bunnyStatus: null,
                 durationSeconds: null,
+                published: true,
               },
             ],
           },
@@ -812,6 +823,7 @@ describe("CourseTreeEditor", () => {
                 bunnyVideoId: "guid-1",
                 bunnyStatus,
                 durationSeconds: null,
+                published: true,
               },
             ],
           },
@@ -881,6 +893,7 @@ describe("CourseTreeEditor", () => {
                 bunnyVideoId,
                 bunnyStatus,
                 durationSeconds: null,
+                published: true,
               },
             ],
           },
@@ -1032,6 +1045,7 @@ describe("CourseTreeEditor", () => {
                 bunnyVideoId: "guid-1",
                 bunnyStatus: "uploading",
                 durationSeconds: null,
+                published: true,
               },
             ],
           },
@@ -1123,6 +1137,7 @@ describe("CourseTreeEditor", () => {
                 bunnyVideoId: null,
                 bunnyStatus: null,
                 durationSeconds: null,
+                published: true,
               },
             ],
           },
@@ -1164,7 +1179,7 @@ describe("CourseTreeEditor", () => {
             title: "Section One",
             order: 1,
             lessons: [
-              { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId, bunnyStatus, durationSeconds: null },
+              { id: "les-1", title: "Lesson A", order: 1, bunnyVideoId, bunnyStatus, durationSeconds: null, published: true },
             ],
           },
         ],
@@ -1214,6 +1229,169 @@ describe("CourseTreeEditor", () => {
 
       const deleteButton = screen.getByRole("button", { name: /delete lesson lesson a/i });
       expect(deleteButton.closest("div")).toHaveClass("gap-2");
+    });
+  });
+
+  // F11 — per-lesson publish/draft. A "Draft" badge on unpublished lessons,
+  // plus a Publish/Unpublish toggle wired through the same optimistic
+  // runMutation idiom as rename/delete (instant flip, revert+alert+refresh on
+  // refusal or throw), with an inline role="status" confirmation on success.
+  describe("lesson publish/draft toggle (F11)", () => {
+    function treeWithPublished(published: boolean): AdminCourseTree {
+      return {
+        sections: [
+          {
+            id: "sec-1",
+            title: "Section One",
+            order: 1,
+            lessons: [
+              {
+                id: "les-1",
+                title: "Lesson A",
+                order: 1,
+                bunnyVideoId: null,
+                bunnyStatus: null,
+                durationSeconds: null,
+                published,
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    it("shows a Draft badge for an unpublished lesson, not for a published one", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithPublished(false)} isAdmin={false} />);
+      expect(screen.getByText(/^draft$/i)).toBeInTheDocument();
+
+      cleanup();
+
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithPublished(true)} isAdmin={false} />);
+      expect(screen.queryByText(/^draft$/i)).not.toBeInTheDocument();
+    });
+
+    it("shows an Unpublish control for a published lesson and a Publish control for a draft lesson", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithPublished(true)} isAdmin={false} />);
+      expect(screen.getByRole("button", { name: /unpublish lesson lesson a/i })).toBeInTheDocument();
+
+      cleanup();
+
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithPublished(false)} isAdmin={false} />);
+      expect(screen.getByRole("button", { name: /publish lesson lesson a/i })).toBeInTheDocument();
+    });
+
+    it("optimistically unpublishes a lesson, calls the action, and shows an inline status confirmation (no refresh)", async () => {
+      mockSetLessonPublished.mockResolvedValue({ ok: true });
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithPublished(true)} isAdmin={false} />);
+
+      fireEvent.click(screen.getByRole("button", { name: /unpublish lesson lesson a/i }));
+
+      // Optimistic: the Draft badge appears immediately.
+      expect(screen.getByText(/^draft$/i)).toBeInTheDocument();
+
+      await waitFor(() =>
+        expect(mockSetLessonPublished).toHaveBeenCalledWith({ lessonId: "les-1", published: false }),
+      );
+      await waitFor(() => expect(screen.getByRole("status")).toBeInTheDocument());
+      expect(mockRouterRefresh).not.toHaveBeenCalled();
+      // The control now flips to "Publish" now that the lesson is a draft.
+      expect(screen.getByRole("button", { name: /publish lesson lesson a/i })).toBeInTheDocument();
+    });
+
+    it("optimistically republishes a lesson and calls the action with published:true", async () => {
+      mockSetLessonPublished.mockResolvedValue({ ok: true });
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithPublished(false)} isAdmin={false} />);
+
+      fireEvent.click(screen.getByRole("button", { name: /publish lesson lesson a/i }));
+
+      await waitFor(() =>
+        expect(mockSetLessonPublished).toHaveBeenCalledWith({ lessonId: "les-1", published: true }),
+      );
+      await waitFor(() => expect(screen.queryByText(/^draft$/i)).not.toBeInTheDocument());
+    });
+
+    it("reverts and refreshes when the toggle is refused", async () => {
+      mockSetLessonPublished.mockResolvedValue({ ok: false, reason: "not_owner" });
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithPublished(true)} isAdmin={false} />);
+
+      fireEvent.click(screen.getByRole("button", { name: /unpublish lesson lesson a/i }));
+
+      await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+      expect(screen.queryByText(/^draft$/i)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /unpublish lesson lesson a/i })).toBeInTheDocument();
+      expect(mockRouterRefresh).toHaveBeenCalled();
+    });
+  });
+
+  // F11 — course-level publish/draft. A clear "Draft" indicator in the header
+  // when unpublished, plus a Publish/Unpublish control wired the same way as
+  // the per-lesson toggle (optimistic flip, revert+alert+refresh on refusal
+  // or throw, inline role="status" confirmation on success).
+  describe("course-level publish/draft toggle (F11)", () => {
+    it("shows a draft indicator in the header when coursePublished is false, not when true", () => {
+      render(
+        <CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} isAdmin={false} coursePublished={false} />,
+      );
+      expect(screen.getByText(/draft.*not visible to students/i)).toBeInTheDocument();
+
+      cleanup();
+
+      render(
+        <CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} isAdmin={false} coursePublished={true} />,
+      );
+      expect(screen.queryByText(/draft.*not visible to students/i)).not.toBeInTheDocument();
+    });
+
+    it("shows an Unpublish course control when published, a Publish course control when draft", () => {
+      render(
+        <CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} isAdmin={false} coursePublished={true} />,
+      );
+      expect(screen.getByRole("button", { name: /unpublish course/i })).toBeInTheDocument();
+
+      cleanup();
+
+      render(
+        <CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} isAdmin={false} coursePublished={false} />,
+      );
+      expect(screen.getByRole("button", { name: /publish course/i })).toBeInTheDocument();
+    });
+
+    it("optimistically unpublishes the course, calls the action with the right args, and shows an inline status confirmation (no refresh)", async () => {
+      mockSetCoursePublished.mockResolvedValue({ ok: true });
+      render(
+        <CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} isAdmin={false} coursePublished={true} />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /unpublish course/i }));
+
+      expect(screen.getByText(/draft.*not visible to students/i)).toBeInTheDocument();
+
+      await waitFor(() =>
+        expect(mockSetCoursePublished).toHaveBeenCalledWith({ courseId: COURSE_ID, published: false }),
+      );
+      await waitFor(() => expect(screen.getByRole("status")).toBeInTheDocument());
+      expect(mockRouterRefresh).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: /publish course/i })).toBeInTheDocument();
+    });
+
+    it("reverts and refreshes when the course toggle is refused", async () => {
+      mockSetCoursePublished.mockResolvedValue({ ok: false, reason: "not_owner" });
+      render(
+        <CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} isAdmin={false} coursePublished={true} />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /unpublish course/i }));
+
+      await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+      expect(screen.queryByText(/draft.*not visible to students/i)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /unpublish course/i })).toBeInTheDocument();
+      expect(mockRouterRefresh).toHaveBeenCalled();
+    });
+
+    it("defaults to published (no draft indicator, Unpublish control) when coursePublished is omitted", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={EMPTY_TREE} isAdmin={false} />);
+      expect(screen.queryByText(/draft.*not visible to students/i)).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /unpublish course/i })).toBeInTheDocument();
     });
   });
 });

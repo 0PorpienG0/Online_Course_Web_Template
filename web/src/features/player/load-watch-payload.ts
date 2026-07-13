@@ -97,7 +97,8 @@ export async function loadWatchPayload(
       courseId: true,
       bunnyVideoId: true, // T6 — null = title-only lesson, no video recorded yet
       bunnyStatus: true, // PR-3A — playability gates on === 'finished'
-      course: { select: { title: true, slug: true } },
+      published: true, // F11 — per-lesson release control
+      course: { select: { title: true, slug: true, published: true } }, // F11 — course-level draft boundary
       chapters: {
         orderBy: { startSeconds: "asc" },
         select: { startSeconds: true, title: true },
@@ -116,6 +117,18 @@ export async function loadWatchPayload(
       reason: access.reason,
       courseSlug: lesson.course.slug,
     };
+  }
+
+  // F11 — publish/draft access gate. Checked AFTER the enrollment gate (a
+  // non-enrolled viewer must still get the "no_access" reason above, never a
+  // publish-specific signal — see course-outline-map.ts / dashboard for the
+  // rest of the F11 boundary). A draft course hides ALL its lessons
+  // regardless of the lesson's own flag; an unpublished lesson is hidden
+  // within an otherwise-published course. Both degrade to "not_found" —
+  // reusing the existing kind rather than inventing a new one, so
+  // switch-lesson-core.ts needs no change.
+  if (!lesson.course.published || !lesson.published) {
+    return { kind: "not_found" };
   }
 
   // T6 — enrolled but the lesson has no recorded, playable video yet (PR-3

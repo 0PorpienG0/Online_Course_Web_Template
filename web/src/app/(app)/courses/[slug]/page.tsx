@@ -56,9 +56,13 @@ export default async function CourseDetailPage({
       description: true,
       slug: true,
       thumbnailUrl: true,
+      published: true,
     },
   });
-  if (!course) notFound();
+  // F11 — a draft course is hidden from students entirely, even for
+  // already-enrolled ones. Treat it identically to a nonexistent course (no
+  // leak): same notFound() as a bad slug.
+  if (!course || !course.published) notFound();
 
   const access = await getActiveEnrollment(enrollmentStore, user.id, course.id);
 

@@ -23,16 +23,25 @@ import { TOKEN_TTL_SECONDS, THUMB_TOKEN_TTL_SECONDS } from "./constants";
 // ---------------------------------------------------------------------------
 
 export const lessonStore: LessonStore = {
-  findLessonById(lessonId: string): Promise<LessonRow | null> {
-    return prisma.contentNode.findUnique({
+  async findLessonById(lessonId: string): Promise<LessonRow | null> {
+    const node = await prisma.contentNode.findUnique({
       where: { id: lessonId },
       select: {
         id: true,
         type: true,
         courseId: true,
         bunnyVideoId: true,
+        published: true,
+        course: { select: { published: true } },
       },
-    }) as Promise<LessonRow | null>;
+    });
+
+    if (node === null) {
+      return null;
+    }
+
+    const { course, ...rest } = node;
+    return { ...rest, coursePublished: course.published } as LessonRow;
   },
 };
 

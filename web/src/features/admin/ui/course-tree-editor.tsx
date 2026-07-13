@@ -31,6 +31,8 @@ import {
   renameNodeAction,
   deleteNodeAction,
   reorderNodeAction,
+  setLessonPublishedAction,
+  setCoursePublishedAction,
 } from "@/features/admin/content-nodes";
 import {
   createVideoAction,
@@ -182,6 +184,8 @@ function patchAddLesson(
             bunnyVideoId: null,
             bunnyStatus: null,
             durationSeconds: null,
+            // F11 — new lessons are born published (Prisma default true).
+            published: true,
           },
         ],
       };
@@ -247,6 +251,24 @@ function patchLessonStatus(
   return changed ? { sections } : t;
 }
 
+// F11 — pure patch for the per-lesson publish/draft toggle: updates only the
+// matching lesson's `published`, leaving everything else untouched. Mirrors
+// patchLessonStatus's shape above.
+function patchLessonPublished(
+  t: AdminCourseTree,
+  lessonId: string,
+  published: boolean,
+): AdminCourseTree {
+  return {
+    sections: t.sections.map((section) => ({
+      ...section,
+      lessons: section.lessons.map((lesson) =>
+        lesson.id === lessonId ? { ...lesson, published } : lesson,
+      ),
+    })),
+  };
+}
+
 function patchSwapNode(
   t: AdminCourseTree,
   nodeId: string,
@@ -271,10 +293,16 @@ export function CourseTreeEditor({
   courseId,
   tree: treeProp,
   isAdmin,
+  // F11 — course-level publish/draft. Optional with a `true` default so the
+  // large body of existing call sites/tests (created before this field
+  // existed) keep compiling and rendering as an already-published course;
+  // the real admin page always passes the course's actual `published` value.
+  coursePublished: coursePublishedProp = true,
 }: {
   courseId: string;
   tree: AdminCourseTree;
   isAdmin: boolean;
+  coursePublished?: boolean;
 }) {
   const router = useRouter();
   // T1 — local tree mirror. Local state is now authoritative (D1 groundwork
@@ -294,6 +322,20 @@ export function CourseTreeEditor({
     setServerTree(treeProp);
     setTree(treeProp);
   }
+  // F11 — same D2 resync idiom as the tree mirror above, for the course-level
+  // publish/draft flag: local state is authoritative for optimistic toggling,
+  // resynced whenever the server prop changes (a `router.refresh()` after an
+  // error/throw path).
+  const [coursePublished, setCoursePublishedState] = useState(coursePublishedProp);
+  const [serverCoursePublished, setServerCoursePublished] = useState(coursePublishedProp);
+  if (serverCoursePublished !== coursePublishedProp) {
+    setServerCoursePublished(coursePublishedProp);
+    setCoursePublishedState(coursePublishedProp);
+  }
+  const [coursePublishPending, setCoursePublishPending] = useState(false);
+  const [coursePublishMessage, setCoursePublishMessage] = useState<string | null>(null);
+  // F11 — per-lesson inline success confirmation, keyed by lesson id.
+  const [lessonPublishMessage, setLessonPublishMessage] = useState<Record<string, string>>({});
   const [newSectionTitle, setNewSectionTitle] = useState("");
   const [lessonDrafts, setLessonDrafts] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<EditTarget | null>(null);
@@ -540,6 +582,59 @@ export function CourseTreeEditor({
     });
   }
 
+  // F11 — per-lesson publish/draft toggle. Reuses the same optimistic
+  // runMutation runner as rename/delete: flip the mirror instantly, fire the
+  // action, and either keep it (success — plus an inline role="status"
+  // confirmation, cleared per-lesson so a later action doesn't show stale
+  // text) or revert + surface the shared role="alert" error + refresh.
+  async function handleToggleLessonPublish(lesson: AdminLessonRow) {
+    const nextPublished = !lesson.published;
+    setLessonPublishMessage((prev) => {
+      const next = { ...prev };
+      delete next[lesson.id];
+      return next;
+    });
+    await runMutation({
+      nodeKey: lesson.id,
+      optimistic: (t) => patchLessonPublished(t, lesson.id, nextPublished),
+      action: () => setLessonPublishedAction({ lessonId: lesson.id, published: nextPublished }),
+      onOk: () =>
+        setLessonPublishMessage((prev) => ({
+          ...prev,
+          [lesson.id]: nextPublished ? "Lesson published." : "Lesson set to draft.",
+        })),
+    });
+  }
+
+  // F11 — course-level publish/draft toggle. Not part of `tree`, so it can't
+  // go through runMutation (which patches the tree mirror) — this is the same
+  // instant-flip / revert-on-refusal-or-throw / refresh idiom, hand-rolled
+  // for the standalone `coursePublished` flag.
+  async function handleToggleCoursePublish() {
+    const nextPublished = !coursePublished;
+    const snapshot = coursePublished;
+    setError(null);
+    setCoursePublishMessage(null);
+    setCoursePublishedState(nextPublished);
+    setCoursePublishPending(true);
+    try {
+      const res = await setCoursePublishedAction({ courseId, published: nextPublished });
+      if (res.ok) {
+        setCoursePublishMessage(nextPublished ? "Course published." : "Course set to draft.");
+      } else {
+        setCoursePublishedState(snapshot);
+        setError(reasonText(res.reason));
+        router.refresh();
+      }
+    } catch {
+      setCoursePublishedState(snapshot);
+      setError("Something went wrong. Refresh and try again.");
+      router.refresh();
+    } finally {
+      setCoursePublishPending(false);
+    }
+  }
+
   // T8 — per-lesson video upload. This intentionally never touches
   // `pendingNodes`: the upload runs alongside the rest of the tree staying
   // fully interactive.
@@ -675,11 +770,35 @@ export function CourseTreeEditor({
 
   return (
     <div className="space-y-6">
-      <div className="space-y-1">
-        <h2 className="text-lg font-semibold">Course content</h2>
-        <p className="text-sm text-muted-foreground">
-          Organize sections and lessons. Deleting a section also deletes its lessons.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="text-lg font-semibold">Course content</h2>
+          <p className="text-sm text-muted-foreground">
+            Organize sections and lessons. Deleting a section also deletes its lessons.
+          </p>
+          {!coursePublished && (
+            <p className="text-sm font-medium text-amber-700 dark:text-amber-400">
+              Draft — not visible to students.
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <Button
+            type="button"
+            variant={coursePublished ? "outline" : "default"}
+            size="sm"
+            aria-label={coursePublished ? "Unpublish course" : "Publish course"}
+            disabled={coursePublishPending}
+            onClick={() => void handleToggleCoursePublish()}
+          >
+            {coursePublished ? "Unpublish course" : "Publish course"}
+          </Button>
+          {coursePublishMessage && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {coursePublishMessage}
+            </p>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -834,6 +953,11 @@ export function CourseTreeEditor({
                                   {formatLessonDuration(lesson.durationSeconds)}
                                 </span>
                               )}
+                              {!lesson.published && (
+                                <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                                  Draft
+                                </span>
+                              )}
                             </div>
                             <div className="flex shrink-0 items-center gap-2">
                               <Button
@@ -884,6 +1008,20 @@ export function CourseTreeEditor({
                                 type="button"
                                 variant="outline"
                                 size="sm"
+                                aria-label={
+                                  lesson.published
+                                    ? `Unpublish lesson ${lesson.title}`
+                                    : `Publish lesson ${lesson.title}`
+                                }
+                                disabled={!!pendingNodes[lesson.id]}
+                                onClick={() => void handleToggleLessonPublish(lesson)}
+                              >
+                                {lesson.published ? "Unpublish" : "Publish"}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
                                 aria-label={`Rename lesson ${lesson.title}`}
                                 disabled={!!pendingNodes[lesson.id]}
                                 onClick={() => startEdit(lesson)}
@@ -904,6 +1042,12 @@ export function CourseTreeEditor({
                           </>
                         )}
                       </div>
+
+                      {lessonPublishMessage[lesson.id] && (
+                        <p role="status" className="text-xs text-muted-foreground">
+                          {lessonPublishMessage[lesson.id]}
+                        </p>
+                      )}
 
                       {confirmDeleteId === lesson.id && (
                         <div className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">

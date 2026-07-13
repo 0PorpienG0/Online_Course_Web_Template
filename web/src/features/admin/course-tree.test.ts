@@ -26,6 +26,7 @@ type MockNode = {
   bunnyStatus: string | null;
   durationSeconds?: number | null;
   bunnyUploadExpiresAt?: Date | null;
+  published?: boolean;
 };
 
 function mockFindMany(nodes: MockNode[]) {
@@ -183,6 +184,38 @@ describe("getAdminCourseTree — T9 reconcile", () => {
 
     expect(tree.sections[0].lessons[0].durationSeconds).toBe(123);
     expect(tree.sections[0].lessons[1].durationSeconds).toBe(null);
+  });
+
+  // F11 — threads each lesson's `published` (publish/draft) flag from the
+  // fetched row into the mapped AdminLessonRow. Mirrors the durationSeconds
+  // threading test above.
+  it("F11: threads published from the fetched row into the mapped lesson", async () => {
+    mockFindMany([
+      { id: "sec-1", parentId: null, order: 0, title: "Section 1", bunnyVideoId: null, bunnyStatus: null, published: true },
+      {
+        id: "l-published",
+        parentId: "sec-1",
+        order: 0,
+        title: "Published lesson",
+        bunnyVideoId: null,
+        bunnyStatus: null,
+        published: true,
+      },
+      {
+        id: "l-draft",
+        parentId: "sec-1",
+        order: 1,
+        title: "Draft lesson",
+        bunnyVideoId: null,
+        bunnyStatus: null,
+        published: false,
+      },
+    ]);
+
+    const tree = await getAdminCourseTree("course-1");
+
+    expect(tree.sections[0].lessons[0].published).toBe(true);
+    expect(tree.sections[0].lessons[1].published).toBe(false);
   });
 
   it("structural: sections and lessons nest and stay ordered ascending (pre-T9 behavior)", async () => {

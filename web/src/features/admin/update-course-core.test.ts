@@ -19,6 +19,7 @@ const baseCourse: CourseRow = {
   accessType: "lifetime",
   durationDays: null,
   watchTimeCapHours: null,
+  published: false,
 };
 
 function makeStores(opts: {

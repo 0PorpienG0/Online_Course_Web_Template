@@ -5,9 +5,21 @@ import {
   renameNode,
   deleteNode,
   reorderNode,
+  setLessonPublished,
+  setCoursePublished,
 } from "./content-node-core";
 import type { ContentNodeCoreStores } from "./content-node-core";
-import type { ContentNodeStore, NodeRow, Role, SiblingRow, CreateNodeData } from "./types";
+import type {
+  ContentNodeStore,
+  NodeRow,
+  Role,
+  SiblingRow,
+  CreateNodeData,
+  NodePublishStore,
+  CoursePublishStore,
+  CourseOwnershipStore,
+  RoleStore,
+} from "./types";
 
 // T5-core: pure admin course-tree authoring (sections + lessons). Mirrors
 // create-course-core / update-course-core's gate order: validate (zero store
@@ -558,5 +570,240 @@ describe("reorderNode", () => {
     expect(reorderSwapCalls).toEqual([
       { a: { id: "lesson-1", order: 2 }, b: { id: "lesson-2", order: 1 } },
     ]);
+  });
+});
+
+// F11 — publish/draft toggle. Same gate order as renameNode (validate -> role
+// -> fetch node (existence + ownsCourse source) -> authorize manageCourse
+// BEFORE any write -> write) for setLessonPublished, and the same
+// direct-ownership-probe shape as createSection (no existing node to fetch)
+// for setCoursePublished.
+
+function makePublishStores(opts: {
+  role?: Role | null;
+  nodes?: Record<string, NodeRow | undefined>;
+  ownedCourseIds?: string[];
+}): {
+  stores: {
+    roleStore: RoleStore;
+    courseStore: CourseOwnershipStore & CoursePublishStore;
+    nodeStore: ContentNodeStore & NodePublishStore;
+  };
+  roleCalls: { count: number };
+  setNodePublishedCalls: Array<{ nodeId: string; published: boolean }>;
+  setCoursePublishedCalls: Array<{ courseId: string; published: boolean }>;
+} {
+  const roleCalls = { count: 0 };
+  const setNodePublishedCalls: Array<{ nodeId: string; published: boolean }> = [];
+  const setCoursePublishedCalls: Array<{ courseId: string; published: boolean }> = [];
+
+  const nodeStore: ContentNodeStore & NodePublishStore = {
+    async findNode(nodeId: string) {
+      return opts.nodes?.[nodeId] ?? null;
+    },
+    async listSiblings() {
+      return [];
+    },
+    async createNode(data: CreateNodeData) {
+      return { id: "unused" };
+    },
+    async renameNode() {},
+    async deleteNode() {},
+    async reorderSwap() {},
+    async setNodePublished(nodeId: string, published: boolean) {
+      setNodePublishedCalls.push({ nodeId, published });
+    },
+  };
+
+  const stores = {
+    roleStore: {
+      async getUserRole() {
+        roleCalls.count++;
+        return opts.role ?? null;
+      },
+    },
+    courseStore: {
+      async isCourseTaughtBy(courseId: string) {
+        return (opts.ownedCourseIds ?? []).includes(courseId);
+      },
+      async setCoursePublished(courseId: string, published: boolean) {
+        setCoursePublishedCalls.push({ courseId, published });
+      },
+    },
+    nodeStore,
+  };
+
+  return { stores, roleCalls, setNodePublishedCalls, setCoursePublishedCalls };
+}
+
+describe("setLessonPublished", () => {
+  it("owner teacher -> ok:true, setNodePublished called once with the new value", async () => {
+    const { stores, setNodePublishedCalls } = makePublishStores({
+      role: "teacher",
+      ownedCourseIds: ["course-1"],
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await setLessonPublished(stores, {
+      actorUserId: "teacher-1",
+      lessonId: "lesson-1",
+      published: false,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setNodePublishedCalls).toEqual([{ nodeId: "lesson-1", published: false }]);
+  });
+
+  it("re-publishing -> setNodePublished called with published:true", async () => {
+    const { stores, setNodePublishedCalls } = makePublishStores({
+      role: "admin",
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await setLessonPublished(stores, {
+      actorUserId: "admin-1",
+      lessonId: "lesson-1",
+      published: true,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setNodePublishedCalls).toEqual([{ nodeId: "lesson-1", published: true }]);
+  });
+
+  it("empty lessonId -> invalid_input, zero store calls (not even getUserRole)", async () => {
+    const { stores, roleCalls, setNodePublishedCalls } = makePublishStores({ role: "teacher" });
+
+    const result = await setLessonPublished(stores, {
+      actorUserId: "teacher-1",
+      lessonId: "   ",
+      published: false,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "invalid_input" });
+    expect(roleCalls.count).toBe(0);
+    expect(setNodePublishedCalls).toHaveLength(0);
+  });
+
+  it("node not found -> not_found, zero setNodePublished calls", async () => {
+    const { stores, setNodePublishedCalls } = makePublishStores({ role: "admin", nodes: {} });
+
+    const result = await setLessonPublished(stores, {
+      actorUserId: "admin-1",
+      lessonId: "ghost",
+      published: false,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_found" });
+    expect(setNodePublishedCalls).toHaveLength(0);
+  });
+
+  it("SECURITY: non-owner teacher -> not_owner, zero setNodePublished calls", async () => {
+    const { stores, setNodePublishedCalls } = makePublishStores({
+      role: "teacher",
+      ownedCourseIds: [],
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await setLessonPublished(stores, {
+      actorUserId: "teacher-1",
+      lessonId: "lesson-1",
+      published: false,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_owner" });
+    expect(setNodePublishedCalls).toHaveLength(0);
+  });
+
+  it("student -> not_staff, zero setNodePublished calls", async () => {
+    const { stores, setNodePublishedCalls } = makePublishStores({
+      role: "student",
+      nodes: { "lesson-1": lesson1 },
+    });
+
+    const result = await setLessonPublished(stores, {
+      actorUserId: "student-1",
+      lessonId: "lesson-1",
+      published: false,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_staff" });
+    expect(setNodePublishedCalls).toHaveLength(0);
+  });
+});
+
+describe("setCoursePublished", () => {
+  it("owner teacher -> ok:true, setCoursePublished called once with the new value", async () => {
+    const { stores, setCoursePublishedCalls } = makePublishStores({
+      role: "teacher",
+      ownedCourseIds: ["course-1"],
+    });
+
+    const result = await setCoursePublished(stores, {
+      actorUserId: "teacher-1",
+      courseId: "course-1",
+      published: true,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setCoursePublishedCalls).toEqual([{ courseId: "course-1", published: true }]);
+  });
+
+  it("admin -> ok:true regardless of ownership", async () => {
+    const { stores, setCoursePublishedCalls } = makePublishStores({
+      role: "admin",
+      ownedCourseIds: [],
+    });
+
+    const result = await setCoursePublished(stores, {
+      actorUserId: "admin-1",
+      courseId: "course-1",
+      published: false,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setCoursePublishedCalls).toEqual([{ courseId: "course-1", published: false }]);
+  });
+
+  it("empty courseId -> invalid_input, zero store calls (not even getUserRole)", async () => {
+    const { stores, roleCalls, setCoursePublishedCalls } = makePublishStores({ role: "teacher" });
+
+    const result = await setCoursePublished(stores, {
+      actorUserId: "teacher-1",
+      courseId: "  ",
+      published: true,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "invalid_input" });
+    expect(roleCalls.count).toBe(0);
+    expect(setCoursePublishedCalls).toHaveLength(0);
+  });
+
+  it("SECURITY: non-owner teacher -> not_owner, zero setCoursePublished calls", async () => {
+    const { stores, setCoursePublishedCalls } = makePublishStores({
+      role: "teacher",
+      ownedCourseIds: [],
+    });
+
+    const result = await setCoursePublished(stores, {
+      actorUserId: "teacher-1",
+      courseId: "course-1",
+      published: true,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_owner" });
+    expect(setCoursePublishedCalls).toHaveLength(0);
+  });
+
+  it("student -> not_staff, zero setCoursePublished calls", async () => {
+    const { stores, setCoursePublishedCalls } = makePublishStores({ role: "student" });
+
+    const result = await setCoursePublished(stores, {
+      actorUserId: "student-1",
+      courseId: "course-1",
+      published: true,
+    });
+
+    expect(result).toEqual({ ok: false, reason: "not_staff" });
+    expect(setCoursePublishedCalls).toHaveLength(0);
   });
 });

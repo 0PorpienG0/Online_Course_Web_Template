@@ -9,7 +9,9 @@ import type { EnrolledCourse } from "./enrolled-course";
 // looping getCourseOutline per course).
 export async function getMyCourses(userId: string): Promise<EnrolledCourse[]> {
   const rows = await prisma.course.findMany({
-    where: { enrollments: { some: { userId } } },
+    // F11 — a draft course (published=false) is hidden from students
+    // entirely, even for already-enrolled ones, so it drops off this grid.
+    where: { enrollments: { some: { userId } }, published: true },
     select: {
       id: true,
       slug: true,
@@ -28,6 +30,7 @@ export async function getMyCourses(userId: string): Promise<EnrolledCourse[]> {
           isPreview: true,
           bunnyVideoId: true, // T6 — feeds OutlineLesson.hasVideo
           bunnyStatus: true, // PR-3A — feeds OutlineLesson.hasVideo (finished gate)
+          published: true, // F11 — lets mapRowsToOutline drop unpublished lessons
           lessonProgress: {
             // A lesson belongs to exactly one course, and an enrollment is
             // unique per (userId, courseId), so filtering by the enrollment's

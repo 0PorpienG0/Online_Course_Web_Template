@@ -26,6 +26,7 @@ export async function getAdminCourseTree(courseId: string): Promise<AdminCourseT
       bunnyStatus: true,
       durationSeconds: true,
       bunnyUploadExpiresAt: true,
+      published: true,
     },
     orderBy: { order: "asc" },
   });
@@ -45,6 +46,7 @@ export async function getAdminCourseTree(courseId: string): Promise<AdminCourseT
           bunnyVideoId: lesson.bunnyVideoId,
           bunnyStatus: lesson.bunnyStatus,
           durationSeconds: lesson.durationSeconds,
+          published: lesson.published,
         })),
     }));
 

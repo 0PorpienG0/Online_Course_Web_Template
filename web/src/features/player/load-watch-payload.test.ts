@@ -41,7 +41,8 @@ function lessonRow(overrides: Record<string, unknown> = {}) {
     courseId: COURSE_ID,
     bunnyVideoId: "bunny-guid",
     bunnyStatus: "finished",
-    course: { title: "Testing 101", slug: "testing-101" },
+    published: true,
+    course: { title: "Testing 101", slug: "testing-101", published: true },
     chapters: [{ startSeconds: 0, title: "Start" }],
     ...overrides,
   };
@@ -158,6 +159,47 @@ describe("loadWatchPayload", () => {
       reason: "expired",
       courseSlug: "testing-101",
     });
+  });
+
+  // F11 — publish/draft access gate. Checked AFTER the enrollment gate (a
+  // non-enrolled viewer must still see their existing "no_access" reason,
+  // never a publish-specific signal), and reuses the existing "not_found"
+  // kind (no leak, and no new WatchPayload kind for switch-lesson-core to
+  // handle).
+  it("returns not_found when the enrolled user requests an unpublished lesson", async () => {
+    findUniqueMock.mockResolvedValue(lessonRow({ published: false }));
+    findByUserAndCourseMock.mockResolvedValue(enrollmentRow());
+
+    const result = await loadWatchPayload(USER_ID, LESSON_ID);
+
+    expect(result).toEqual({ kind: "not_found" });
+    expect(getCourseOutlineMock).not.toHaveBeenCalled();
+  });
+
+  it("returns not_found when the enrolled user requests a lesson in a draft (unpublished) course", async () => {
+    findUniqueMock.mockResolvedValue(
+      lessonRow({ course: { title: "Testing 101", slug: "testing-101", published: false } }),
+    );
+    findByUserAndCourseMock.mockResolvedValue(enrollmentRow());
+
+    const result = await loadWatchPayload(USER_ID, LESSON_ID);
+
+    expect(result).toEqual({ kind: "not_found" });
+    expect(getCourseOutlineMock).not.toHaveBeenCalled();
+  });
+
+  it("returns the existing no_access reason (not a publish-specific signal) for a non-enrolled user on an unpublished lesson", async () => {
+    findUniqueMock.mockResolvedValue(lessonRow({ published: false }));
+    findByUserAndCourseMock.mockResolvedValue(null); // getActiveEnrollment -> "none"
+
+    const result = await loadWatchPayload(USER_ID, LESSON_ID);
+
+    expect(result).toEqual({
+      kind: "no_access",
+      reason: "none",
+      courseSlug: "testing-101",
+    });
+    expect(getCourseOutlineMock).not.toHaveBeenCalled();
   });
 
   it("returns coming_soon when enrolled but no playable video yet", async () => {
