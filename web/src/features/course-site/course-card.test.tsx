@@ -118,4 +118,30 @@ describe("CourseCard", () => {
 
     expect(screen.queryByText(/฿/)).not.toBeInTheDocument();
   });
+
+  // DESIGN "Media & Placeholders": no-thumbnail = flat surface-2 tile + the
+  // course initial in muted. No gradient, no white text, no drop-shadow.
+  it("renders a flat surface-2 placeholder with a muted initial when there is no thumbnail", () => {
+    render(<CourseCard course={baseCourse} />);
+
+    const initial = screen.getByText("T", { selector: "span[aria-hidden]" });
+    expect(initial.className).toContain("text-muted-foreground");
+    expect(initial.className).not.toMatch(/text-white/);
+    expect(initial.className).not.toMatch(/drop-shadow/);
+
+    const imageArea = initial.parentElement as HTMLElement;
+    expect(imageArea.className).toContain("bg-secondary");
+    expect(imageArea.className).not.toMatch(/bg-gradient/);
+    expect(imageArea.getAttribute("style") ?? "").not.toMatch(/gradient/i);
+  });
+
+  it("does not render the initial or a placeholder background when a thumbnail is present", () => {
+    const course: CourseCardData = {
+      ...baseCourse,
+      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
+    };
+    render(<CourseCard course={course} />);
+
+    expect(screen.queryByText("T", { selector: "span[aria-hidden]" })).not.toBeInTheDocument();
+  });
 });

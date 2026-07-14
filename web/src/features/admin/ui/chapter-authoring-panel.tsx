@@ -364,7 +364,7 @@ export function ChapterAuthoringPanel({
                       onSubmit={(e) => void submitEdit(e, chapter.id)}
                       className="flex min-w-0 flex-1 items-center gap-2"
                     >
-                      <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                      <span className="shrink-0 tabular-nums text-xs text-muted-foreground">
                         {formatTime(chapter.startSeconds)}
                       </span>
                       <Input
@@ -398,7 +398,7 @@ export function ChapterAuthoringPanel({
                         onClick={() => handleJump(chapter)}
                         className="flex min-w-0 items-center gap-2 text-left"
                       >
-                        <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                        <span className="shrink-0 tabular-nums text-xs text-muted-foreground">
                           {formatTime(chapter.startSeconds)}
                         </span>
                         <span className="min-w-0 break-words text-sm">

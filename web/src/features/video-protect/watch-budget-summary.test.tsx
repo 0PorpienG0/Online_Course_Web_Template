@@ -10,9 +10,14 @@
 //   - Handles the fully-used edge case (remaining === 0) without leaking a
 //     literal "null" into the DOM — formatTotalDuration(0) returns null, so
 //     the component must fall back to an explicit "0m"-style string.
-//   - The meter fill width reflects the used-fraction and its color drains
+//   - The meter fill width reflects the used-fraction and its bucket drains
 //     green -> amber -> red at the documented thresholds (0.7, 0.9), matching
-//     `watchBudgetMeterColor` in ./watch-budget.
+//     `watchBudgetMeterColor` in ./watch-budget. The bucket NAMES stay
+//     green/amber/red (internal semantic), but the rendered CSS tokens are
+//     `bg-success` for green and `bg-warning` for BOTH amber and red — budget
+//     "reached" is an expected limit, not a failure (DESIGN "Security Tone"),
+//     so it must never render as error-red. Low vs. reached stay
+//     distinguishable by the bar's fill value, not by alarm color.
 //   - The used/remaining NUMBERS are still shown as text alongside the meter.
 
 import { describe, it, expect, afterEach } from "vitest";
@@ -107,40 +112,46 @@ describe("WatchBudgetSummary — visual drain meter (Fix 3a)", () => {
     });
   });
 
-  it("colors the fill green below the green/amber boundary (10% used)", () => {
+  it("colors the fill success-green below the green/amber boundary (10% used)", () => {
     render(
       <WatchBudgetSummary watchSecondsUsed={100} watchCapSeconds={1000} />,
     );
     expect(screen.getByTestId("watch-budget-meter-fill").className).toMatch(
-      /bg-green-500/,
+      /bg-success/,
     );
   });
 
-  it("colors the fill amber exactly at the green/amber boundary (70% used)", () => {
+  it("colors the fill warning exactly at the green/amber boundary (70% used)", () => {
     render(
       <WatchBudgetSummary watchSecondsUsed={700} watchCapSeconds={1000} />,
     );
     const fill = screen.getByTestId("watch-budget-meter-fill");
     expect(fill).toHaveStyle({ width: "70%" });
-    expect(fill.className).toMatch(/bg-amber-500/);
+    expect(fill.className).toMatch(/bg-warning/);
   });
 
-  it("colors the fill red exactly at the amber/red boundary (90% used)", () => {
+  // "Reached" is an EXPECTED LIMIT, not a failure (DESIGN "Security Tone") —
+  // it must NOT render as error-red. It shares `bg-warning` with the "low"
+  // bucket; low vs. reached stay distinguishable by the bar's fill value
+  // (90% vs 100%), not by alarm color.
+  it("colors the fill warning (not error-red) exactly at the amber/red boundary (90% used)", () => {
     render(
       <WatchBudgetSummary watchSecondsUsed={900} watchCapSeconds={1000} />,
     );
     const fill = screen.getByTestId("watch-budget-meter-fill");
     expect(fill).toHaveStyle({ width: "90%" });
-    expect(fill.className).toMatch(/bg-red-500/);
+    expect(fill.className).toMatch(/bg-warning/);
+    expect(fill.className).not.toMatch(/bg-red|bg-error/);
   });
 
-  it("colors the fill red when fully used (100%)", () => {
+  it("colors the fill warning (not error-red) when fully used (100%)", () => {
     render(
       <WatchBudgetSummary watchSecondsUsed={1000} watchCapSeconds={1000} />,
     );
     const fill = screen.getByTestId("watch-budget-meter-fill");
     expect(fill).toHaveStyle({ width: "100%" });
-    expect(fill.className).toMatch(/bg-red-500/);
+    expect(fill.className).toMatch(/bg-warning/);
+    expect(fill.className).not.toMatch(/bg-red|bg-error/);
   });
 
   it("clamps the fill width to 100% when a beat over-credits past the cap", () => {
@@ -149,7 +160,7 @@ describe("WatchBudgetSummary — visual drain meter (Fix 3a)", () => {
     );
     const fill = screen.getByTestId("watch-budget-meter-fill");
     expect(fill).toHaveStyle({ width: "100%" });
-    expect(fill.className).toMatch(/bg-red-500/);
+    expect(fill.className).toMatch(/bg-warning/);
   });
 
   it("exposes progressbar semantics for accessibility", () => {

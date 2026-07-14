@@ -533,3 +533,22 @@ describe("ChapterAuthoringPanel — concurrent rollback isolation", () => {
     expect(screen.getAllByTestId("chapter-row")).toHaveLength(1);
   });
 });
+
+// DESIGN "Numerals — hard rule": user-facing numbers (here, the chapter
+// timestamp) render in the body sans with `tabular-nums`, never mono — mono
+// is reserved for machine strings only.
+describe("ChapterAuthoringPanel — timestamp numerals (DESIGN numerals rule)", () => {
+  it("renders the chapter timestamp with tabular-nums and never font-mono", () => {
+    render(
+      <ChapterAuthoringPanel
+        lessonId={LESSON_ID}
+        durationSeconds={100}
+        initialChapters={twoChapters()}
+      />,
+    );
+
+    const timestamp = screen.getByText("0:30");
+    expect(timestamp.className).toContain("tabular-nums");
+    expect(timestamp.className).not.toMatch(/font-mono/);
+  });
+});

@@ -3,23 +3,12 @@ import type { CSSProperties } from "react";
 // Small presentational helpers shared by the catalog cards and the course detail
 // header. No data access — pure formatting so they stay trivially correct.
 
-// Deterministic gradient for a course that has no thumbnailUrl. Seeding off the
-// slug means each course keeps the same colours across renders and pages, so the
-// catalog looks intentional rather than randomly coloured on every load.
-export function gradientFor(seed: string): CSSProperties {
-  let hue = 0;
-  for (let i = 0; i < seed.length; i++) {
-    hue = (hue * 31 + seed.charCodeAt(i)) % 360;
-  }
-  const hue2 = (hue + 48) % 360;
-  return {
-    backgroundImage: `linear-gradient(135deg, oklch(0.72 0.13 ${hue}), oklch(0.55 0.15 ${hue2}))`,
-  };
-}
-
 // Background style for a course image area: the real thumbnail when present,
-// otherwise the gradient placeholder. Keeping it a background image (not an
-// <img>) handles both cases uniformly and avoids a layout-shift on load.
+// otherwise a flat placeholder. DESIGN "Media & Placeholders": the no-thumbnail
+// case is a flat `surface-2` tile, never a gradient — gradients are banned
+// system-wide. Returns `{}` for the no-thumbnail case; callers pair this with
+// the `bg-secondary` (surface-2) Tailwind class on the element for the flat
+// fill, and render the course initial in `muted` themselves.
 export function courseImageStyle(
   slug: string,
   thumbnailUrl: string | null,
@@ -31,5 +20,5 @@ export function courseImageStyle(
       backgroundPosition: "center",
     };
   }
-  return gradientFor(slug);
+  return {};
 }

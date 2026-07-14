@@ -21,11 +21,16 @@ import { cn } from "@/shared/utils/cn";
  * content-progress bar's fill, see `OutlineProgressHeader`) so the two bars
  * are never visually confused even though they sit next to each other on the
  * course-home page.
+ *
+ * "red"/budget-reached is an EXPECTED LIMIT, not a failure (DESIGN "Security
+ * Tone") — it must not read as error-red. It shares `bg-warning` with the
+ * "amber"/low bucket; low vs. reached stay distinguishable by the bar's fill
+ * value (70% vs 100%), not by alarm color.
  */
 const METER_FILL_CLASS: Record<WatchBudgetMeterColor, string> = {
-  green: "bg-green-500",
-  amber: "bg-amber-500",
-  red: "bg-red-500",
+  green: "bg-success",
+  amber: "bg-warning",
+  red: "bg-warning",
 };
 
 /**

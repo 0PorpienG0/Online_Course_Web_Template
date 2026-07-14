@@ -68,4 +68,43 @@ describe("DashboardHero", () => {
     expect(screen.queryByRole("link", { name: "Start" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Continue" })).not.toBeInTheDocument();
   });
+
+  // DESIGN "Media & Placeholders" + dashboard-hero task: without a thumbnail
+  // this must be a flat surface-2 hero with legible foreground text, NOT a
+  // gradient placeholder with a dark scrim meant for a photographic image.
+  it("renders a flat surface-2 hero with no dark scrim and legible text when there is no thumbnail", () => {
+    const { container } = render(
+      <DashboardHero
+        course={{ title: "React Fundamentals", slug: "react-fundamentals", thumbnailUrl: null }}
+        summary={{ completedCount: 3, total: 8, continueLessonId: "lesson-4" }}
+        action={{ lessonId: "lesson-4", label: "Continue" }}
+      />,
+    );
+
+    const section = container.querySelector("section") as HTMLElement;
+    expect(section.className).toContain("bg-secondary");
+    expect(container.querySelector(".bg-gradient-to-t")).not.toBeInTheDocument();
+
+    const title = screen.getByText("React Fundamentals");
+    expect(title.className).toContain("text-foreground");
+    expect(title.className).not.toMatch(/text-white/);
+  });
+
+  it("keeps the dark scrim and white text when a thumbnail image is present", () => {
+    const { container } = render(
+      <DashboardHero
+        course={{
+          title: "React Fundamentals",
+          slug: "react-fundamentals",
+          thumbnailUrl: "https://cdn.example.com/thumb.jpg",
+        }}
+        summary={{ completedCount: 3, total: 8, continueLessonId: "lesson-4" }}
+        action={{ lessonId: "lesson-4", label: "Continue" }}
+      />,
+    );
+
+    expect(container.querySelector(".bg-gradient-to-t")).toBeInTheDocument();
+    const title = screen.getByText("React Fundamentals");
+    expect(title.className).toContain("text-white");
+  });
 });

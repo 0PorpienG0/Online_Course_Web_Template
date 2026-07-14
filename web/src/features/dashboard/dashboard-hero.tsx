@@ -30,22 +30,46 @@ export function DashboardHero({
   summary: OutlineSummary;
   action: ContinueAction;
 }) {
+  const hasThumbnail = Boolean(course.thumbnailUrl);
+
   return (
     <section
-      className="relative flex min-h-48 flex-col justify-end overflow-hidden rounded-xl border border-border p-6 sm:p-8"
+      className={cn(
+        "relative flex min-h-48 flex-col justify-end overflow-hidden rounded-xl border border-border p-6 sm:p-8",
+        !hasThumbnail && "bg-secondary",
+      )}
       style={courseImageStyle(course.slug, course.thumbnailUrl)}
     >
-      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/30 to-transparent" />
+      {/* Dark scrim only makes sense over a photographic thumbnail image —
+          a flat surface-2 placeholder must stay legible without it. */}
+      {hasThumbnail && (
+        <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/30 to-transparent" />
+      )}
       <div className="relative flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-medium tracking-wide text-white/70 uppercase">
+          <p
+            className={cn(
+              "text-xs font-medium tracking-wide uppercase",
+              hasThumbnail ? "text-white/70" : "text-muted-foreground",
+            )}
+          >
             Continue learning
           </p>
-          <h2 className="mt-1 line-clamp-2 text-2xl font-semibold tracking-tight text-white">
+          <h2
+            className={cn(
+              "mt-1 line-clamp-2 text-2xl font-semibold tracking-tight",
+              hasThumbnail ? "text-white" : "text-foreground",
+            )}
+          >
             {course.title}
           </h2>
           {summary.total > 0 && (
-            <p className="mt-1 text-sm text-white/80">
+            <p
+              className={cn(
+                "mt-1 text-sm",
+                hasThumbnail ? "text-white/80" : "text-muted-foreground",
+              )}
+            >
               {summary.completedCount} / {summary.total} lessons
             </p>
           )}
@@ -58,7 +82,14 @@ export function DashboardHero({
             {action.label}
           </Link>
         ) : (
-          <p className="text-sm text-white/70">No lessons yet</p>
+          <p
+            className={cn(
+              "text-sm",
+              hasThumbnail ? "text-white/70" : "text-muted-foreground",
+            )}
+          >
+            No lessons yet
+          </p>
         )}
       </div>
     </section>

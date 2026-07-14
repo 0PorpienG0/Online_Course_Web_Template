@@ -47,14 +47,14 @@ export function CourseCard({ course }: { course: CourseCardData }) {
       )}
     >
       <div
-        className="relative flex aspect-video items-center justify-center"
+        className={cn(
+          "relative flex aspect-video items-center justify-center",
+          !course.thumbnailUrl && "bg-secondary",
+        )}
         style={courseImageStyle(course.slug, course.thumbnailUrl)}
       >
         {!course.thumbnailUrl && (
-          <span
-            aria-hidden
-            className="text-4xl font-bold text-white/90 drop-shadow-sm"
-          >
+          <span aria-hidden className="text-4xl font-bold text-muted-foreground">
             {course.title.charAt(0)}
           </span>
         )}

@@ -103,11 +103,14 @@ export default async function CourseDetailPage({
       </Link>
 
       <div
-        className="mt-4 flex aspect-[3/1] items-center justify-center rounded-xl border border-border"
+        className={cn(
+          "mt-4 flex aspect-[3/1] items-center justify-center rounded-xl border border-border",
+          !course.thumbnailUrl && "bg-secondary",
+        )}
         style={courseImageStyle(course.slug, course.thumbnailUrl)}
       >
         {!course.thumbnailUrl && (
-          <span aria-hidden className="text-5xl font-bold text-white/90 drop-shadow-sm">
+          <span aria-hidden className="text-5xl font-bold text-muted-foreground">
             {course.title.charAt(0)}
           </span>
         )}

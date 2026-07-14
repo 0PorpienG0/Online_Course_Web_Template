@@ -777,7 +777,8 @@ export function CourseTreeEditor({
             Organize sections and lessons. Deleting a section also deletes its lessons.
           </p>
           {!coursePublished && (
-            <p className="text-sm font-medium text-amber-700 dark:text-amber-400">
+            <p className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
               Draft — not visible to students.
             </p>
           )}
@@ -954,7 +955,7 @@ export function CourseTreeEditor({
                                 </span>
                               )}
                               {!lesson.published && (
-                                <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                                <span className="shrink-0 rounded-full bg-ember-soft px-2 py-0.5 text-xs font-medium text-ember-ink">
                                   Draft
                                 </span>
                               )}
