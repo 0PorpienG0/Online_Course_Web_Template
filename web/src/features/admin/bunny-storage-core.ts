@@ -43,9 +43,15 @@ export function validateThumbnail(input: { type: string; size: number }): Valida
  * cache-bust (Date.now() in the real caller) so replacing a thumbnail always
  * gets a fresh key/URL — no stale CDN edge cache serving the old image under
  * a reused path.
+ *
+ * `courseId` is URL-encoded so a value containing `/` or `..` can't reshape
+ * the storage path (traversal / escaping the `course-thumbnails/` prefix). A
+ * real course id is a cuid, for which this is a no-op; the guard only matters
+ * for a malicious admin-supplied id (teachers are ownership-gated to real
+ * courses upstream).
  */
 export function thumbnailObjectKey(courseId: string, ext: ThumbnailExt, timestamp: number): string {
-  return `course-thumbnails/${courseId}-${timestamp}.${ext}`;
+  return `course-thumbnails/${encodeURIComponent(courseId)}-${timestamp}.${ext}`;
 }
 
 /** Join a Bunny pull-zone base URL and an object key, tolerating a trailing

@@ -61,6 +61,12 @@ describe("thumbnailObjectKey", () => {
       "course-thumbnails/course-1-42.webp",
     );
   });
+
+  it("url-encodes the courseId so slashes/traversal can't reshape the path", () => {
+    expect(thumbnailObjectKey("../../etc/passwd", "jpg", 7)).toBe(
+      "course-thumbnails/..%2F..%2Fetc%2Fpasswd-7.jpg",
+    );
+  });
 });
 
 describe("joinPullZoneUrl", () => {
