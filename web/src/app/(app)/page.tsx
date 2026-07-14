@@ -6,6 +6,7 @@ import { buildCourseCardProps } from "@/features/dashboard/course-card-props";
 import { DashboardEmptyState } from "@/features/dashboard/dashboard-empty-state";
 import { DashboardHero } from "@/features/dashboard/dashboard-hero";
 import { aggregateDashboardStats, pickMostRecentCourse, sortCoursesByActivity } from "@/features/dashboard/enrolled-course";
+import { isEnrollmentExpired } from "@/features/dashboard/enrollment-expiry";
 import { getMyCourses } from "@/features/dashboard/get-my-courses";
 import { StatStrip } from "@/features/dashboard/stat-strip";
 import { TaughtCoursesSection } from "@/features/dashboard/taught-courses-section";
@@ -48,7 +49,13 @@ export default async function Home() {
     summary: deriveOutlineSummary(course.outline),
   }));
 
-  const heroCourse = pickMostRecentCourse(courses) ?? ordered[0];
+  // Fix 1 — an expired enrollment is never the "Continue" hero target; it
+  // stays visible in the grid below as a greyed, renew-only card instead.
+  const activeOrdered = ordered.filter(
+    (course) => !isEnrollmentExpired(course.expiresAt),
+  );
+  const heroCourse =
+    pickMostRecentCourse(activeOrdered) ?? activeOrdered[0] ?? ordered[0];
   const heroSummary =
     withSummary.find((entry) => entry.course === heroCourse)?.summary ??
     deriveOutlineSummary(heroCourse.outline);

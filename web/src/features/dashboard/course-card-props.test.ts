@@ -53,6 +53,7 @@ function makeEnrolledCourse(
     outline: makeOutline(),
     thumbnailUrl: "https://example.com/thumb.png",
     enrolledAt: new Date("2026-01-01T00:00:00Z"),
+    expiresAt: null,
     ...overrides,
   };
 }
@@ -81,6 +82,7 @@ describe("buildCourseCardProps", () => {
       title: "My Course",
       description: "A great course",
       thumbnailUrl: "https://example.com/my-thumb.png",
+      isExpired: false,
       progress: { completedCount: 1, total: 2 },
     });
   });
@@ -121,5 +123,36 @@ describe("buildCourseCardProps", () => {
 
     expect(result.description).toBeNull();
     expect(result.thumbnailUrl).toBeNull();
+  });
+
+  it("marks isExpired false and keeps progress for a lifetime (expiresAt null) enrollment", () => {
+    const course = makeEnrolledCourse({ expiresAt: null });
+
+    const result = buildCourseCardProps(course);
+
+    expect(result.isExpired).toBe(false);
+    expect(result.progress).toBeDefined();
+  });
+
+  it("marks isExpired false and keeps progress for a not-yet-expired enrollment", () => {
+    const course = makeEnrolledCourse({
+      expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
+    });
+
+    const result = buildCourseCardProps(course);
+
+    expect(result.isExpired).toBe(false);
+    expect(result.progress).toBeDefined();
+  });
+
+  it("marks isExpired true and drops progress for an expired enrollment", () => {
+    const course = makeEnrolledCourse({
+      expiresAt: new Date(Date.now() - 1000 * 60 * 60 * 24),
+    });
+
+    const result = buildCourseCardProps(course);
+
+    expect(result.isExpired).toBe(true);
+    expect(result.progress).toBeUndefined();
   });
 });

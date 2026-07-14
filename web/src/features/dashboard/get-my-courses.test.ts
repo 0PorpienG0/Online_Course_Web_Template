@@ -56,7 +56,9 @@ function courseRow(overrides: Record<string, unknown> = {}) {
         lessonProgress: [],
       },
     ],
-    enrollments: [{ createdAt: new Date("2026-01-01T00:00:00.000Z") }],
+    enrollments: [
+      { createdAt: new Date("2026-01-01T00:00:00.000Z"), expiresAt: null },
+    ],
     ...overrides,
   };
 }
@@ -83,6 +85,34 @@ describe("getMyCourses", () => {
 
     const args = findManyMock.mock.calls[0][0];
     expect(args.select.contentNodes.select).toMatchObject({ published: true });
+  });
+
+  it("selects expiresAt on the enrollment so expired courses can be styled (Fix 1)", async () => {
+    findManyMock.mockResolvedValue([]);
+
+    await getMyCourses(USER_ID);
+
+    const args = findManyMock.mock.calls[0][0];
+    expect(args.select.enrollments.select).toMatchObject({ expiresAt: true });
+  });
+
+  it("returns the enrollment's expiresAt alongside the mapped outline", async () => {
+    const expiresAt = new Date("2026-08-01T00:00:00.000Z");
+    findManyMock.mockResolvedValue([
+      courseRow({ enrollments: [{ createdAt: new Date("2026-01-01T00:00:00.000Z"), expiresAt }] }),
+    ]);
+
+    const courses = await getMyCourses(USER_ID);
+
+    expect(courses[0].expiresAt).toEqual(expiresAt);
+  });
+
+  it("returns expiresAt as null for a lifetime enrollment", async () => {
+    findManyMock.mockResolvedValue([courseRow()]);
+
+    const courses = await getMyCourses(USER_ID);
+
+    expect(courses[0].expiresAt).toBeNull();
   });
 
   it("excludes unpublished lessons from the mapped outline", async () => {

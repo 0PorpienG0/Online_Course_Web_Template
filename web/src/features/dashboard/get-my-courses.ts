@@ -49,7 +49,9 @@ export async function getMyCourses(userId: string): Promise<EnrolledCourse[]> {
       // Unique per (userId, courseId) -> 0 or 1 row; the `where` scopes it to
       // this user's own enrollment (there's exactly one, since the outer
       // query already filters to courses this user is enrolled in).
-      enrollments: { where: { userId }, select: { createdAt: true } },
+      // F1 — expiresAt threads through so the card can render an expired
+      // enrollment as a greyed, non-actionable card instead of a live one.
+      enrollments: { where: { userId }, select: { createdAt: true, expiresAt: true } },
     },
   });
 
@@ -59,5 +61,6 @@ export async function getMyCourses(userId: string): Promise<EnrolledCourse[]> {
     // The outer `where` guarantees an enrollment row exists; fall back to
     // epoch only to keep this total in the (unreachable) absent case.
     enrolledAt: row.enrollments[0]?.createdAt ?? new Date(0),
+    expiresAt: row.enrollments[0]?.expiresAt ?? null,
   }));
 }
