@@ -12,8 +12,21 @@
 // Hidden entirely when uncapped (`watchCapSeconds === null`) — an uncapped
 // student has no budget to report.
 
-import { remainingSeconds } from "./watch-budget";
+import { remainingSeconds, watchBudgetMeterColor, type WatchBudgetMeterColor } from "./watch-budget";
 import { formatTotalDuration } from "@/features/player/outline-core";
+import { cn } from "@/shared/utils/cn";
+
+/**
+ * Fill color per drain-meter bucket. Deliberately NOT `bg-primary` (the
+ * content-progress bar's fill, see `OutlineProgressHeader`) so the two bars
+ * are never visually confused even though they sit next to each other on the
+ * course-home page.
+ */
+const METER_FILL_CLASS: Record<WatchBudgetMeterColor, string> = {
+  green: "bg-green-500",
+  amber: "bg-amber-500",
+  red: "bg-red-500",
+};
 
 /**
  * `formatTotalDuration` renders `null` for non-positive durations (it never
@@ -42,9 +55,17 @@ export function WatchBudgetSummary({
   // cap on the final over-crediting beat. Clamp the displayed "used" to the
   // cap so the line never reads higher than the allotment (e.g. never
   // "2h 1m used of 2h"); `left` is already clamped at 0 by remainingSeconds.
-  const usedLabel = formatDurationOrZero(Math.min(watchSecondsUsed, watchCapSeconds));
+  const usedSeconds = Math.min(watchSecondsUsed, watchCapSeconds);
+  const usedLabel = formatDurationOrZero(usedSeconds);
   const capLabel = formatDurationOrZero(watchCapSeconds);
   const leftLabel = formatDurationOrZero(left);
+
+  // used-fraction for the drain meter (0..1). A zero-second cap has no room
+  // to "use" at all, so treat it as fully drained (100%) rather than dividing
+  // by zero.
+  const usedFraction = watchCapSeconds === 0 ? 1 : usedSeconds / watchCapSeconds;
+  const usedPct = Math.round(usedFraction * 100);
+  const meterColor = watchBudgetMeterColor(usedFraction);
 
   return (
     <div
@@ -52,7 +73,21 @@ export function WatchBudgetSummary({
       className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
     >
       <p className="font-medium text-foreground">Watch time budget</p>
-      <p className="mt-0.5">
+      <div
+        role="progressbar"
+        aria-valuenow={usedPct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={`Watch time budget: ${usedLabel} used of ${capLabel}`}
+        className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          data-testid="watch-budget-meter-fill"
+          className={cn("h-full rounded-full transition-[width]", METER_FILL_CLASS[meterColor])}
+          style={{ width: `${usedPct}%` }}
+        />
+      </div>
+      <p className="mt-1">
         {usedLabel} used of {capLabel} · {leftLabel} left
       </p>
     </div>
