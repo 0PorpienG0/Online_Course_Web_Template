@@ -70,12 +70,25 @@ export type AuthorizeResult =
  * @param lessonId         The lesson the user wants to watch.
  * @param now              Current time (defaults to new Date(); injectable for tests).
  */
+/**
+ * Resolves whether `userId` may PREVIEW draft content in `courseId` (admin or
+ * owning teacher). Injected so this module stays pure/DI-testable — the routes
+ * wire the real store-bound resolver. Called lazily, only when the published
+ * gate would otherwise fail, so the published-content hot path (every heartbeat
+ * re-mint) pays no extra query.
+ */
+export type PreviewerResolver = (
+  userId: string,
+  courseId: string,
+) => Promise<boolean>;
+
 export async function authorizeLesson(
   lessonStore: LessonStore,
   enrollmentStore: EnrollmentStore,
   userId: string,
   lessonId: string,
   now?: Date,
+  resolveIsPreviewer?: PreviewerResolver,
 ): Promise<AuthorizeResult> {
   const lesson = await lessonStore.findLessonById(lessonId);
 
@@ -99,9 +112,17 @@ export async function authorizeLesson(
   }
 
   // F11: draft/unpublished gate, checked only AFTER enrollment succeeds — see
-  // the no-leak ordering note above.
+  // the no-leak ordering note above. F3: a course owner/admin may PREVIEW their
+  // own draft content, so the resolver (when supplied) can bypass this gate.
+  // Resolved lazily, only inside the failing branch, so published content never
+  // pays for the extra role/ownership lookup.
   if (!lesson.published || !lesson.coursePublished) {
-    return { ok: false, reason: "not_found" };
+    const isPreviewer = resolveIsPreviewer
+      ? await resolveIsPreviewer(userId, courseId)
+      : false;
+    if (!isPreviewer) {
+      return { ok: false, reason: "not_found" };
+    }
   }
 
   return { ok: true, bunnyVideoId, courseId, enrollment: enrollmentResult.enrollment };

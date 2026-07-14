@@ -49,6 +49,7 @@
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import { attestPlaybackContext } from "@/features/video-protect/attest";
 import { authorizeLesson } from "@/features/video-protect/authorize-lesson";
+import { isCoursePreviewer } from "@/features/admin/resolve-previewer.server";
 import { applyHeartbeat } from "@/features/video-protect/heartbeat-core";
 import { applyLease } from "@/features/video-protect/lease-core";
 import {
@@ -104,12 +105,17 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  // 4. Authorize — resolves lesson → enrollment and checks access gate.
+  // 4. Authorize — resolves lesson → enrollment and checks access gate. The
+  // previewer resolver (F3) lets a course owner/admin keep a preview session
+  // alive on their own draft content; server-derived, only consulted when the
+  // published gate fails.
   const auth = await authorizeLesson(
     lessonStore,
     enrollmentStore,
     guard.user.id,
     lessonId,
+    undefined,
+    isCoursePreviewer,
   );
 
   if (!auth.ok) {

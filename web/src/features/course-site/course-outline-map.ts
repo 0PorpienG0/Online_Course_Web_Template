@@ -63,7 +63,12 @@ function toOutlineLesson(row: OutlineNodeRow): OutlineLesson {
   };
 }
 
-export function mapRowsToOutline(course: OutlineCourseRow): CourseOutline {
+export function mapRowsToOutline(
+  course: OutlineCourseRow,
+  // F3 — a course owner/admin previewing their own draft content passes true to
+  // keep unpublished lessons in the outline; students always get false (F11).
+  includeUnpublished = false,
+): CourseOutline {
   const byOrder = (a: { order: number }, b: { order: number }) =>
     a.order - b.order;
 
@@ -80,7 +85,9 @@ export function mapRowsToOutline(course: OutlineCourseRow): CourseOutline {
         (node) =>
           node.type === "lesson" &&
           node.parentId === container.id &&
-          node.published, // F11 — unpublished lessons never reach the outline
+          // F11 — unpublished lessons never reach a student's outline; F3 preview
+          // opts back in.
+          (includeUnpublished || node.published),
       )
       .sort(byOrder)
       .map(toOutlineLesson),

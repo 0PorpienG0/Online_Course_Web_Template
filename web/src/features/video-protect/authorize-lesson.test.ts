@@ -312,6 +312,101 @@ describe("authorizeLesson", () => {
     expect(result).toEqual({ ok: false, reason: "expired" });
   });
 
+  // ── F3 preview bypass ───────────────────────────────────────────────────────
+  // A course owner/admin (resolveIsPreviewer -> true) may mint a token for their
+  // OWN draft content; the resolver is consulted only when the publish gate would
+  // fail, and never bypasses enrollment.
+
+  it("F3: a previewer (resolver true) is authorized for an unpublished lesson", async () => {
+    const unpublishedLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-preview",
+      published: false,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([unpublishedLesson]),
+      fakeEnrollmentStore([{ ...enrollment, courseId: "course-1" }]),
+      "user-1",
+      "lesson-preview",
+      now,
+      async () => true,
+    );
+    expect(result).toEqual({
+      ok: true,
+      bunnyVideoId: "bunny-vid-abc",
+      courseId: "course-1",
+      enrollment: { ...enrollment, courseId: "course-1" },
+    });
+  });
+
+  it("F3: a previewer (resolver true) is authorized for a draft course", async () => {
+    const draftCourseLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-preview-course",
+      coursePublished: false,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([draftCourseLesson]),
+      fakeEnrollmentStore([enrollment]),
+      "user-1",
+      "lesson-preview-course",
+      now,
+      async () => true,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it("F3: the resolver does NOT bypass the enrollment gate (a non-enrolled previewer still gets 'none')", async () => {
+    const unpublishedLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-preview-noenroll",
+      published: false,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([unpublishedLesson]),
+      fakeEnrollmentStore([]), // not enrolled
+      "user-1",
+      "lesson-preview-noenroll",
+      now,
+      async () => true,
+    );
+    expect(result).toEqual({ ok: false, reason: "none" });
+  });
+
+  it("F3: the resolver is NOT consulted for published content (hot-path guard)", async () => {
+    let consulted = false;
+    const result = await authorizeLesson(
+      fakeLessonStore([lesson]),
+      fakeEnrollmentStore([enrollment]),
+      "user-1",
+      "lesson-1",
+      now,
+      async () => {
+        consulted = true;
+        return true;
+      },
+    );
+    expect(result.ok).toBe(true);
+    expect(consulted).toBe(false);
+  });
+
+  it("F3: a non-previewer (resolver false) is still refused not_found on draft content", async () => {
+    const unpublishedLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-noprev",
+      published: false,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([unpublishedLesson]),
+      fakeEnrollmentStore([enrollment]),
+      "user-1",
+      "lesson-noprev",
+      now,
+      async () => false,
+    );
+    expect(result).toEqual({ ok: false, reason: "not_found" });
+  });
+
   // ── now defaults correctly ─────────────────────────────────────────────────
 
   it("uses the injected now for the expiry check when provided", async () => {

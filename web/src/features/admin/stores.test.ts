@@ -16,6 +16,7 @@ import {
   nodeStore,
   chapterStore,
   lessonLookupStore,
+  enrollmentListStore,
 } from "./stores";
 import { prisma } from "@/shared/db/client";
 
@@ -932,5 +933,71 @@ describe("lessonLookupStore.findLessonForChapter", () => {
     const result = await lessonLookupStore.findLessonForChapter("ghost");
 
     expect(result).toBeNull();
+  });
+});
+
+// F3 — per-course student roster read. Mirrors leaseListStore.list's
+// join+reshape pattern (select userId/createdAt/expiresAt/watchSecondsUsed/
+// watchCapSeconds + user:{name,email}, then flatten into CourseStudentRow).
+describe("enrollmentListStore.listStudentsInCourse", () => {
+  beforeEach(() => {
+    (prisma as unknown as { enrollment: unknown }).enrollment = {
+      findMany: vi.fn(),
+    };
+  });
+
+  it("issues a single findMany scoped by courseId, selecting the roster fields + user join, and reshapes to a flat row", async () => {
+    const { enrollment } = prisma as unknown as {
+      enrollment: { findMany: ReturnType<typeof vi.fn> };
+    };
+    const createdAt = new Date("2026-01-01T00:00:00.000Z");
+    const expiresAt = new Date("2026-08-01T00:00:00.000Z");
+    enrollment.findMany.mockResolvedValueOnce([
+      {
+        userId: "student-1",
+        createdAt,
+        expiresAt,
+        watchSecondsUsed: 120,
+        watchCapSeconds: 36000,
+        user: { name: "Alice", email: "alice@example.com" },
+      },
+    ]);
+
+    const rows = await enrollmentListStore.listStudentsInCourse("course-1");
+
+    expect(enrollment.findMany).toHaveBeenCalledTimes(1);
+    expect(enrollment.findMany).toHaveBeenCalledWith({
+      where: { courseId: "course-1" },
+      select: {
+        userId: true,
+        createdAt: true,
+        expiresAt: true,
+        watchSecondsUsed: true,
+        watchCapSeconds: true,
+        user: { select: { name: true, email: true } },
+      },
+    });
+    expect(rows).toEqual([
+      {
+        userId: "student-1",
+        name: "Alice",
+        email: "alice@example.com",
+        enrolledAt: createdAt,
+        expiresAt,
+        watchSecondsUsed: 120,
+        watchCapSeconds: 36000,
+      },
+    ]);
+  });
+
+  it("no enrollments -> []", async () => {
+    const { enrollment } = prisma as unknown as {
+      enrollment: { findMany: ReturnType<typeof vi.fn> };
+    };
+    enrollment.findMany.mockResolvedValueOnce([]);
+
+    const rows = await enrollmentListStore.listStudentsInCourse("course-1");
+
+    expect(rows).toEqual([]);
   });
 });

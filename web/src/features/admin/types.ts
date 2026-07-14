@@ -218,6 +218,39 @@ export interface EnrollmentListStore {
 }
 
 // ---------------------------------------------------------------------------
+// F3 — per-course student roster (admin course editor). Read side only; the
+// revoke button reuses revokeEnrollmentAction/revoke-core.ts as-is.
+// ---------------------------------------------------------------------------
+
+/** One row in a per-course student roster: the enrollment's terms/usage
+ * joined to the enrolled user's name/email. */
+export interface CourseStudentRow {
+  userId: string;
+  name: string;
+  email: string;
+  enrolledAt: Date;
+  expiresAt: Date | null;
+  watchSecondsUsed: number;
+  watchCapSeconds: number | null;
+}
+
+/** Per-course student listing (F3). Kept as a SEPARATE interface from
+ * EnrollmentListStore above (same reason CourseWriteStore is separate from
+ * CourseStore, documented elsewhere in this file): revoke-list-core.test.ts
+ * types its fake `enrollmentListStore` as an exact `EnrollmentListStore`
+ * object literal ({listAllForUser, listOwnedForUser} only), and adding a new
+ * required member directly to that interface would break it for no benefit.
+ * The real `enrollmentListStore` in stores.ts implements both interfaces on
+ * the same object. */
+export interface CourseRosterListStore {
+  /** Every enrollment in a course, including the teacher's own preview
+   * self-enrollment (if any) — the caller (course-roster-core.ts) filters
+   * that row out, keeping the "exclude the teacher" decision testable in
+   * pure code rather than baked into the query. */
+  listStudentsInCourse(courseId: string): Promise<CourseStudentRow[]>;
+}
+
+// ---------------------------------------------------------------------------
 // T5 — admin course-tree authoring (sections + lessons). 2-level tree only:
 // sections are type:"container" with parentId:null; lessons are
 // type:"lesson" with parentId:<a container's id>. Mirrors the local

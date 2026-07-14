@@ -14,6 +14,7 @@ import {
 } from "@/features/player/outline-core";
 import { buttonVariants } from "@/shared/ui/button";
 import { requireSession } from "@/features/auth/session-guard.server";
+import { isCoursePreviewer } from "@/features/admin/resolve-previewer.server";
 import { getActiveEnrollment } from "@/shared/auth/enrollment-guard";
 import { enrollmentStore } from "@/features/video-protect/stores";
 import { NoAccessCard } from "@/features/video-protect/no-access-card";
@@ -59,10 +60,16 @@ export default async function CourseDetailPage({
       published: true,
     },
   });
+  if (!course) notFound();
+
   // F11 — a draft course is hidden from students entirely, even for
   // already-enrolled ones. Treat it identically to a nonexistent course (no
-  // leak): same notFound() as a bad slug.
-  if (!course || !course.published) notFound();
+  // leak): same notFound() as a bad slug. F3 — its owner (or an admin) may
+  // still PREVIEW it; when they do, unpublished lessons stay in the outline.
+  const isPreviewer = course.published
+    ? false
+    : await isCoursePreviewer(user.id, course.id);
+  if (!course.published && !isPreviewer) notFound();
 
   const access = await getActiveEnrollment(enrollmentStore, user.id, course.id);
 
@@ -78,7 +85,7 @@ export default async function CourseDetailPage({
     );
   }
 
-  const outline = await getCourseOutline(course.id, user.id);
+  const outline = await getCourseOutline(course.id, user.id, isPreviewer);
   if (!outline) notFound();
 
   const summary = deriveOutlineSummary(outline);

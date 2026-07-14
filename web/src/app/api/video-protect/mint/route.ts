@@ -18,6 +18,7 @@
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import { attestPlaybackContext } from "@/features/video-protect/attest";
 import { authorizeLesson } from "@/features/video-protect/authorize-lesson";
+import { isCoursePreviewer } from "@/features/admin/resolve-previewer.server";
 import {
   lessonStore,
   enrollmentStore,
@@ -61,12 +62,16 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  // 4. Authorize.
+  // 4. Authorize. The previewer resolver (F3) lets a course owner/admin mint a
+  // token for their own draft content; it's server-derived (session user id +
+  // fresh role/ownership) and only consulted when the published gate fails.
   const auth = await authorizeLesson(
     lessonStore,
     enrollmentStore,
     guard.user.id,
     lessonId,
+    undefined,
+    isCoursePreviewer,
   );
 
   if (!auth.ok) {

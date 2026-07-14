@@ -27,6 +27,8 @@ import type {
   CreateStudentResult,
   EnrollmentListStore,
   EnrolledCourseRow,
+  CourseRosterListStore,
+  CourseStudentRow,
   ContentNodeStore,
   NodeRow,
   SiblingRow,
@@ -329,7 +331,50 @@ export const enrollmentListStore = {
       expiresAt: r.expiresAt,
     }));
   },
-} satisfies EnrollmentListStore;
+
+  // -------------------------------------------------------------------------
+  // F3 — CourseRosterListStore: every enrollment in a course, joined to the
+  // enrolled user's name/email. No teacher-exclusion here — that filter is
+  // pure decision logic and lives in course-roster-core.ts, kept testable
+  // in memory instead of baked into the query. Implemented on the same
+  // `enrollmentListStore` object (structurally satisfies both
+  // EnrollmentListStore and CourseRosterListStore) since it is the same
+  // underlying `prisma.enrollment` table, mirroring the join+reshape pattern
+  // used by leaseListStore.list above.
+  // -------------------------------------------------------------------------
+
+  async listStudentsInCourse(courseId: string): Promise<CourseStudentRow[]> {
+    const rows = await prisma.enrollment.findMany({
+      where: { courseId },
+      select: {
+        userId: true,
+        createdAt: true,
+        expiresAt: true,
+        watchSecondsUsed: true,
+        watchCapSeconds: true,
+        user: { select: { name: true, email: true } },
+      },
+    });
+    return rows.map(
+      (r: {
+        userId: string;
+        createdAt: Date;
+        expiresAt: Date | null;
+        watchSecondsUsed: number;
+        watchCapSeconds: number | null;
+        user: { name: string; email: string };
+      }) => ({
+        userId: r.userId,
+        name: r.user.name,
+        email: r.user.email,
+        enrolledAt: r.createdAt,
+        expiresAt: r.expiresAt,
+        watchSecondsUsed: r.watchSecondsUsed,
+        watchCapSeconds: r.watchCapSeconds,
+      }),
+    );
+  },
+} satisfies EnrollmentListStore & CourseRosterListStore;
 
 // ---------------------------------------------------------------------------
 // T5 — Prisma-backed ContentNodeStore: admin course-tree authoring (sections

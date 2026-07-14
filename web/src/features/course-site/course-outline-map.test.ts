@@ -480,4 +480,37 @@ describe("mapRowsToOutline", () => {
     expect(outline.chapters).toHaveLength(1);
     expect(outline.chapters[0].lessons).toEqual([]);
   });
+
+  // F3 — a course owner/admin previewing their own draft content passes
+  // includeUnpublished=true to keep unpublished lessons in the outline.
+  it("keeps unpublished lessons when includeUnpublished is true (F3 preview)", () => {
+    const course = makeCourse({
+      contentNodes: [
+        makeNode({ id: "c1", type: "container", order: 0 }),
+        makeNode({
+          id: "l1",
+          type: "lesson",
+          parentId: "c1",
+          order: 0,
+          title: "Released lesson",
+          published: true,
+        }),
+        makeNode({
+          id: "l2",
+          type: "lesson",
+          parentId: "c1",
+          order: 1,
+          title: "Draft lesson",
+          published: false,
+        }),
+      ],
+    });
+
+    const outline = mapRowsToOutline(course, true);
+
+    const allLessonIds = outline.chapters.flatMap((c) =>
+      c.lessons.map((l) => l.id),
+    );
+    expect(allLessonIds).toEqual(["l1", "l2"]);
+  });
 });

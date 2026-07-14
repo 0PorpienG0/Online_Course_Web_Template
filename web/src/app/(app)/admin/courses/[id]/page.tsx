@@ -3,10 +3,13 @@ import { notFound } from "next/navigation";
 import { getViewerRole } from "@/features/admin/viewer-role.server";
 import { courseStore } from "@/features/admin/stores";
 import { getAdminCourseTree } from "@/features/admin/course-tree";
+import { listCourseRosterAction } from "@/features/admin/course-roster";
 import { requireSession } from "@/features/auth/session-guard.server";
 import { CourseEditorForm } from "@/features/admin/ui/course-editor-form";
 import { CourseDeleteSection } from "@/features/admin/ui/course-delete-section";
 import { CourseTreeEditor } from "@/features/admin/ui/course-tree-editor";
+import { CourseRoster } from "@/features/admin/ui/course-roster";
+import { PreviewAsStudent } from "@/features/admin/ui/preview-as-student";
 
 // T3 — admin course-editor surface. The /admin layout already bounces
 // non-staff; the per-mutation gate inside updateCourseAction (admin any
@@ -33,6 +36,8 @@ export default async function AdminCourseEditorPage({
     getAdminCourseTree(id),
   ]);
 
+  const rosterResult = await listCourseRosterAction({ courseId: id });
+
   return (
     <section className="mx-auto w-full max-w-2xl px-4 py-12 sm:px-6">
       <div className="mb-8 space-y-1">
@@ -43,12 +48,16 @@ export default async function AdminCourseEditorPage({
       </div>
       <div className="space-y-8">
         <CourseEditorForm course={course} />
+        <PreviewAsStudent courseId={course.id} />
         <CourseTreeEditor
           courseId={course.id}
           tree={tree}
           isAdmin={role === "admin"}
           coursePublished={course.published}
         />
+        {rosterResult.ok && (
+          <CourseRoster courseId={course.id} students={rosterResult.students} />
+        )}
         <CourseDeleteSection
           courseId={course.id}
           title={course.title}
