@@ -26,7 +26,13 @@
 
 import { authorizeAdminAction, type AdminAuthzReason } from "./capabilities";
 import { nextOrder, swap } from "./reorder-core";
-import type { ContentNodeStore, CourseOwnershipStore, RoleStore } from "./types";
+import type {
+  ContentNodeStore,
+  CourseOwnershipStore,
+  RoleStore,
+  NodePublishStore,
+  CoursePublishStore,
+} from "./types";
 
 export interface ContentNodeCoreStores {
   roleStore: RoleStore;
@@ -286,6 +292,94 @@ export async function reorderNode(
 }
 
 // ---------------------------------------------------------------------------
+// F11 — publish/draft toggle. Same gate order as renameNode (fetch the node
+// first — existence check + ownsCourse source — then authorize BEFORE any
+// write) for setLessonPublished; same direct-ownership-probe shape as
+// createSection (no existing row needs to be fetched — the course row IS the
+// thing being probed) for setCoursePublished.
+// ---------------------------------------------------------------------------
+
+export interface SetLessonPublishedInput {
+  actorUserId: string;
+  lessonId: string;
+  published: boolean;
+}
+
+export async function setLessonPublished(
+  stores: {
+    roleStore: RoleStore;
+    courseStore: CourseOwnershipStore;
+    nodeStore: Pick<ContentNodeStore, "findNode"> & NodePublishStore;
+  },
+  input: SetLessonPublishedInput,
+): Promise<NodeMutationResult> {
+  const lessonId = input.lessonId.trim();
+
+  // 1. Validate — zero store calls on failure.
+  if (lessonId.length === 0) {
+    return { ok: false, reason: "invalid_input" };
+  }
+
+  // 2. Authoritative role.
+  const role = await stores.roleStore.getUserRole(input.actorUserId);
+
+  // 3. Fetch the node — resolves ownsCourse AND doubles as the existence check.
+  const node = await stores.nodeStore.findNode(lessonId);
+  if (node === null) {
+    return { ok: false, reason: "not_found" };
+  }
+  const ownsCourse = await stores.courseStore.isCourseTaughtBy(node.courseId, input.actorUserId);
+
+  // 4. Authorize BEFORE any write.
+  const gate = authorizeAdminAction({ action: "manageCourse", role, ownsCourse });
+  if (!gate.ok) {
+    return { ok: false, reason: gate.reason };
+  }
+
+  // 5. Write.
+  await stores.nodeStore.setNodePublished(lessonId, input.published);
+  return { ok: true };
+}
+
+export interface SetCoursePublishedInput {
+  actorUserId: string;
+  courseId: string;
+  published: boolean;
+}
+
+export async function setCoursePublished(
+  stores: {
+    roleStore: RoleStore;
+    courseStore: CourseOwnershipStore & CoursePublishStore;
+  },
+  input: SetCoursePublishedInput,
+): Promise<NodeMutationResult> {
+  const courseId = input.courseId.trim();
+
+  // 1. Validate — zero store calls on failure.
+  if (courseId.length === 0) {
+    return { ok: false, reason: "invalid_input" };
+  }
+
+  // 2. Authoritative role.
+  const role = await stores.roleStore.getUserRole(input.actorUserId);
+
+  // 3. Ownership — the course itself has no separate "node" to fetch, so
+  //    probe directly (same shape as createSection's ownsCourse resolution).
+  const ownsCourse = await stores.courseStore.isCourseTaughtBy(courseId, input.actorUserId);
+
+  // 4. Authorize BEFORE any write.
+  const gate = authorizeAdminAction({ action: "manageCourse", role, ownsCourse });
+  if (!gate.ok) {
+    return { ok: false, reason: gate.reason };
+  }
+
+  // 5. Write.
+  await stores.courseStore.setCoursePublished(courseId, input.published);
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
 // T5-ui — admin editor tree read shape. Pure data shape only (no Prisma, no
 // "server-only"), mirroring player/outline-core.ts's CourseOutline split: the
 // server-only loader (course-tree.ts) and the client CourseTreeEditor both
@@ -301,6 +395,8 @@ export interface AdminLessonRow {
   bunnyVideoId: string | null;
   bunnyStatus: string | null;
   durationSeconds: number | null;
+  /** F11 — publish/draft. New lessons are born published (Prisma default true). */
+  published: boolean;
 }
 
 export interface AdminSectionRow {

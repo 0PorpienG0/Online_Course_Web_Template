@@ -2,11 +2,15 @@ import { notFound } from "next/navigation";
 
 import { getViewerRole } from "@/features/admin/viewer-role.server";
 import { courseStore } from "@/features/admin/stores";
+import { isBunnyStorageConfigured } from "@/features/admin/bunny-storage";
 import { getAdminCourseTree } from "@/features/admin/course-tree";
+import { listCourseRosterAction } from "@/features/admin/course-roster";
 import { requireSession } from "@/features/auth/session-guard.server";
 import { CourseEditorForm } from "@/features/admin/ui/course-editor-form";
 import { CourseDeleteSection } from "@/features/admin/ui/course-delete-section";
 import { CourseTreeEditor } from "@/features/admin/ui/course-tree-editor";
+import { CourseRoster } from "@/features/admin/ui/course-roster";
+import { PreviewAsStudent } from "@/features/admin/ui/preview-as-student";
 
 // T3 — admin course-editor surface. The /admin layout already bounces
 // non-staff; the per-mutation gate inside updateCourseAction (admin any
@@ -28,9 +32,10 @@ export default async function AdminCourseEditorPage({
   if (!course) notFound();
   if (role !== "admin" && course.teacherId !== user.id) notFound();
 
-  const [enrollmentCount, tree] = await Promise.all([
+  const [enrollmentCount, tree, rosterResult] = await Promise.all([
     courseStore.countEnrollments(id),
     getAdminCourseTree(id),
+    listCourseRosterAction({ courseId: id }),
   ]);
 
   return (
@@ -42,8 +47,17 @@ export default async function AdminCourseEditorPage({
         </p>
       </div>
       <div className="space-y-8">
-        <CourseEditorForm course={course} />
-        <CourseTreeEditor courseId={course.id} tree={tree} />
+        <CourseEditorForm course={course} thumbnailUploadEnabled={isBunnyStorageConfigured()} />
+        <PreviewAsStudent courseId={course.id} />
+        <CourseTreeEditor
+          courseId={course.id}
+          tree={tree}
+          isAdmin={role === "admin"}
+          coursePublished={course.published}
+        />
+        {rosterResult.ok && (
+          <CourseRoster courseId={course.id} students={rosterResult.students} />
+        )}
         <CourseDeleteSection
           courseId={course.id}
           title={course.title}

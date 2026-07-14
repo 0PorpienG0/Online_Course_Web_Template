@@ -16,6 +16,7 @@ export interface EnrolledCourse {
   outline: CourseOutline;
   thumbnailUrl: string | null;
   enrolledAt: Date; // enrollment.createdAt — fallback ordering / tie-break
+  expiresAt: Date | null; // enrollment.expiresAt — null is lifetime access
 }
 
 /**

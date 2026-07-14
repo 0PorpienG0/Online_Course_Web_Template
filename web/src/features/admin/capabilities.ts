@@ -7,7 +7,9 @@
 // Truth table:
 //   admin    → ok, for every action, regardless of ownsCourse.
 //   teacher  → enroll/revoke/manageCourse: ok iff ownsCourse, else "not_owner";
-//              forceRelease: always "admin_only" (ownership never rescues it).
+//              forceRelease/resetPassword: always "admin_only" (ownership
+//              never rescues them — a password reset is global, not
+//              course-scoped, so teachers must not do it either).
 //              register/createCourse: always ok, unconditionally (neither
 //              mints/targets a course the caller must own, so ownsCourse is
 //              irrelevant).
@@ -28,10 +30,11 @@ export type AdminAuthzResult = { ok: true } | { ok: false; reason: AdminAuthzRea
  * @param input.role        Caller's authoritative role, or null if the user
  *                          record is missing/deleted (no privilege).
  * @param input.ownsCourse  Whether a "teacher" caller owns the target course.
- *                          Ignored for admin (always ok), for forceRelease
- *                          (admin-only regardless of ownership), and for
- *                          register/createCourse (unconditionally ok for
- *                          teachers; not course-scoped).
+ *                          Ignored for admin (always ok), for
+ *                          forceRelease/resetPassword (admin-only regardless
+ *                          of ownership), and for register/createCourse
+ *                          (unconditionally ok for teachers; not
+ *                          course-scoped).
  */
 export function authorizeAdminAction(input: {
   action: AdminAction;
@@ -49,7 +52,7 @@ export function authorizeAdminAction(input: {
       // Not course-scoped: ownsCourse is irrelevant, no ownership rescue needed.
       return { ok: true };
     }
-    if (action === "forceRelease") {
+    if (action === "forceRelease" || action === "resetPassword") {
       return { ok: false, reason: "admin_only" };
     }
     // action is "enroll" | "revoke" | "manageCourse"

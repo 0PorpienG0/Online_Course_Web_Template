@@ -105,6 +105,12 @@ export interface CoursePlayerProps {
    */
   title?: string;
   /**
+   * F12: where the terminal overlay's "Back to course" button navigates.
+   * Forwarded verbatim to PlayerCore; defaults to "/courses" there when
+   * absent (authoring has no terminal-return concept and never passes this).
+   */
+  backHref?: string;
+  /**
    * T2 — in-place lesson switching. Forwarded verbatim to PlayerCore; see
    * PlayerCoreProps for the full contract. Absent → PlayerCore's pre-T2
    * router.push fallback.
@@ -145,6 +151,7 @@ export function CoursePlayer({
   chapters,
   nextLessonId,
   title,
+  backHref,
   onRequestNext,
   onCommitPosition,
   autoPlay,
@@ -261,6 +268,7 @@ export function CoursePlayer({
           onPlayheadReady={onPlayheadReady}
           chapters={chapters}
           title={title}
+          backHref={backHref}
           isFullscreen={fullscreen.isFullscreen}
           isPseudoFullscreen={isPseudoFullscreen}
           toggleFullscreen={fullscreen.toggle}

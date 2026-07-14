@@ -5,14 +5,22 @@
 // changePassword with revokeOtherSessions: false (CQ2) — concurrency is
 // handled elsewhere by the playback lease, so this must not kick the user's
 // other devices.
+//
+// D5 — also doubles as the forced /must-change-password form (redirectTo
+// prop): a new===current guard stops a temp password being "changed" to
+// itself, and on success with redirectTo set we push there instead of
+// showing the inline "Password changed" status (the forced route wants to
+// land the user back in the app, not leave them stranded on this page).
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { changePassword } from "@/features/auth/client";
 
-export function ChangePasswordForm() {
+export function ChangePasswordForm({ redirectTo }: { redirectTo?: string } = {}) {
+  const router = useRouter();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -29,6 +37,12 @@ export function ChangePasswordForm() {
       return;
     }
 
+    if (newPassword === currentPassword) {
+      setError("Your new password must be different from your current password.");
+      setSuccess(false);
+      return;
+    }
+
     setBusy(true);
     setError(null);
     setSuccess(false);
@@ -41,12 +55,21 @@ export function ChangePasswordForm() {
 
     if (res.error) {
       setError(res.error.message ?? "Couldn’t change your password.");
-    } else {
-      setSuccess(true);
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
+      setBusy(false);
+      return;
     }
+
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+
+    if (redirectTo) {
+      router.refresh();
+      router.push(redirectTo);
+      return;
+    }
+
+    setSuccess(true);
     setBusy(false);
   }
 

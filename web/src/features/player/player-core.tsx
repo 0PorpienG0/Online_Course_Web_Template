@@ -80,6 +80,7 @@ import { useRouter } from "next/navigation";
 import { Loader2, X } from "lucide-react";
 
 import { WatermarkOverlay } from "./watermark-overlay";
+import { WatchBudgetChip } from "@/features/video-protect/watch-budget-chip";
 import { CenterControls } from "./center-controls";
 import { SeekFlash, SEEK_FLASH_DURATION_MS, type SeekFlashState } from "./seek-flash";
 import { VolumeFlash, VOLUME_FLASH_DURATION_MS, type VolumeFlashState } from "./volume-flash";
@@ -93,6 +94,7 @@ import { usePlayerControls } from "./use-player-controls";
 import type { UseFullscreenResult } from "./use-fullscreen";
 import { useWakeLock } from "./use-wake-lock";
 import { savePosition } from "./save-position";
+import { nextFailureCount, chipVisible } from "./save-failure-core";
 import { isIOS } from "@/shared/utils/is-ios";
 import { type TokenValue, appendToken } from "@/features/video-protect/token-ref";
 import { createTokenLoaderConfig } from "@/features/video-protect/hls-loader";
@@ -105,7 +107,7 @@ import {
   normalizeChapters,
   chapterIndexAt,
 } from "./chapters";
-import { BOOTSTRAP_MESSAGES } from "./watch-session";
+import { BOOTSTRAP_MESSAGES, type BootstrapFailReason } from "./watch-session";
 import type {
   PlaybackSession,
   SessionStatus,
@@ -164,6 +166,12 @@ export interface PlayerCoreProps {
    * control bar. Omit/empty → no overlay. Non-interactive (label only).
    */
   title?: string;
+  /**
+   * F12: where the terminal "Back to course" button navigates. Watch supplies
+   * `/courses/${courseSlug}`; defaults to "/courses" when absent (authoring has
+   * no terminal-return concept).
+   */
+  backHref?: string;
   // --- Fullscreen, owned by the FRAME (course-player.tsx) and passed down ---
   /** Mirrors the frame's useFullscreen().isFullscreen. */
   isFullscreen: boolean;
@@ -212,6 +220,41 @@ const STATUS_TERMINAL_MESSAGES: Partial<Record<SessionStatus, string>> = {
   // stays valid (no logout) — this is purely a playback-layer takeover.
   takenover: "Playback was taken over on another device",
 };
+
+// F13/Q5: an optional secondary help line shown beneath the main terminal
+// message, for statuses whose next step isn't self-evident from the headline
+// alone. Display + copy only — no "extend"/one-click lever exists (or is
+// planned) here; a capped student's only path today is contacting their
+// tutor out-of-band.
+const STATUS_TERMINAL_HELP: Partial<Record<SessionStatus, string>> = {
+  capped:
+    "You've reached the watch-time limit for this course. Contact your tutor if you need more time.",
+};
+
+// F12: every terminal reason the player can land on, spanning BOTH sources —
+// bootstrap/HLS failures (BootstrapFailReason) and playback status
+// (loggedout/capped/ended/takenover). One union → one action map (below), so
+// no terminal state can be a dead end again.
+type TerminalReason = BootstrapFailReason | "ended" | "takenover";
+
+type TerminalAction = { label: string; kind: "signin" | "back" };
+
+// The single view-layer policy. loggedout → re-auth (closed-app model: bare
+// /login, NO returnTo). Everything else → back to the course.
+const TERMINAL_ACTIONS: Record<TerminalReason, TerminalAction> = {
+  loggedout: { label: "Sign in again", kind: "signin" },
+  capped: { label: "Back to course", kind: "back" },
+  expired: { label: "Back to course", kind: "back" },
+  none: { label: "Back to course", kind: "back" },
+  misconfigured: { label: "Back to course", kind: "back" },
+  unsupported: { label: "Back to course", kind: "back" },
+  ended: { label: "Back to course", kind: "back" },
+  takenover: { label: "Back to course", kind: "back" },
+};
+
+// Fallback when a terminal overlay shows but no reason is known (a runtime
+// setFailMessage after a successful bootstrap): default to "back".
+const DEFAULT_TERMINAL_ACTION: TerminalAction = { label: "Back to course", kind: "back" };
 
 // Standard rendition ladder Bunny encodes, as (vertical height, horizontal
 // width) pairs. Bunny's manifest reports the *width* in the field hls.js
@@ -312,6 +355,12 @@ class WatermarkErrorBoundary extends Component<
 const SAVE_DEBOUNCE_MS = 10_000;
 /** Hide controls 2.5 s after last pointer activity (while playing). */
 const CONTROLS_HIDE_DELAY_MS = 2500;
+/**
+ * Fix 2 — how long the "Tap to unmute" chip stays up after a forced-muted
+ * autoplay before it auto-clears (mirrors the volume-flash/seek-flash
+ * auto-clearing chip pattern).
+ */
+const UNMUTE_CHIP_DURATION_MS = 5000;
 /**
  * Seek-backwards threshold (seconds): Shift+← or the ‹ button within this
  * many seconds of the current chapter's start jumps to the PREVIOUS chapter;
@@ -521,6 +570,7 @@ export function PlayerCore({
   capture,
   chapters,
   title,
+  backHref = "/courses",
   isFullscreen,
   isPseudoFullscreen,
   toggleFullscreen,
@@ -534,6 +584,19 @@ export function PlayerCore({
   // --- Fail-closed state ---
   const [watermarkReady, setWatermarkReady] = useState(false);
   const [status, setStatus] = useState<SessionStatus>("idle");
+
+  // F13/Q4 — watch-time budget remaining (seconds), pushed by the session's
+  // heartbeat via SessionAttachContext.setRemaining. null = uncapped/unknown
+  // (no session has reported yet, or the session has no cap). Feeds the quiet
+  // WatchBudgetChip only — display-only, never gates canPlay.
+  const [remaining, setRemaining] = useState<number | null>(null);
+
+  // F21 — consecutive tracked (in-play) save-position write errors. Only the
+  // throttled active-playback save updates this; the lifecycle flush
+  // (pagehide/visibilitychange/unmount) and the end-of-video completion
+  // write are fire-and-forget and never touch it (see flushSavePosition's
+  // `track` param below). Feeds the quiet save-failure chip.
+  const [saveFailureCount, setSaveFailureCount] = useState(0);
 
   // Derived gate: watermark term only applies when a watermark capability is
   // injected (watch). Authoring has no watermark, so the gate drops that term
@@ -549,6 +612,11 @@ export function PlayerCore({
   // failures (unsupported browser, fatal network/media — mapped via
   // BOOTSTRAP_MESSAGES below). Replaces the old bootstrapFailReason enum.
   const [terminalMessage, setTerminalMessage] = useState<string | null>(null);
+
+  // F12: the bootstrap/HLS failure reason stored ALONGSIDE terminalMessage so
+  // the terminal overlay can pick an exit action. Null for status-driven
+  // terminals (the status IS the reason) and for runtime setFailMessage.
+  const [terminalReason, setTerminalReason] = useState<BootstrapFailReason | null>(null);
 
   // D6: true while a fatal-NETWORK retry is in flight — reuses the reconnecting banner.
   const [hlsRecovering, setHlsRecovering] = useState(false);
@@ -744,23 +812,67 @@ export function PlayerCore({
   }, [onPlayheadReady, playheadHandle]);
 
   // ---------------------------------------------------------------------------
-  // T2 — best-effort autoplay (autoPlay === true only; see prop doc).
+  // Fix 2 — two-stage best-effort autoplay (autoPlay === true only; see prop
+  // doc). WatchShell now passes `true` on the very FIRST /watch load too (not
+  // just rail/Continue swaps), so every fresh lesson attempts to start
+  // playing itself.
   //
   // Fires at most once per mount (this component is remounted wholesale on a
   // lesson switch via the FRAME's key={lessonId}, so autoPlayAttemptedRef is
-  // naturally fresh per lesson — no manual reset needed). `controls.play()`
-  // is itself gated on canPlay and already swallows a rejected AbortError, so
-  // a browser that blocks the attempt just leaves the video paused — no crash,
-  // no defeated autoplay policy.
+  // naturally fresh per lesson — no manual reset needed). `controls
+  // .attemptAutoplay()` tries unmuted first; if the browser's autoplay policy
+  // blocks it, it retries muted and resolves "muted" — we surface the
+  // auto-clearing "Tap to unmute" chip in that case only. `cancelled` guards
+  // the async continuation against a lesson switch (unmount) racing the
+  // in-flight attempt.
   // ---------------------------------------------------------------------------
   const autoPlayAttemptedRef = useRef(false);
+  const [showUnmuteChip, setShowUnmuteChip] = useState(false);
+  const unmuteChipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const armUnmuteChipAutoClear = useCallback(() => {
+    setShowUnmuteChip(true);
+    if (unmuteChipTimerRef.current !== null) clearTimeout(unmuteChipTimerRef.current);
+    unmuteChipTimerRef.current = setTimeout(() => {
+      setShowUnmuteChip(false);
+      unmuteChipTimerRef.current = null;
+    }, UNMUTE_CHIP_DURATION_MS);
+  }, []);
+
   useEffect(() => {
     if (autoPlay !== true) return;
     if (autoPlayAttemptedRef.current) return;
     if (!canPlay) return;
     autoPlayAttemptedRef.current = true;
-    controls.play();
-  }, [autoPlay, canPlay, controls]);
+    let cancelled = false;
+    void controls.attemptAutoplay().then((result) => {
+      if (cancelled) return;
+      if (result === "muted") armUnmuteChipAutoClear();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [autoPlay, canPlay, controls, armUnmuteChipAutoClear]);
+
+  // Tap-to-unmute: unmutes the element (toggleMute reads the live DOM
+  // .muted, which attemptAutoplay's fallback set to true directly — correct
+  // regardless of whether a volumechange event has re-synced React state
+  // yet) and dismisses the chip immediately instead of waiting out the timer.
+  const handleUnmuteChipClick = useCallback(() => {
+    controls.toggleMute();
+    setShowUnmuteChip(false);
+    if (unmuteChipTimerRef.current !== null) {
+      clearTimeout(unmuteChipTimerRef.current);
+      unmuteChipTimerRef.current = null;
+    }
+  }, [controls]);
+
+  // Clear a pending unmute-chip timer on unmount.
+  useEffect(() => {
+    return () => {
+      if (unmuteChipTimerRef.current !== null) clearTimeout(unmuteChipTimerRef.current);
+    };
+  }, []);
 
   // Keep the screen awake while playing (Screen Wake Lock API; no-op where
   // unsupported, e.g. iOS Safari / non-secure contexts). The hook re-acquires
@@ -1201,7 +1313,8 @@ export function PlayerCore({
   // Save-position helpers
   // ---------------------------------------------------------------------------
 
-  const flushSavePosition = useCallback(() => {
+  const flushSavePosition = useCallback((opts: { track?: boolean } = {}) => {
+    const { track = false } = opts;
     // T3: no progress capability (authoring) → NEVER write. Writing student
     // progress from admin authoring would be data corruption.
     if (!progress) return;
@@ -1217,7 +1330,30 @@ export function PlayerCore({
         : lastPositionRef.current;
     if (pos.currentTime === 0 || endedRef.current) return;
     // Fire-and-forget; savePosition never throws.
-    void savePosition(lessonId, pos.currentTime, pos.duration);
+    const savePromise = savePosition(lessonId, pos.currentTime, pos.duration);
+    // F21: only the THROTTLED IN-PLAY caller (scheduleSavePosition, armed off
+    // active-playback timeupdate) tracks the outcome toward the sustained
+    // save-failure chip. The pagehide/visibilitychange/unmount lifecycle
+    // flush calls this with no args (track defaults false) — that's not
+    // "active playback" and has no UI surface to report through, so it never
+    // touches saveFailureCount, matching or breaking the streak silently.
+    if (track) {
+      void savePromise.then(
+        (result) => {
+          setSaveFailureCount((count) =>
+            nextFailureCount(count, result.ok ? "ok" : result.kind),
+          );
+        },
+        () => {
+          // Defensive: savePosition's own contract is "never throws", but a
+          // rejected promise here is still treated as an error rather than
+          // silently dropped.
+          setSaveFailureCount((count) => nextFailureCount(count, "error"));
+        },
+      );
+    } else {
+      void savePromise;
+    }
     // T2 — notify the host shell (if any) so it can warm its local outline
     // mirror with the position this lesson is being left at. Every call site
     // of flushSavePosition (pagehide, visibility=hidden, and the unmount
@@ -1240,7 +1376,8 @@ export function PlayerCore({
       return;
     }
     saveTimerRef.current = setTimeout(() => {
-      flushSavePosition();
+      // F21: this IS the active-playback save — track its outcome.
+      flushSavePosition({ track: true });
       saveTimerRef.current = null;
     }, SAVE_DEBOUNCE_MS);
   }, [flushSavePosition, progress]);
@@ -1265,6 +1402,7 @@ export function PlayerCore({
 
       if (!result.ok) {
         setTerminalMessage(result.message);
+        setTerminalReason(result.reason ?? null);
         return;
       }
 
@@ -1299,6 +1437,7 @@ export function PlayerCore({
       // very old browsers). Show an honest message instead of a silent black box.
       if (!Hls.isSupported()) {
         setTerminalMessage(BOOTSTRAP_MESSAGES.unsupported);
+        setTerminalReason("unsupported");
         return;
       }
 
@@ -1367,8 +1506,11 @@ export function PlayerCore({
           } else {
             // Retries exhausted — give up, show terminal.
             hls.destroy();
+            hlsDestroyedRef.current = true;
+            hlsInstanceRef.current = null;
             setHlsRecovering(false);
             setTerminalMessage(BOOTSTRAP_MESSAGES.misconfigured);
+            setTerminalReason("misconfigured");
           }
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
           if (hlsMediaRetriesRef.current === 0) {
@@ -1383,13 +1525,19 @@ export function PlayerCore({
           } else {
             // Both recovery attempts failed — give up rather than loop forever.
             hls.destroy();
+            hlsDestroyedRef.current = true;
+            hlsInstanceRef.current = null;
             setHlsRecovering(false);
             setTerminalMessage(BOOTSTRAP_MESSAGES.misconfigured);
+            setTerminalReason("misconfigured");
           }
         } else {
           // Unknown fatal — give up.
           hls.destroy();
+          hlsDestroyedRef.current = true;
+          hlsInstanceRef.current = null;
           setTerminalMessage(BOOTSTRAP_MESSAGES.misconfigured);
+          setTerminalReason("misconfigured");
         }
       });
 
@@ -1429,6 +1577,9 @@ export function PlayerCore({
         setFailMessage: (message) => {
           if (!cancelled) setTerminalMessage(message);
         },
+        setRemaining: (s) => {
+          if (!cancelled) setRemaining(s);
+        },
       });
     }
 
@@ -1453,21 +1604,61 @@ export function PlayerCore({
   }, [lessonId, session]);
 
   // ---------------------------------------------------------------------------
-  // A4 — Playback-lease takeover: pause + tear down HLS the moment another
-  // device claims the lease. The dialog is a hard stop; the video must not
-  // keep playing (audio) behind it. Session stays valid — no logout, no
-  // cookie clearing, no endpoint call. OK (rendered in the terminal overlay
-  // below) simply navigates away.
+  // F12: terminal derivations (hoisted above the teardown effect so it can
+  // depend on showTerminalOverlay). terminalMessage (bootstrap/HLS) wins over a
+  // status-driven message, exactly as before.
+  // ---------------------------------------------------------------------------
+  const statusTerminalMessage =
+    terminalMessage === null ? STATUS_TERMINAL_MESSAGES[status] ?? null : null;
+  const showTerminalOverlay = terminalMessage !== null || statusTerminalMessage !== null;
+  const terminalText = terminalMessage ?? statusTerminalMessage;
+
+  // F13/Q5: optional secondary help line, same status-driven precedence as
+  // statusTerminalMessage (a bootstrap/HLS terminalMessage has no status-keyed
+  // help — it already carries its own full user-facing message).
+  const terminalHelp =
+    terminalMessage === null ? STATUS_TERMINAL_HELP[status] ?? null : null;
+
+  // The reason feeding the action button, mirroring terminalText's precedence:
+  // a stored bootstrap/HLS reason wins; otherwise the status IS the reason when
+  // it's a terminal status.
+  const statusReason: TerminalReason | null =
+    STATUS_TERMINAL_MESSAGES[status] != null ? (status as TerminalReason) : null;
+  const effectiveTerminalReason: TerminalReason | null =
+    terminalMessage !== null ? terminalReason : statusReason;
+  // The `?? DEFAULT_TERMINAL_ACTION` is load-bearing, not defensive dressing:
+  // statusReason reaches TERMINAL_ACTIONS via a `status as TerminalReason` cast
+  // that the compiler can't verify, so a future STATUS_TERMINAL_MESSAGES key
+  // that isn't a TerminalReason would resolve to `undefined` here. Falling back
+  // to "Back to course" keeps the "never a dead end" invariant even then.
+  const terminalAction: TerminalAction =
+    (effectiveTerminalReason !== null
+      ? TERMINAL_ACTIONS[effectiveTerminalReason]
+      : undefined) ?? DEFAULT_TERMINAL_ACTION;
+
+  // ---------------------------------------------------------------------------
+  // F12 — the moment the player reaches ANY terminal state, pause + tear down
+  // HLS so the video can't keep playing (audio) behind the overlay. Every
+  // terminal reason is non-recoverable; `reconnecting` is deliberately NOT
+  // terminal so it stays excluded. hlsDestroyedRef guards double-destroy (the
+  // bootstrap effect's own cleanup, and the fatal-HLS ERROR handlers above,
+  // may already have destroyed the same instance).
   // ---------------------------------------------------------------------------
   useEffect(() => {
-    if (status !== "takenover") return;
+    if (!showTerminalOverlay) return;
     videoRef.current?.pause();
     if (hlsInstanceRef.current && !hlsDestroyedRef.current) {
       hlsDestroyedRef.current = true;
       hlsInstanceRef.current.destroy();
       hlsInstanceRef.current = null;
     }
-  }, [status]);
+  }, [showTerminalOverlay]);
+
+  // F12/a11y: move focus to the exit button when the terminal overlay appears.
+  const terminalButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (showTerminalOverlay) terminalButtonRef.current?.focus();
+  }, [showTerminalOverlay]);
 
   // ---------------------------------------------------------------------------
   // Video event handlers
@@ -1762,15 +1953,9 @@ export function PlayerCore({
   // Render helpers
   // ---------------------------------------------------------------------------
 
-  // Status-driven terminal message (during playback, after bootstrap success).
-  // T3: terminalMessage now covers session mint failures AND PlayerCore's own
-  // HLS-layer failures (unsupported / fatal network/media) — it takes
-  // priority over a status-driven message exactly as bootstrapFailReason did.
-  const statusTerminalMessage =
-    terminalMessage === null ? STATUS_TERMINAL_MESSAGES[status] ?? null : null;
-
-  const showTerminalOverlay = terminalMessage !== null || statusTerminalMessage !== null;
-  const terminalText = terminalMessage ?? statusTerminalMessage;
+  // statusTerminalMessage / showTerminalOverlay / terminalText / terminalAction
+  // are now computed above (hoisted ahead of the teardown effect) — see F12
+  // terminal derivations block.
 
   // Reconnecting banner (non-blocking — do NOT pause).
   // D6: hlsRecovering reuses this banner for fatal-network startLoad() retries.
@@ -1884,6 +2069,58 @@ export function PlayerCore({
             onError={handleOverlayError}
           />
         </WatermarkErrorBoundary>
+      )}
+
+      {/* Watch-budget quiet chip — z-5. Strictly BELOW the watermark (z-10,
+          forensic — must never be occluded) and pointer-events-none so it
+          never intercepts clicks. Renders nothing until the session pushes a
+          remaining budget within the quiet threshold (watchWarningText).
+          Fix 3c — lives top-RIGHT (right-3 top-3; top-14 in pseudo-fullscreen
+          to clear the exit-✕ button), freeing the top-left top-3 slot for
+          the F21 save-failure chip below. */}
+      <WatchBudgetChip remaining={remaining} isPseudoFullscreen={isPseudoFullscreen} />
+
+      {/* F21 — sustained save-failure chip. Mirrors WatchBudgetChip's shape
+          (role=status/aria-live=polite/pointer-events-none/z-5). Fix 3c moved
+          the budget chip to the top-right, freeing top-left top-3 for this
+          chip. Only appears after 3+ CONSECUTIVE tracked (active-playback)
+          write errors; a later successful tracked save resets the streak and
+          hides it. Gated on `progress` — authoring has no progress
+          capability, never writes, and must never show this. Suppressed
+          under a terminal overlay: a capped/ended/logged-out/taken-over
+          screen already owns the user's attention, and this chip would just
+          be visual noise underneath it. */}
+      {chipVisible(saveFailureCount) && !showTerminalOverlay && progress && (
+        <div
+          data-testid="save-failure-chip"
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none absolute left-3 top-3 z-[5] rounded-md border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] font-medium text-white/70 backdrop-blur"
+        >
+          Trouble saving your progress
+        </div>
+      )}
+
+      {/* Fix 2 — "Tap to unmute" chip: shown only when the two-stage
+          autoplay attempt was blocked unmuted and had to fall back to a
+          muted autoplay. Sits at top-24 in the left column, below the
+          save-failure chip (top-3), so the two never collide. (The budget
+          chip now lives in the top-right column per Fix 3c.) Unlike those
+          quiet chips this one is INTERACTIVE (pointer-events-auto, a real
+          button) since its whole point is to be tapped; it also still
+          auto-clears after UNMUTE_CHIP_DURATION_MS so it never lingers for a
+          viewer who plays on muted deliberately. */}
+      {showUnmuteChip && (
+        <button
+          type="button"
+          data-testid="unmute-chip"
+          role="status"
+          aria-live="polite"
+          onClick={handleUnmuteChipClick}
+          className="pointer-events-auto absolute left-3 top-24 z-[5] rounded-md border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] font-medium text-white/70 backdrop-blur transition-colors hover:bg-black/60"
+        >
+          Tap to unmute
+        </button>
       )}
 
       {/* Lesson-title overlay — z-15, pointer-events-none so it never steals the
@@ -2039,33 +2276,41 @@ export function PlayerCore({
         </button>
       )}
 
-      {/* Terminal overlay — z-30: bootstrap failure OR session terminal status */}
+      {/* Terminal overlay — z-30: bootstrap failure OR session terminal status.
+          F12: OPAQUE (bg-background, not the old translucent bg-background/80)
+          — the teardown effect above already paused + tore down HLS, but an
+          opaque overlay is belt-and-suspenders against any residual frame
+          showing through, and every terminal reason now renders an exit
+          action button (never a dead end). */}
       {showTerminalOverlay && terminalText !== null && (
         <div
-          className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-background/80 text-center"
+          className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-background text-center"
           role="status"
           aria-live="assertive"
         >
           <p className="px-6 text-sm font-medium text-foreground">
             {terminalText}
           </p>
-          {/* A4: takenover is the only terminal status with an active next
-              step — the session is still valid, so OK just navigates the
-              user off the now-dead player rather than leaving them stuck. */}
-          {status === "takenover" && (
-            <button
-              type="button"
-              onClick={() => {
-                // TODO: point at a dedicated "My Courses" page once one
-                // exists — /courses is the catalog / de-facto courses
-                // landing page today.
-                router.push("/courses");
-              }}
-              className="mt-4 rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background hover:opacity-90"
-            >
-              OK
-            </button>
+          {terminalHelp !== null && (
+            <p className="mt-2 px-6 text-xs text-foreground/60">
+              {terminalHelp}
+            </p>
           )}
+          <button
+            ref={terminalButtonRef}
+            type="button"
+            onClick={() => {
+              // Belt-and-suspenders: SPA nav should auto-exit the Fullscreen
+              // API, but exit explicitly first (safe when not fullscreen).
+              exitFullscreen();
+              // loggedout → re-auth (bare /login, no returnTo). Otherwise back
+              // to the course.
+              router.push(terminalAction.kind === "signin" ? "/login" : backHref);
+            }}
+            className="mt-4 rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background hover:opacity-90"
+          >
+            {terminalAction.label}
+          </button>
         </div>
       )}
 

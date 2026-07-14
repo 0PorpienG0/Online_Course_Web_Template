@@ -61,6 +61,7 @@ function buildControls(overrides: Partial<PlayerControls> = {}): PlayerControls 
   return {
     togglePlay: vi.fn(),
     play: vi.fn(),
+    attemptAutoplay: vi.fn(() => Promise.resolve("played" as const)),
     pause: vi.fn(),
     seek: vi.fn(),
     seekBy: vi.fn(),
@@ -1477,6 +1478,109 @@ describe("ControlBar — chapter widget + list (CB18)", () => {
     expect(screen.getAllByRole("menuitemradio")).toHaveLength(3);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("menuitemradio")).toBeNull();
+  });
+});
+
+// ===========================================================================
+// CB19 — 44px minimum touch targets on settings-menu interactive rows (F20)
+//
+// The gear menu's root rows, sub-panel back-headers, and option rows were
+// ~31–34px tall (px-[11px] py-[9px] text-[13px]), below the 44px minimum
+// touch target. min-h-[44px] is added to every INTERACTIVE row (authored once,
+// reused by both the BottomSheet and popover render paths — asserting via the
+// popover path here is sufficient since the JSX is shared). The static <dl>
+// keyboard-shortcuts readout and the speed-preset chips are NOT touch targets
+// and must stay untouched (guarded below).
+// ===========================================================================
+
+describe("ControlBar — 44px minimum touch targets on menu rows (CB19 / F20)", () => {
+  const LEVELS: QualityLevel[] = [
+    { index: 0, height: 480 },
+    { index: 1, height: 1080 },
+  ];
+  const MIN_H = "min-h-[44px]";
+
+  function openSettings() {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  }
+
+  it("root menu rows (Quality, Skip, Keyboard shortcuts) carry min-h-[44px]", () => {
+    renderBar({ qualityLevels: LEVELS, currentQuality: -1 });
+    openSettings();
+    const qualityBtn = screen.getByText("Quality").closest("button");
+    const skipBtn = screen.getByText("Skip").closest("button");
+    const shortcutsBtn = screen.getByText("Keyboard shortcuts").closest("button");
+    expect(qualityBtn?.className).toContain(MIN_H);
+    expect(skipBtn?.className).toContain(MIN_H);
+    expect(shortcutsBtn?.className).toContain(MIN_H);
+  });
+
+  it("sub-panel back-header rows (Quality/Skip/Shortcuts) carry min-h-[44px]", () => {
+    renderBar({ qualityLevels: LEVELS, currentQuality: -1 });
+    openSettings();
+    fireEvent.click(screen.getByText("Quality"));
+    expect(screen.getByText("Quality").closest("button")?.className).toContain(MIN_H);
+
+    cleanup();
+    renderBar({ skipSeconds: 10 });
+    openSettings();
+    fireEvent.click(screen.getByText("Skip"));
+    expect(screen.getByText("Skip").closest("button")?.className).toContain(MIN_H);
+
+    cleanup();
+    renderBar();
+    openSettings();
+    fireEvent.click(screen.getByText("Keyboard shortcuts"));
+    expect(screen.getByText("Keyboard shortcuts").closest("button")?.className).toContain(MIN_H);
+  });
+
+  it("quality option rows (rendition + Auto) carry min-h-[44px]", () => {
+    renderBar({ qualityLevels: LEVELS, currentQuality: -1 });
+    openSettings();
+    fireEvent.click(screen.getByText("Quality"));
+    expect(
+      screen.getByRole("menuitemradio", { name: "Set quality to 1080p" }).className,
+    ).toContain(MIN_H);
+    expect(
+      screen.getByRole("menuitemradio", { name: "Set quality to Auto" }).className,
+    ).toContain(MIN_H);
+  });
+
+  it("skip-interval option rows carry min-h-[44px]", () => {
+    renderBar({ skipSeconds: 10 });
+    openSettings();
+    fireEvent.click(screen.getByText("Skip"));
+    expect(
+      screen.getByRole("menuitemradio", { name: "Set skip interval to 30 seconds" }).className,
+    ).toContain(MIN_H);
+  });
+
+  it("chapter list rows carry min-h-[44px]", () => {
+    renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, isTouch: false });
+    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    expect(
+      screen.getByRole("menuitemradio", { name: "Go to chapter: Chapter 2" }).className,
+    ).toContain(MIN_H);
+  });
+
+  it("does NOT apply min-h-[44px] to the static keyboard-shortcuts <dl> readout rows", () => {
+    renderBar();
+    openSettings();
+    fireEvent.click(screen.getByText("Keyboard shortcuts"));
+    const dl = document.querySelector("dl");
+    expect(dl).not.toBeNull();
+    const rows = dl!.querySelectorAll("div");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of Array.from(rows)) {
+      expect((row as HTMLElement).className).not.toContain(MIN_H);
+    }
+  });
+
+  it("does NOT apply min-h-[44px] to the speed preset chips (out of scope)", () => {
+    renderBar({ playbackRate: 1 });
+    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    const chip = screen.getAllByRole("button", { name: "Set speed to 1.5" })[0];
+    expect(chip.className).not.toContain(MIN_H);
   });
 });
 

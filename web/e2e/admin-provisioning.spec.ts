@@ -1,6 +1,7 @@
 import { test, expect, type Page, type BrowserContext } from "@playwright/test";
 
-import { resetUser, setRole, makeUser, enroll, PLAYABLE_COURSE_ID } from "./db";
+import { resetUser, setRole, makeUser, enroll, PLAYABLE_COURSE_ID, seedAuthUser } from "./db";
+import { signIn } from "./auth";
 
 // T10 — admin-provisioning E2E. Proves the whole surface end to end against a
 // real DB: admin register (create student acct, temp-password shown-once),
@@ -67,13 +68,8 @@ test.afterAll(async () => {
 // Sign the admin up through the real UI (the only path that mints a
 // Better-Auth password), then promote to admin in the DB.
 test("an admin signs up and is promoted", async () => {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(ADMIN_NAME);
-  await page.getByPlaceholder("Email").fill(ADMIN_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(ADMIN_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(ADMIN_EMAIL, ADMIN_NAME, ADMIN_PASSWORD);
+  await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD);
 
   setRole(ADMIN_EMAIL, "admin");
 
@@ -130,13 +126,8 @@ test("admin registers a new student; temp password works; admin session is not s
 // every sign-in). Independent of the admin session.
 test("login-after-plugin regression: sign up then sign back in", async () => {
   await page.context().clearCookies();
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(REGRESSION_NAME);
-  await page.getByPlaceholder("Email").fill(REGRESSION_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(REGRESSION_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(REGRESSION_EMAIL, REGRESSION_NAME, REGRESSION_PASSWORD);
+  await signIn(page, REGRESSION_EMAIL, REGRESSION_PASSWORD);
 
   await page.context().clearCookies();
   await page.goto("/login");
@@ -176,13 +167,8 @@ test("admin revokes a student's enrollment (user-first UI)", async () => {
 
 test("change password happy path on /account", async () => {
   await page.context().clearCookies();
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(ACCOUNT_NAME);
-  await page.getByPlaceholder("Email").fill(ACCOUNT_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(ACCOUNT_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(ACCOUNT_EMAIL, ACCOUNT_NAME, ACCOUNT_PASSWORD);
+  await signIn(page, ACCOUNT_EMAIL, ACCOUNT_PASSWORD);
 
   await page.goto("/account");
   await page.getByRole("link", { name: "Change password" }).click();

@@ -461,6 +461,90 @@ describe("usePlayerControls — AbortError swallow (G4)", () => {
 });
 
 // ===========================================================================
+// AA — attemptAutoplay (Fix 2 — two-stage autoplay)
+// ===========================================================================
+
+describe("usePlayerControls — attemptAutoplay (AA)", () => {
+  it("AA1: resolves \"played\" and does not mute when the unmuted play() succeeds", async () => {
+    const { snapshotBox, renderHarness } = makeHarness(true);
+    const { video } = renderHarness();
+    setPaused(video, true);
+
+    let result: string | undefined;
+    await act(async () => {
+      result = await snapshotBox.current!.controls.attemptAutoplay();
+    });
+
+    expect(result).toBe("played");
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    expect(video.muted).toBe(false);
+  });
+
+  it('AA2: retries muted and resolves "muted" when the unmuted attempt is blocked', async () => {
+    const playMock = vi
+      .fn()
+      .mockImplementationOnce(() =>
+        Promise.reject(new DOMException("blocked", "NotAllowedError")),
+      )
+      .mockImplementationOnce(() => Promise.resolve());
+    HTMLMediaElement.prototype.play = playMock;
+
+    const { snapshotBox, renderHarness } = makeHarness(true);
+    const { video } = renderHarness();
+    setPaused(video, true);
+
+    let result: string | undefined;
+    await act(async () => {
+      result = await snapshotBox.current!.controls.attemptAutoplay();
+    });
+
+    expect(result).toBe("muted");
+    expect(playMock).toHaveBeenCalledTimes(2);
+    expect(video.muted).toBe(true);
+  });
+
+  it('AA3: resolves "blocked" and warns when both the unmuted and muted attempts are rejected', async () => {
+    const err2 = new DOMException("still blocked", "NotAllowedError");
+    const playMock = vi
+      .fn()
+      .mockImplementationOnce(() =>
+        Promise.reject(new DOMException("blocked", "NotAllowedError")),
+      )
+      .mockImplementationOnce(() => Promise.reject(err2));
+    HTMLMediaElement.prototype.play = playMock;
+
+    const { snapshotBox, renderHarness } = makeHarness(true);
+    const { video } = renderHarness();
+    setPaused(video, true);
+
+    let result: string | undefined;
+    await act(async () => {
+      result = await snapshotBox.current!.controls.attemptAutoplay();
+    });
+
+    expect(result).toBe("blocked");
+    expect(playMock).toHaveBeenCalledTimes(2);
+    expect(console.warn).toHaveBeenCalledWith(
+      "video.play() (muted autoplay fallback) failed:",
+      err2,
+    );
+  });
+
+  it('AA4: resolves "blocked" without calling play() when canPlay:false', async () => {
+    const { snapshotBox, renderHarness } = makeHarness(false);
+    renderHarness();
+
+    let result: string | undefined;
+    await act(async () => {
+      result = await snapshotBox.current!.controls.attemptAutoplay();
+    });
+
+    expect(result).toBe("blocked");
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+  });
+});
+
+// ===========================================================================
 // G5/G6 — seek
 // ===========================================================================
 
@@ -722,6 +806,7 @@ describe("usePlayerControls — null ref safety (NR)", () => {
     await act(async () => {
       capturedControls!.togglePlay();
       capturedControls!.play();
+      await capturedControls!.attemptAutoplay();
       capturedControls!.pause();
       capturedControls!.seek(10);
       capturedControls!.seekBy(5);

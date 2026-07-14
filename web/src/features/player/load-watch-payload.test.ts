@@ -5,12 +5,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // unit test in this repo does.
 vi.mock("server-only", () => ({}));
 
-const { findUniqueMock, findByUserAndCourseMock, getCourseOutlineMock } =
-  vi.hoisted(() => ({
-    findUniqueMock: vi.fn(),
-    findByUserAndCourseMock: vi.fn(),
-    getCourseOutlineMock: vi.fn(),
-  }));
+const {
+  findUniqueMock,
+  findByUserAndCourseMock,
+  getCourseOutlineMock,
+  isCoursePreviewerMock,
+} = vi.hoisted(() => ({
+  findUniqueMock: vi.fn(),
+  findByUserAndCourseMock: vi.fn(),
+  getCourseOutlineMock: vi.fn(),
+  isCoursePreviewerMock: vi.fn(),
+}));
 
 // Data-layer boundaries are mocked; the pure decision logic in between
 // (getActiveEnrollment, deriveWatchRender, the outline-core derivations) runs
@@ -27,6 +32,12 @@ vi.mock("@/features/course-site/get-course-outline", () => ({
   getCourseOutline: getCourseOutlineMock,
 }));
 
+// F3 — the store-bound preview-privilege resolver. Defaults to "not a previewer"
+// (the student path); previewer tests override the return value per-case.
+vi.mock("@/features/admin/resolve-previewer.server", () => ({
+  isCoursePreviewer: isCoursePreviewerMock,
+}));
+
 import { loadWatchPayload } from "./load-watch-payload";
 import type { CourseOutline } from "./outline-core";
 
@@ -41,7 +52,8 @@ function lessonRow(overrides: Record<string, unknown> = {}) {
     courseId: COURSE_ID,
     bunnyVideoId: "bunny-guid",
     bunnyStatus: "finished",
-    course: { title: "Testing 101", slug: "testing-101" },
+    published: true,
+    course: { title: "Testing 101", slug: "testing-101", published: true },
     chapters: [{ startSeconds: 0, title: "Start" }],
     ...overrides,
   };
@@ -104,6 +116,8 @@ function outlineFixture(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Default: the viewer is a plain student, not a previewer.
+  isCoursePreviewerMock.mockResolvedValue(false);
 });
 
 describe("loadWatchPayload", () => {
@@ -160,6 +174,77 @@ describe("loadWatchPayload", () => {
     });
   });
 
+  // F11 — publish/draft access gate. Checked AFTER the enrollment gate (a
+  // non-enrolled viewer must still see their existing "no_access" reason,
+  // never a publish-specific signal), and reuses the existing "not_found"
+  // kind (no leak, and no new WatchPayload kind for switch-lesson-core to
+  // handle).
+  it("returns not_found when the enrolled user requests an unpublished lesson", async () => {
+    findUniqueMock.mockResolvedValue(lessonRow({ published: false }));
+    findByUserAndCourseMock.mockResolvedValue(enrollmentRow());
+
+    const result = await loadWatchPayload(USER_ID, LESSON_ID);
+
+    expect(result).toEqual({ kind: "not_found" });
+    expect(getCourseOutlineMock).not.toHaveBeenCalled();
+  });
+
+  it("returns not_found when the enrolled user requests a lesson in a draft (unpublished) course", async () => {
+    findUniqueMock.mockResolvedValue(
+      lessonRow({ course: { title: "Testing 101", slug: "testing-101", published: false } }),
+    );
+    findByUserAndCourseMock.mockResolvedValue(enrollmentRow());
+
+    const result = await loadWatchPayload(USER_ID, LESSON_ID);
+
+    expect(result).toEqual({ kind: "not_found" });
+    expect(getCourseOutlineMock).not.toHaveBeenCalled();
+  });
+
+  // F3 — a course owner/admin previewing their own draft content bypasses the
+  // publish gate (isCoursePreviewer resolves true) and gets the unpublished
+  // lessons back in the outline (includeUnpublished = true).
+  it("returns ok for a previewer on an unpublished lesson and includes unpublished lessons in the outline", async () => {
+    findUniqueMock.mockResolvedValue(lessonRow({ published: false }));
+    findByUserAndCourseMock.mockResolvedValue(enrollmentRow());
+    getCourseOutlineMock.mockResolvedValue(outlineFixture());
+    isCoursePreviewerMock.mockResolvedValue(true);
+
+    const result = await loadWatchPayload(USER_ID, LESSON_ID);
+
+    expect(result.kind).toBe("ok");
+    expect(isCoursePreviewerMock).toHaveBeenCalledWith(USER_ID, COURSE_ID);
+    expect(getCourseOutlineMock).toHaveBeenCalledWith(COURSE_ID, USER_ID, true);
+  });
+
+  it("returns ok for a previewer on a draft course", async () => {
+    findUniqueMock.mockResolvedValue(
+      lessonRow({ course: { title: "Testing 101", slug: "testing-101", published: false } }),
+    );
+    findByUserAndCourseMock.mockResolvedValue(enrollmentRow());
+    getCourseOutlineMock.mockResolvedValue(outlineFixture());
+    isCoursePreviewerMock.mockResolvedValue(true);
+
+    const result = await loadWatchPayload(USER_ID, LESSON_ID);
+
+    expect(result.kind).toBe("ok");
+    expect(getCourseOutlineMock).toHaveBeenCalledWith(COURSE_ID, USER_ID, true);
+  });
+
+  it("returns the existing no_access reason (not a publish-specific signal) for a non-enrolled user on an unpublished lesson", async () => {
+    findUniqueMock.mockResolvedValue(lessonRow({ published: false }));
+    findByUserAndCourseMock.mockResolvedValue(null); // getActiveEnrollment -> "none"
+
+    const result = await loadWatchPayload(USER_ID, LESSON_ID);
+
+    expect(result).toEqual({
+      kind: "no_access",
+      reason: "none",
+      courseSlug: "testing-101",
+    });
+    expect(getCourseOutlineMock).not.toHaveBeenCalled();
+  });
+
   it("returns coming_soon when enrolled but no playable video yet", async () => {
     findUniqueMock.mockResolvedValue(
       lessonRow({ bunnyVideoId: null, bunnyStatus: null }),
@@ -210,7 +295,7 @@ describe("loadWatchPayload", () => {
       total: 2,
       continueLessonId: null,
     });
-    expect(getCourseOutlineMock).toHaveBeenCalledWith(COURSE_ID, USER_ID);
+    expect(getCourseOutlineMock).toHaveBeenCalledWith(COURSE_ID, USER_ID, false);
   });
 
   it("computes showRail=false and initialPositionSeconds=0 for a single-lesson outline never started", async () => {

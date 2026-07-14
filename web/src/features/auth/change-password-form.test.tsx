@@ -6,12 +6,24 @@
 // shows a success status, a client-side new/confirm mismatch blocks the call
 // and shows an alert, an API error shows the mapped alert, and submit is
 // disabled while any field is empty.
+//
+// D5 — a new===current guard blocks the submit client-side (a temp password
+// forced-changed to itself would defeat ST-1's whole point), and an optional
+// redirectTo prop sends the user on after a successful change (used by the
+// forced /must-change-password route instead of the inline "Password
+// changed" status).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("@/features/auth/client", () => ({
   changePassword: vi.fn(),
+}));
+
+const mockPush = vi.fn();
+const mockRefresh = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mockPush, refresh: mockRefresh }),
 }));
 
 import { changePassword } from "@/features/auth/client";
@@ -21,6 +33,8 @@ const mockChangePassword = vi.mocked(changePassword);
 
 beforeEach(() => {
   mockChangePassword.mockReset();
+  mockPush.mockReset();
+  mockRefresh.mockReset();
 });
 
 afterEach(() => {
@@ -89,6 +103,29 @@ describe("ChangePasswordForm", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     expect(screen.getByRole("alert")).toHaveTextContent(/invalid password/i);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("shows a guard alert and does not call changePassword when new === current", async () => {
+    render(<ChangePasswordForm />);
+
+    fillForm("SamePass1", "SamePass1", "SamePass1");
+    fireEvent.click(screen.getByRole("button", { name: /change password/i }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent(/different from your current password/i);
+    expect(mockChangePassword).not.toHaveBeenCalled();
+  });
+
+  it("redirects via router.push(redirectTo) after a successful change when redirectTo is set", async () => {
+    mockChangePassword.mockResolvedValue({ data: {}, error: null } as never);
+    render(<ChangePasswordForm redirectTo="/" />);
+
+    fillForm("OldPass1", "NewPass1", "NewPass1");
+    fireEvent.click(screen.getByRole("button", { name: /change password/i }));
+
+    await waitFor(() => expect(mockChangePassword).toHaveBeenCalled());
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/"));
+    expect(mockRefresh).toHaveBeenCalled();
   });
 
   it("disables submit while any field is empty", () => {

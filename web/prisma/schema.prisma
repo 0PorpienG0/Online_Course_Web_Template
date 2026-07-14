@@ -35,6 +35,7 @@ model User {
   banned        Boolean   @default(false)
   banReason     String?
   banExpires    DateTime?
+  mustChangePassword Boolean @default(false)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -126,6 +127,10 @@ model Course {
   accessType        AccessType @default(lifetime)
   durationDays      Int? // when accessType = duration
   watchTimeCapHours Int? // null = unlimited watch time
+  // Master privacy boundary. A draft course is hidden from students everywhere
+  // (dashboard, course-home, watch, mint) even if already enrolled. New courses
+  // are born draft; existing courses were backfilled to true by the migration.
+  published         Boolean    @default(false)
   createdAt         DateTime   @default(now())
   updatedAt         DateTime   @updatedAt
 
@@ -151,6 +156,10 @@ model ContentNode {
   bunnyUploadExpiresAt DateTime? // PR-3 (interrupted-upload recovery): TUS signature expiry (upload.expiration). Past-deadline + still "uploading" == provably-interrupted → floored to "errored". null = never minted / legacy.
   durationSeconds Int? // seconds; null -> duration unknown, never rendered as "0 min"
   isPreview       Boolean         @default(false)
+  // Per-lesson release control WITHIN a published course. An unpublished lesson is
+  // hidden entirely (outline, progress denominator, watch, mint). Lessons are born
+  // published; a draft course still hides its lessons regardless of this flag.
+  published       Boolean         @default(true)
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 

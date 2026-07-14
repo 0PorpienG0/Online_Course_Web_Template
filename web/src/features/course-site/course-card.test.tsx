@@ -71,6 +71,41 @@ describe("CourseCard", () => {
     expect(screen.queryByText(/no lessons yet/i)).not.toBeInTheDocument();
   });
 
+  it("renders an Expired badge and hides the progress bar for an expired course", () => {
+    const course: CourseCardData = {
+      ...baseCourse,
+      progress: { completedCount: 3, total: 8 },
+      isExpired: true,
+    };
+    render(<CourseCard course={course} />);
+
+    expect(screen.getByText("Expired")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.queryByText("3 / 8 lessons")).not.toBeInTheDocument();
+  });
+
+  it("keeps an expired card as a full link to the course detail page", () => {
+    const course: CourseCardData = { ...baseCourse, isExpired: true };
+    render(<CourseCard course={course} />);
+
+    expect(screen.getByRole("link")).toHaveAttribute(
+      "href",
+      "/courses/test-course",
+    );
+  });
+
+  it("does not show an Expired badge or dimming for a non-expired course", () => {
+    const course: CourseCardData = {
+      ...baseCourse,
+      progress: { completedCount: 3, total: 8 },
+      isExpired: false,
+    };
+    render(<CourseCard course={course} />);
+
+    expect(screen.queryByText("Expired")).not.toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+  });
+
   it("never renders a price tag, even with progress and other fields set", () => {
     const course: CourseCardData = {
       slug: "priced-course",

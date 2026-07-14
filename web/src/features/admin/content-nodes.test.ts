@@ -19,6 +19,8 @@ const {
   deleteNode,
   reorderSwap,
   listDescendantVideoGuids,
+  setNodePublished,
+  setCoursePublished,
   deleteVideoMock,
 } = vi.hoisted(() => ({
   sessionGuardMock: vi.fn(),
@@ -31,6 +33,8 @@ const {
   deleteNode: vi.fn(),
   reorderSwap: vi.fn(),
   listDescendantVideoGuids: vi.fn(),
+  setNodePublished: vi.fn(),
+  setCoursePublished: vi.fn(),
   deleteVideoMock: vi.fn(),
 }));
 
@@ -40,7 +44,7 @@ vi.mock("@/features/auth/session-guard.server", () => ({
 
 vi.mock("./stores", () => ({
   roleStore: { getUserRole },
-  courseStore: { isCourseTaughtBy },
+  courseStore: { isCourseTaughtBy, setCoursePublished },
   nodeStore: {
     findNode,
     listSiblings,
@@ -49,6 +53,7 @@ vi.mock("./stores", () => ({
     deleteNode,
     reorderSwap,
     listDescendantVideoGuids,
+    setNodePublished,
   },
 }));
 
@@ -62,6 +67,8 @@ import {
   renameNodeAction,
   deleteNodeAction,
   reorderNodeAction,
+  setLessonPublishedAction,
+  setCoursePublishedAction,
 } from "./content-nodes";
 
 const storeMocks = [
@@ -74,6 +81,8 @@ const storeMocks = [
   deleteNode,
   reorderSwap,
   listDescendantVideoGuids,
+  setNodePublished,
+  setCoursePublished,
 ];
 
 function expectNoStoreCalls() {
@@ -123,6 +132,75 @@ describe("content-node actions — unauthorized branch", () => {
 
     expect(result).toEqual({ ok: false, reason: "unauthorized" });
     expectNoStoreCalls();
+  });
+
+  it("setLessonPublishedAction returns unauthorized and touches no store", async () => {
+    const result = await setLessonPublishedAction({ lessonId: "n1", published: false });
+
+    expect(result).toEqual({ ok: false, reason: "unauthorized" });
+    expectNoStoreCalls();
+  });
+
+  it("setCoursePublishedAction returns unauthorized and touches no store", async () => {
+    const result = await setCoursePublishedAction({ courseId: "c1", published: true });
+
+    expect(result).toEqual({ ok: false, reason: "unauthorized" });
+    expectNoStoreCalls();
+  });
+});
+
+// F11 — publish/draft toggle server actions. sessionGuard's unauthorized
+// short-circuit is proven above; these cover the authorized path (happy path
+// + the ownership SECURITY guard), mirroring renameNodeAction's coverage.
+describe("setLessonPublishedAction", () => {
+  it("owner happy path: calls setNodePublished with the given lessonId/published", async () => {
+    sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "u1" } });
+    getUserRole.mockResolvedValue("teacher");
+    findNode.mockResolvedValue({ id: "n1", courseId: "c1", parentId: "s1", type: "lesson" });
+    isCourseTaughtBy.mockResolvedValue(true);
+    setNodePublished.mockResolvedValue(undefined);
+
+    const result = await setLessonPublishedAction({ lessonId: "n1", published: false });
+
+    expect(result).toEqual({ ok: true });
+    expect(setNodePublished).toHaveBeenCalledWith("n1", false);
+  });
+
+  it("SECURITY: non-owner teacher is rejected and setNodePublished is never called", async () => {
+    sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "u1" } });
+    getUserRole.mockResolvedValue("teacher");
+    findNode.mockResolvedValue({ id: "n1", courseId: "c1", parentId: "s1", type: "lesson" });
+    isCourseTaughtBy.mockResolvedValue(false);
+
+    const result = await setLessonPublishedAction({ lessonId: "n1", published: false });
+
+    expect(result).toEqual({ ok: false, reason: "not_owner" });
+    expect(setNodePublished).not.toHaveBeenCalled();
+  });
+});
+
+describe("setCoursePublishedAction", () => {
+  it("owner happy path: calls setCoursePublished with the given courseId/published", async () => {
+    sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "u1" } });
+    getUserRole.mockResolvedValue("teacher");
+    isCourseTaughtBy.mockResolvedValue(true);
+    setCoursePublished.mockResolvedValue(undefined);
+
+    const result = await setCoursePublishedAction({ courseId: "c1", published: true });
+
+    expect(result).toEqual({ ok: true });
+    expect(setCoursePublished).toHaveBeenCalledWith("c1", true);
+  });
+
+  it("SECURITY: non-owner teacher is rejected and setCoursePublished is never called", async () => {
+    sessionGuardMock.mockResolvedValue({ ok: true, user: { id: "u1" } });
+    getUserRole.mockResolvedValue("teacher");
+    isCourseTaughtBy.mockResolvedValue(false);
+
+    const result = await setCoursePublishedAction({ courseId: "c1", published: true });
+
+    expect(result).toEqual({ ok: false, reason: "not_owner" });
+    expect(setCoursePublished).not.toHaveBeenCalled();
   });
 });
 

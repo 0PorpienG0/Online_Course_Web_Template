@@ -6,6 +6,10 @@
 // revoke action with { courseId, studentUserId } and removes the row / shows a
 // confirmation on success, shows the mapped copy on refusal, and shows a
 // "No courses to revoke." message for a user with zero enrollments.
+//
+// ST-4 (D2 + D7): also pins the "Reset password" section that hangs off the
+// selected-student block — resetStudentPasswordAction is mocked alongside the
+// existing three.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
@@ -19,15 +23,20 @@ vi.mock("@/features/admin/list-enrollments", () => ({
 vi.mock("@/features/admin/revoke", () => ({
   revokeEnrollmentAction: vi.fn(),
 }));
+vi.mock("@/features/admin/reset-password", () => ({
+  resetStudentPasswordAction: vi.fn(),
+}));
 
 import { searchStudentsAction } from "@/features/admin/search-students";
 import { listEnrollmentsForUserAction } from "@/features/admin/list-enrollments";
 import { revokeEnrollmentAction } from "@/features/admin/revoke";
+import { resetStudentPasswordAction } from "@/features/admin/reset-password";
 import { RevokeForm } from "./revoke-form";
 
 const mockSearch = vi.mocked(searchStudentsAction);
 const mockListEnrollments = vi.mocked(listEnrollmentsForUserAction);
 const mockRevoke = vi.mocked(revokeEnrollmentAction);
+const mockResetPassword = vi.mocked(resetStudentPasswordAction);
 
 const ALICE = { id: "u1", name: "Alice", email: "alice@example.com" };
 
@@ -35,6 +44,7 @@ beforeEach(() => {
   mockSearch.mockReset();
   mockListEnrollments.mockReset();
   mockRevoke.mockReset();
+  mockResetPassword.mockReset();
 });
 
 afterEach(() => {
@@ -143,5 +153,33 @@ describe("RevokeForm", () => {
     const wrapper = nameEl.closest(".min-w-0");
     expect(wrapper).not.toBeNull();
     expect(wrapper?.contains(emailEl)).toBe(true);
+  });
+
+  it("resets the selected student's password and shows the new temp password", async () => {
+    mockListEnrollments.mockResolvedValue([]);
+    mockResetPassword.mockResolvedValue({ ok: true, tempPassword: "Temp-Pass-9999" });
+    render(<RevokeForm />);
+    await searchAndSelectAlice();
+
+    fireEvent.click(screen.getByRole("button", { name: /reset password/i }));
+
+    await waitFor(() =>
+      expect(mockResetPassword).toHaveBeenCalledWith({ targetUserId: "u1" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByText("Temp-Pass-9999")).toBeInTheDocument(),
+    );
+  });
+
+  it("shows the 'Admin only.' copy when a reset-password refusal is admin_only", async () => {
+    mockListEnrollments.mockResolvedValue([]);
+    mockResetPassword.mockResolvedValue({ ok: false, reason: "admin_only" });
+    render(<RevokeForm />);
+    await searchAndSelectAlice();
+
+    fireEvent.click(screen.getByRole("button", { name: /reset password/i }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent(/admin only/i);
   });
 });

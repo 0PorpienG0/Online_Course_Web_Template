@@ -25,6 +25,8 @@ import {
   renameNode,
   deleteNode,
   reorderNode,
+  setLessonPublished,
+  setCoursePublished,
   type CreateNodeResult,
   type NodeMutationResult,
 } from "./content-node-core";
@@ -123,5 +125,40 @@ export async function reorderNodeAction(input: {
     actorUserId: guard.user.id,
     nodeId: input.nodeId,
     direction: input.direction,
+  });
+}
+
+// F11 — publish/draft toggle server actions. Mirror renameNodeAction's shape
+// exactly: sessionGuard() first, actorUserId always from the session.
+
+export async function setLessonPublishedAction(input: {
+  lessonId: string;
+  published: boolean;
+}): Promise<NodeMutationResult> {
+  const guard = await sessionGuard();
+  if (!guard.ok) {
+    return { ok: false, reason: "unauthorized" };
+  }
+
+  return setLessonPublished(stores, {
+    actorUserId: guard.user.id,
+    lessonId: input.lessonId,
+    published: input.published,
+  });
+}
+
+export async function setCoursePublishedAction(input: {
+  courseId: string;
+  published: boolean;
+}): Promise<NodeMutationResult> {
+  const guard = await sessionGuard();
+  if (!guard.ok) {
+    return { ok: false, reason: "unauthorized" };
+  }
+
+  return setCoursePublished(stores, {
+    actorUserId: guard.user.id,
+    courseId: input.courseId,
+    published: input.published,
   });
 }

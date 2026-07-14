@@ -1,6 +1,7 @@
 import { test, expect, type Page, type BrowserContext } from "@playwright/test";
 
-import { resetUser, setRole } from "./db";
+import { resetUser, setRole, seedAuthUser } from "./db";
+import { signIn } from "./auth";
 
 // admin-hub E2E. Proves the role-aware /admin hub (adminSurfacesForRole) end
 // to end against a real DB, and locks in the teacher-can-register capability
@@ -50,13 +51,8 @@ test.afterAll(async () => {
 });
 
 test("teacher hub is role-filtered: Enroll/Register/Revoke, no Leases", async () => {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(TEACHER_NAME);
-  await page.getByPlaceholder("Email").fill(TEACHER_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(TEACHER_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(TEACHER_EMAIL, TEACHER_NAME, TEACHER_PASSWORD);
+  await signIn(page, TEACHER_EMAIL, TEACHER_PASSWORD);
 
   setRole(TEACHER_EMAIL, "teacher");
 
@@ -100,13 +96,8 @@ test("teacher can complete a registration via the hub", async () => {
 
 test("admin hub shows all four surfaces", async () => {
   await page.context().clearCookies();
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(ADMIN_NAME);
-  await page.getByPlaceholder("Email").fill(ADMIN_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(ADMIN_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(ADMIN_EMAIL, ADMIN_NAME, ADMIN_PASSWORD);
+  await signIn(page, ADMIN_EMAIL, ADMIN_PASSWORD);
 
   setRole(ADMIN_EMAIL, "admin");
 

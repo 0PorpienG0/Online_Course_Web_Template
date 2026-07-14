@@ -42,3 +42,10 @@ export const TOKEN_TTL_SECONDS = 300;
  * every beat for byte-identical sheets).
  */
 export const THUMB_TOKEN_TTL_SECONDS = 21600;
+
+/**
+ * Below this many seconds of remaining watch budget, the player surfaces a
+ * quiet warning chip. Single threshold, no escalation. Inclusive: the chip
+ * shows at exactly this value.
+ */
+export const WATCH_WARNING_THRESHOLD_SECONDS = 600;

@@ -9,7 +9,9 @@ import type { EnrolledCourse } from "./enrolled-course";
 // looping getCourseOutline per course).
 export async function getMyCourses(userId: string): Promise<EnrolledCourse[]> {
   const rows = await prisma.course.findMany({
-    where: { enrollments: { some: { userId } } },
+    // F11 — a draft course (published=false) is hidden from students
+    // entirely, even for already-enrolled ones, so it drops off this grid.
+    where: { enrollments: { some: { userId } }, published: true },
     select: {
       id: true,
       slug: true,
@@ -28,6 +30,7 @@ export async function getMyCourses(userId: string): Promise<EnrolledCourse[]> {
           isPreview: true,
           bunnyVideoId: true, // T6 — feeds OutlineLesson.hasVideo
           bunnyStatus: true, // PR-3A — feeds OutlineLesson.hasVideo (finished gate)
+          published: true, // F11 — lets mapRowsToOutline drop unpublished lessons
           lessonProgress: {
             // A lesson belongs to exactly one course, and an enrollment is
             // unique per (userId, courseId), so filtering by the enrollment's
@@ -46,7 +49,9 @@ export async function getMyCourses(userId: string): Promise<EnrolledCourse[]> {
       // Unique per (userId, courseId) -> 0 or 1 row; the `where` scopes it to
       // this user's own enrollment (there's exactly one, since the outer
       // query already filters to courses this user is enrolled in).
-      enrollments: { where: { userId }, select: { createdAt: true } },
+      // F1 — expiresAt threads through so the card can render an expired
+      // enrollment as a greyed, non-actionable card instead of a live one.
+      enrollments: { where: { userId }, select: { createdAt: true, expiresAt: true } },
     },
   });
 
@@ -56,5 +61,6 @@ export async function getMyCourses(userId: string): Promise<EnrolledCourse[]> {
     // The outer `where` guarantees an enrollment row exists; fall back to
     // epoch only to keep this total in the (unreachable) absent case.
     enrolledAt: row.enrollments[0]?.createdAt ?? new Date(0),
+    expiresAt: row.enrollments[0]?.expiresAt ?? null,
   }));
 }

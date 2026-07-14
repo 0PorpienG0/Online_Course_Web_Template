@@ -18,6 +18,7 @@
 
 import type { TokenRef } from "@/features/video-protect/token-ref";
 import type { ProtectionStatus } from "@/features/video-protect/controller";
+import type { BootstrapFailReason } from "./watch-session";
 
 // ---------------------------------------------------------------------------
 // Mint
@@ -44,10 +45,18 @@ export interface MintOk {
  * PlayerCore just renders `message` in its terminal overlay. (HLS-layer
  * failures — unsupported browser, fatal network/media — are owned by
  * PlayerCore itself, not the session.)
+ *
+ * F12: the failure variant ALSO optionally carries the underlying
+ * `BootstrapFailReason` alongside `message`, so the terminal overlay can pick
+ * an exit action (e.g. loggedout → re-auth, everything else → back to the
+ * course) instead of dead-ending on the message alone. The watch session maps
+ * every failure to a reason; the authoring session only ever supplies
+ * `"loggedout"` (its other failure reasons have no watch-side equivalent) or
+ * omits it entirely, which the view treats as "back to course".
  */
 export type MintResult =
   | { ok: true; value: MintOk }
-  | { ok: false; message: string };
+  | { ok: false; message: string; reason?: BootstrapFailReason };
 
 // ---------------------------------------------------------------------------
 // Status
@@ -84,6 +93,11 @@ export interface SessionAttachContext {
    * (e.g. authoring's re-mint retries exhausted). Renders the terminal overlay.
    */
   setFailMessage: (message: string) => void;
+  /**
+   * Server-authoritative remaining watch-budget seconds from the last beat;
+   * null = uncapped.
+   */
+  setRemaining?: (seconds: number | null) => void;
 }
 
 /**

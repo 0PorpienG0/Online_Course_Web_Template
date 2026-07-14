@@ -19,6 +19,7 @@ import "server-only";
 import { prisma } from "@/shared/db/client";
 import { getActiveEnrollment } from "@/shared/auth/enrollment-guard";
 import { enrollmentStore } from "@/features/video-protect/stores";
+import { isCoursePreviewer } from "@/features/admin/resolve-previewer.server";
 import { deriveWatchRender } from "@/features/course-site/watch-render-core";
 import { getCourseOutline } from "@/features/course-site/get-course-outline";
 import {
@@ -97,7 +98,8 @@ export async function loadWatchPayload(
       courseId: true,
       bunnyVideoId: true, // T6 — null = title-only lesson, no video recorded yet
       bunnyStatus: true, // PR-3A — playability gates on === 'finished'
-      course: { select: { title: true, slug: true } },
+      published: true, // F11 — per-lesson release control
+      course: { select: { title: true, slug: true, published: true } }, // F11 — course-level draft boundary
       chapters: {
         orderBy: { startSeconds: "asc" },
         select: { startSeconds: true, title: true },
@@ -116,6 +118,28 @@ export async function loadWatchPayload(
       reason: access.reason,
       courseSlug: lesson.course.slug,
     };
+  }
+
+  // F11 — publish/draft access gate. Checked AFTER the enrollment gate (a
+  // non-enrolled viewer must still get the "no_access" reason above, never a
+  // publish-specific signal — see course-outline-map.ts / dashboard for the
+  // rest of the F11 boundary). A draft course hides ALL its lessons
+  // regardless of the lesson's own flag; an unpublished lesson is hidden
+  // within an otherwise-published course. Both degrade to "not_found" —
+  // reusing the existing kind rather than inventing a new one, so
+  // switch-lesson-core.ts needs no change.
+  // F3 — a course owner/admin may PREVIEW their own draft content through the
+  // normal student pipeline. Resolved lazily (only when the content is draft)
+  // so published content pays no extra query. When previewing draft content we
+  // also surface the course's unpublished lessons in the outline sidebar so the
+  // owner can navigate them.
+  let includeUnpublished = false;
+  if (!lesson.course.published || !lesson.published) {
+    const previewer = await isCoursePreviewer(userId, lesson.courseId);
+    if (!previewer) {
+      return { kind: "not_found" };
+    }
+    includeUnpublished = true;
   }
 
   // T6 — enrolled but the lesson has no recorded, playable video yet (PR-3
@@ -138,7 +162,7 @@ export async function loadWatchPayload(
   // Resume point + "up next" come from LessonProgress (D5) via the shared
   // getCourseOutline loader (D8) — the same outline shape feeds the course
   // detail page's sidebar, so reusing it here keeps both call sites DRY.
-  const outline = await getCourseOutline(lesson.courseId, userId);
+  const outline = await getCourseOutline(lesson.courseId, userId, includeUnpublished);
 
   // lesson.courseId is a required, cascading FK (ContentNode.course), so the
   // course this lesson belongs to is guaranteed to exist — getCourseOutline

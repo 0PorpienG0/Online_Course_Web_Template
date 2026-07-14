@@ -39,6 +39,9 @@ const guardOk: ResolveSavePositionInput["guard"] = {
     // `banned` — not read by this pure core, but required to satisfy
     // SessionGuardResult's type post-plugin.
     banned: false,
+    // mustChangePassword additionalField (ST-1, D3) — not read by this pure
+    // core, but the inferred session user type now requires it.
+    mustChangePassword: false,
     createdAt: new Date("2026-01-01T00:00:00.000Z"),
     updatedAt: new Date("2026-01-01T00:00:00.000Z"),
   },

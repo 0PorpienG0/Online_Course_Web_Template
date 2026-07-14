@@ -32,6 +32,9 @@
 //         not the stale initial value.
 //   WS7 — coming_soon response does NOT roll back; renders the coming-soon
 //         card for the newly selected lesson.
+//   WS8 — Fix 2: the very first render passes autoPlay: true to CoursePlayer
+//         (the initial /watch load now attempts autoplay); popstate restore
+//         still passes autoPlay: false (re-asserted alongside WS4).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, act, fireEvent } from "@testing-library/react";
@@ -358,6 +361,33 @@ describe("WatchShell — popstate (WS4)", () => {
 });
 
 // ===========================================================================
+// WS8 — Fix 2: first-load autoplay; popstate restore stays paused
+// ===========================================================================
+
+describe("WatchShell — first-load autoplay (WS8, Fix 2)", () => {
+  it("passes autoPlay: true to CoursePlayer on the very first render", () => {
+    render(<WatchShell {...baseProps()} />);
+
+    expect(screen.getByTestId("stub-autoplay").textContent).toBe("true");
+  });
+
+  it("a popstate restore still passes autoPlay: false, overriding the first-load true", async () => {
+    render(<WatchShell {...baseProps({ initialLessonId: "lesson-b" })} />);
+
+    // First render — autoplay should have been true before any user action.
+    expect(screen.getByTestId("stub-autoplay").textContent).toBe("true");
+
+    await act(async () => {
+      window.dispatchEvent(
+        new PopStateEvent("popstate", { state: { lessonId: "lesson-a" } }),
+      );
+    });
+
+    expect(screen.getByTestId("stub-autoplay").textContent).toBe("false");
+  });
+});
+
+// ===========================================================================
 // WS5 — Continue skips coming-soon lessons
 // ===========================================================================
 
@@ -441,5 +471,121 @@ describe("WatchShell — coming_soon does not roll back (WS7)", () => {
 
     expect(screen.getByTestId("watch-shell-coming-soon")).toBeInTheDocument();
     expect(screen.queryByTestId("course-player-stub")).toBeNull();
+  });
+});
+
+// ===========================================================================
+// F15 — failed switch surfaces a visible alert (silent-failure fix)
+// ===========================================================================
+
+describe("WatchShell — failed switch alert (F15)", () => {
+  it("shows a role=alert banner naming the lesson we stayed on after a no_access failure", async () => {
+    render(<WatchShell {...baseProps()} />);
+
+    const lessonBRow = screen.getByText("Lesson B").closest("a")!;
+    await act(async () => {
+      fireEvent.click(lessonBRow);
+    });
+
+    await resolveSwitch(0, { ok: false, reason: "no_access" });
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toMatch(/couldn't load that lesson/i);
+    expect(alert.textContent).toMatch(/Lesson A/);
+  });
+
+  it("shows the banner after an error failure", async () => {
+    render(<WatchShell {...baseProps()} />);
+
+    const lessonBRow = screen.getByText("Lesson B").closest("a")!;
+    await act(async () => {
+      fireEvent.click(lessonBRow);
+    });
+
+    await resolveSwitch(0, { ok: false, reason: "error" });
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toMatch(/couldn't load that lesson/i);
+  });
+
+  it("shows the banner after a not_found failure", async () => {
+    render(<WatchShell {...baseProps()} />);
+
+    const lessonBRow = screen.getByText("Lesson B").closest("a")!;
+    await act(async () => {
+      fireEvent.click(lessonBRow);
+    });
+
+    await resolveSwitch(0, { ok: false, reason: "not_found" });
+
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toMatch(/couldn't load that lesson/i);
+  });
+
+  it("shows no banner on a successful select, and clears a previously-shown one", async () => {
+    render(<WatchShell {...baseProps()} />);
+
+    const lessonBRow = screen.getByText("Lesson B").closest("a")!;
+    await act(async () => {
+      fireEvent.click(lessonBRow);
+    });
+    await resolveSwitch(0, { ok: false, reason: "no_access" });
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+
+    // Select lesson-b again; this time it succeeds — the stale banner from
+    // the previous failed attempt must clear.
+    const lessonBRowAgain = screen.getByText("Lesson B").closest("a")!;
+    await act(async () => {
+      fireEvent.click(lessonBRowAgain);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await resolveSwitch(1, okResult());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("auto-clears the banner after 6 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      render(<WatchShell {...baseProps()} />);
+
+      const lessonBRow = screen.getByText("Lesson B").closest("a")!;
+      await act(async () => {
+        fireEvent.click(lessonBRow);
+      });
+      await act(async () => {
+        switchState.deferreds[0].deferred.resolve({ ok: false, reason: "no_access" });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+
+      await act(async () => {
+        vi.advanceTimersByTime(6000);
+      });
+
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("dismiss button removes the banner", async () => {
+    render(<WatchShell {...baseProps()} />);
+
+    const lessonBRow = screen.getByText("Lesson B").closest("a")!;
+    await act(async () => {
+      fireEvent.click(lessonBRow);
+    });
+    await resolveSwitch(0, { ok: false, reason: "no_access" });
+
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /dismiss/i }));
+    });
+
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

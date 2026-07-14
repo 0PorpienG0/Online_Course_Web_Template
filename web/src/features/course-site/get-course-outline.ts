@@ -8,6 +8,9 @@ import type { CourseOutline } from "@/features/player/outline-core";
 export async function getCourseOutline(
   courseId: string,
   userId: string,
+  // F3 — when a course owner/admin previews their own draft content, include the
+  // course's unpublished lessons in the outline so they can navigate them.
+  includeUnpublished = false,
 ): Promise<CourseOutline | null> {
   const course = await prisma.course.findUnique({
     where: { id: courseId },
@@ -28,6 +31,7 @@ export async function getCourseOutline(
           isPreview: true,
           bunnyVideoId: true, // T6 — feeds OutlineLesson.hasVideo
           bunnyStatus: true, // PR-3A — feeds OutlineLesson.hasVideo (finished gate)
+          published: true, // F11 — lets mapRowsToOutline drop unpublished lessons
           lessonProgress: {
             where: { enrollment: { is: { userId, courseId } } },
             select: {
@@ -45,5 +49,5 @@ export async function getCourseOutline(
     return null;
   }
 
-  return mapRowsToOutline(course);
+  return mapRowsToOutline(course, includeUnpublished);
 }

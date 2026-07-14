@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { cn } from "@/shared/utils/cn";
 import { courseImageStyle } from "./course-visuals";
 
 // A single card for an ENROLLED course. Used on both the dashboard grid and
@@ -14,16 +15,24 @@ import { courseImageStyle } from "./course-visuals";
 //   - Present with total === 0: renders a subtle "No lessons yet" note
 //     instead of a bar, avoiding a divide-by-zero fill.
 //   - Absent: renders no progress UI at all.
+//
+// Fix 1 — `isExpired` renders a dimmed, non-actionable variant: the whole
+// card is muted, an "Expired" badge replaces the progress affordance, and no
+// progress bar/label is shown even if `progress` were somehow also present.
+// The card stays a full `<Link>` to the course detail page, which renders
+// the 200 renew flow for expired enrollments — this is deliberately still
+// clickable, not disabled.
 export interface CourseCardData {
   slug: string;
   title: string;
   description: string | null;
   thumbnailUrl: string | null;
   progress?: { completedCount: number; total: number };
+  isExpired?: boolean;
 }
 
 export function CourseCard({ course }: { course: CourseCardData }) {
-  const { progress } = course;
+  const { progress, isExpired } = course;
   const pct =
     progress && progress.total > 0
       ? Math.round((progress.completedCount / progress.total) * 100)
@@ -32,7 +41,10 @@ export function CourseCard({ course }: { course: CourseCardData }) {
   return (
     <Link
       href={`/courses/${course.slug}`}
-      className="group flex flex-col overflow-hidden rounded-xl border border-border bg-background shadow-sm transition-shadow hover:shadow-md"
+      className={cn(
+        "group flex flex-col overflow-hidden rounded-xl border border-border bg-background shadow-sm transition-shadow hover:shadow-md",
+        isExpired && "opacity-60 grayscale hover:shadow-sm",
+      )}
     >
       <div
         className="relative flex aspect-video items-center justify-center"
@@ -56,7 +68,12 @@ export function CourseCard({ course }: { course: CourseCardData }) {
             {course.description}
           </p>
         )}
-        {progress &&
+        {isExpired ? (
+          <span className="mt-1 inline-flex w-fit items-center rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+            Expired
+          </span>
+        ) : (
+          progress &&
           (progress.total > 0 ? (
             <div className="mt-1 space-y-1">
               <div
@@ -77,7 +94,8 @@ export function CourseCard({ course }: { course: CourseCardData }) {
             </div>
           ) : (
             <p className="mt-1 text-xs text-muted-foreground">No lessons yet</p>
-          ))}
+          ))
+        )}
       </div>
     </Link>
   );

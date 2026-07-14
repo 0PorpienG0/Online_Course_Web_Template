@@ -1,9 +1,14 @@
+import { listEnrollableCoursesAction } from "@/features/admin/enrollable-courses";
 import { RegisterForm } from "@/features/admin/ui/register-form";
 
 // T5 — admin register surface. The /admin layout already bounces non-staff;
 // the per-mutation gate inside registerStudentAction (T4) is the real
-// boundary (admin-only). No data to load — just render the form.
-export default function AdminRegisterPage() {
+// boundary (admin-only). ST-4/D1 — also loads the actor-scoped enrollable
+// course list (mirrors admin/enroll/page.tsx) so RegisterForm can offer an
+// inline "enroll into a course" step right after account creation.
+export default async function AdminRegisterPage() {
+  const courses = await listEnrollableCoursesAction();
+
   return (
     <section className="mx-auto w-full max-w-2xl px-4 py-12 sm:px-6">
       <div className="mb-8 space-y-1">
@@ -14,7 +19,7 @@ export default function AdminRegisterPage() {
           Create a new student account and share the temporary password.
         </p>
       </div>
-      <RegisterForm />
+      <RegisterForm courses={courses} />
     </section>
   );
 }

@@ -3,11 +3,13 @@ import { test, expect } from "@playwright/test";
 import {
   enroll,
   resetUser,
+  seedAuthUser,
   seedUnrecordedCourse,
   UNRECORDED_COURSE_ID,
   UNRECORDED_COURSE_SLUG,
   UNRECORDED_LESSON_ID,
 } from "./db";
+import { signIn } from "./auth";
 
 // PR2/T6 — a title-only lesson (bunnyVideoId still null; PR-3 hasn't
 // recorded a video for it yet) must render a "coming soon" watch page, not
@@ -34,13 +36,8 @@ test.afterAll(async () => {
 test("enrolled student opens a lesson with no recorded video: sees 'coming soon', no player, no crash", async ({
   page,
 }) => {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(NAME);
-  await page.getByPlaceholder("Email").fill(EMAIL);
-  await page.getByPlaceholder(/Password/).fill(PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(EMAIL, NAME, PASSWORD);
+  await signIn(page, EMAIL, PASSWORD);
 
   await enroll(EMAIL, UNRECORDED_COURSE_ID);
 

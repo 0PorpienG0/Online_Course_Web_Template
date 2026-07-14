@@ -7,6 +7,7 @@
 
 import "server-only";
 
+import { headers } from "next/headers";
 import { prisma } from "@/shared/db/client";
 import { auth } from "@/features/auth/auth";
 import type {
@@ -25,8 +26,11 @@ import type {
   CoursePolicy,
   UserProvisionStore,
   CreateStudentResult,
+  PasswordResetStore,
   EnrollmentListStore,
   EnrolledCourseRow,
+  CourseRosterListStore,
+  CourseStudentRow,
   ContentNodeStore,
   NodeRow,
   SiblingRow,
@@ -40,6 +44,8 @@ import type {
   CreateChapterData,
   LessonLookupStore,
   LessonForChapterRow,
+  NodePublishStore,
+  CoursePublishStore,
 } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -87,7 +93,7 @@ export const courseStore = {
   listOwnedBy(teacherId: string) {
     return prisma.course.findMany({
       where: { teacherId },
-      select: { id: true, title: true },
+      select: { id: true, title: true, published: true },
       orderBy: { title: "asc" },
     });
   },
@@ -130,6 +136,7 @@ export const courseStore = {
         accessType: true,
         durationDays: true,
         watchTimeCapHours: true,
+        published: true,
       },
     });
     return row as CourseRow | null;
@@ -163,7 +170,19 @@ export const courseStore = {
   async countEnrollments(id: string): Promise<number> {
     return prisma.enrollment.count({ where: { courseId: id } });
   },
-} satisfies CourseStore & CourseWriteStore;
+
+  // -------------------------------------------------------------------------
+  // F11 — CoursePublishStore: publish/draft toggle. Kept structurally on the
+  // same `courseStore` object (same reasoning as CourseWriteStore above).
+  // -------------------------------------------------------------------------
+
+  async setCoursePublished(id: string, published: boolean): Promise<void> {
+    await prisma.course.update({
+      where: { id },
+      data: { published },
+    });
+  },
+} satisfies CourseStore & CourseWriteStore & CoursePublishStore;
 
 // ---------------------------------------------------------------------------
 // Prisma-backed EnrollmentWriteStore — insert (enroll) + deleteMany (revoke).
@@ -314,7 +333,50 @@ export const enrollmentListStore = {
       expiresAt: r.expiresAt,
     }));
   },
-} satisfies EnrollmentListStore;
+
+  // -------------------------------------------------------------------------
+  // F3 — CourseRosterListStore: every enrollment in a course, joined to the
+  // enrolled user's name/email. No teacher-exclusion here — that filter is
+  // pure decision logic and lives in course-roster-core.ts, kept testable
+  // in memory instead of baked into the query. Implemented on the same
+  // `enrollmentListStore` object (structurally satisfies both
+  // EnrollmentListStore and CourseRosterListStore) since it is the same
+  // underlying `prisma.enrollment` table, mirroring the join+reshape pattern
+  // used by leaseListStore.list above.
+  // -------------------------------------------------------------------------
+
+  async listStudentsInCourse(courseId: string): Promise<CourseStudentRow[]> {
+    const rows = await prisma.enrollment.findMany({
+      where: { courseId },
+      select: {
+        userId: true,
+        createdAt: true,
+        expiresAt: true,
+        watchSecondsUsed: true,
+        watchCapSeconds: true,
+        user: { select: { name: true, email: true } },
+      },
+    });
+    return rows.map(
+      (r: {
+        userId: string;
+        createdAt: Date;
+        expiresAt: Date | null;
+        watchSecondsUsed: number;
+        watchCapSeconds: number | null;
+        user: { name: string; email: string };
+      }) => ({
+        userId: r.userId,
+        name: r.user.name,
+        email: r.user.email,
+        enrolledAt: r.createdAt,
+        expiresAt: r.expiresAt,
+        watchSecondsUsed: r.watchSecondsUsed,
+        watchCapSeconds: r.watchCapSeconds,
+      }),
+    );
+  },
+} satisfies EnrollmentListStore & CourseRosterListStore;
 
 // ---------------------------------------------------------------------------
 // T5 — Prisma-backed ContentNodeStore: admin course-tree authoring (sections
@@ -465,7 +527,20 @@ export const nodeStore = {
       .map((r: { bunnyVideoId: string | null }) => r.bunnyVideoId)
       .filter((g: string | null): g is string => g !== null);
   },
-} satisfies ContentNodeStore & LessonVideoStore & VideoCleanupStore;
+
+  // -------------------------------------------------------------------------
+  // F11 — NodePublishStore: publish/draft toggle for a lesson (or, generically,
+  // any ContentNode). Kept structurally on the same `nodeStore` object (same
+  // reasoning as LessonVideoStore above).
+  // -------------------------------------------------------------------------
+
+  async setNodePublished(nodeId: string, published: boolean): Promise<void> {
+    await prisma.contentNode.update({
+      where: { id: nodeId },
+      data: { published },
+    });
+  },
+} satisfies ContentNodeStore & LessonVideoStore & VideoCleanupStore & NodePublishStore;
 
 export const userProvisionStore = {
   async createStudent({ email, name, password }): Promise<CreateStudentResult> {
@@ -484,6 +559,19 @@ export const userProvisionStore = {
           role: "student" as "admin" | "user",
         },
       });
+
+      // D6: arm the force-change flag on every admin-direct registration.
+      // Best-effort — a failed arm must not fail account creation (the
+      // account already exists at this point).
+      try {
+        await prisma.user.update({
+          where: { id: res.user.id },
+          data: { mustChangePassword: true },
+        });
+      } catch (err) {
+        console.warn("createStudent: failed to arm mustChangePassword", err);
+      }
+
       return { ok: true, userId: res.user.id };
     } catch (err) {
       if (isDuplicateEmailError(err)) {
@@ -493,6 +581,27 @@ export const userProvisionStore = {
     }
   },
 } satisfies UserProvisionStore;
+
+// ---------------------------------------------------------------------------
+// ST-3 — Prisma/Better-Auth-backed PasswordResetStore: admin-gated password
+// reset (D2) + re-arm mustChangePassword (D6).
+//
+// CRITICAL (security): unlike createUser, auth.api.setUserPassword goes
+// through adminMiddleware, which REQUIRES a session (getSessionFromCtx(ctx);
+// if (!session) throw UNAUTHORIZED) — there is no headerless bypass. So we
+// forward the admin's own request headers (verified: it mints no session and
+// sets no cookie, so the admin's own session cookie is never swapped for the
+// target student's). The default `admin` role holds the `user:set-password`
+// permission, so an admin session passes the endpoint's permission check.
+// ---------------------------------------------------------------------------
+
+export const passwordResetStore = {
+  async resetPassword(userId: string, newPassword: string): Promise<void> {
+    await auth.api.setUserPassword({ body: { newPassword, userId }, headers: await headers() });
+    // Re-arm the force-change flag — setUserPassword only rewrites the hash.
+    await prisma.user.update({ where: { id: userId }, data: { mustChangePassword: true } });
+  },
+} satisfies PasswordResetStore;
 
 // ---------------------------------------------------------------------------
 // Chapter creation tool PR-A (T2) — Prisma-backed ChapterStore: in-video

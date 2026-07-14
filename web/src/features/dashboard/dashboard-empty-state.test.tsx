@@ -34,4 +34,22 @@ describe("DashboardEmptyState", () => {
     const link = screen.getByRole("link", { name: /admin/i });
     expect(link).toHaveAttribute("href", "/admin");
   });
+
+  it("shows staff-appropriate copy and not the student copy when isStaff is true", () => {
+    render(<DashboardEmptyState isStaff={true} />);
+
+    expect(screen.getByText(/manage all courses in the admin area/i)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/contact your instructor to get enrolled/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the student copy and not the staff copy when isStaff is false", () => {
+    render(<DashboardEmptyState isStaff={false} />);
+
+    expect(screen.getByText(/contact your instructor to get enrolled/i)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/manage all courses in the admin area/i),
+    ).not.toBeInTheDocument();
+  });
 });

@@ -173,6 +173,32 @@ describe("deriveOutlineSummary", () => {
       continueLessonId: null,
     });
   });
+
+  // F11 — unpublished lessons are filtered out upstream (course-outline-map),
+  // so an outline never contains them; the denominator self-corrects to
+  // count only RELEASED lessons, making a clean 100% reachable. This proves
+  // the denominator math using an outline that already reflects that
+  // filtering (3 authored lessons, 1 unpublished -> only 2 reach the outline).
+  it("counts only released (already-filtered) lessons in the denominator, so completing them all reaches 100%", () => {
+    const outline = makeOutline({
+      chapters: [
+        makeChapter({
+          // Represents a course with 3 authored lessons where 1 is
+          // unpublished; the unpublished lesson never makes it into the
+          // outline at all, so only 2 lessons are present here.
+          lessons: [
+            makeLesson({ id: "l1", progress: { positionSeconds: 0, completed: true, updatedAt: null } }),
+            makeLesson({ id: "l2", progress: { positionSeconds: 0, completed: true, updatedAt: null } }),
+          ],
+        }),
+      ],
+    });
+
+    const summary = deriveOutlineSummary(outline);
+    expect(summary.total).toBe(2);
+    expect(summary.completedCount).toBe(2);
+    expect(summary.completedCount).toBe(summary.total); // 100% reachable
+  });
 });
 
 describe("nextInFlattenedOrder", () => {

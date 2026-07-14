@@ -2,17 +2,29 @@
 
 // T5 — admin register UI. Creates a brand-new student account via the
 // already-built registerStudentAction (T4): the real authorization boundary
-// lives there (and in register-core.ts) — this is only the surface. On
-// success the temp password is shown exactly once (never persisted here) with
-// a copy-to-clipboard button; the fields then clear so the admin can register
-// another student while the success block stays visible.
+// lives there (and in register-core.ts) — this is only the surface.
+//
+// ST-4 (D1 + D2 + D7): on success the temp password is shown exactly once
+// (never persisted here) via the shared, robust CopyButton (F4), alongside a
+// ready-to-paste invite message (buildInviteText), a "Regenerate password"
+// action (resetStudentPasswordAction) that swaps the displayed password in
+// place, and an inline "enroll into a course" step (enrollStudentsAction) so
+// an admin can provision a student end-to-end without leaving this page. The
+// name/email fields then clear so the admin can register another student
+// while the success block stays visible — the created userId/email/password
+// are snapshotted into their own state so they survive that clear.
 
 import { useState } from "react";
 
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
+import { CopyButton } from "@/shared/ui/copy-button";
 import { registerStudentAction } from "@/features/admin/register";
 import type { RegisterResult } from "@/features/admin/register-core";
+import { resetStudentPasswordAction } from "@/features/admin/reset-password";
+import { enrollStudentsAction } from "@/features/admin/enroll";
+import { buildInviteText } from "@/features/admin/invite-text";
+import type { CourseOption } from "@/features/admin/types";
 import { authzReasonCopy } from "./authz-reason-copy";
 
 const REASON_COPY: Record<string, string> = {
@@ -21,13 +33,29 @@ const REASON_COPY: Record<string, string> = {
   not_owner: "Admin only.",
   email_in_use: "That email is already registered.",
   invalid_input: "Enter a name and a valid email address.",
+  course_not_found: "That course no longer exists.",
+  invalid_override: "Watch-time cap and duration must be zero or greater.",
 };
 
-export function RegisterForm() {
+export function RegisterForm({ courses }: { courses: CourseOption[] }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<RegisterResult | null>(null);
+
+  // Success-block state — snapshotted separately from `result` because the
+  // name/email inputs clear on success, and tempPassword can be replaced
+  // in-place by Regenerate without touching `result.tempPassword`.
+  const [createdEmail, setCreatedEmail] = useState("");
+  const [tempPassword, setTempPassword] = useState("");
+
+  const [regenBusy, setRegenBusy] = useState(false);
+  const [regenError, setRegenError] = useState<string | null>(null);
+
+  const [courseId, setCourseId] = useState(courses[0]?.id ?? "");
+  const [enrollBusy, setEnrollBusy] = useState(false);
+  const [enrollMessage, setEnrollMessage] = useState<string | null>(null);
+  const [enrollError, setEnrollError] = useState<string | null>(null);
 
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
@@ -37,12 +65,56 @@ export function RegisterForm() {
     setBusy(false);
     setResult(res);
     if (res.ok) {
+      setCreatedEmail(email);
+      setTempPassword(res.tempPassword);
+      setRegenError(null);
+      setEnrollMessage(null);
+      setEnrollError(null);
       setName("");
       setEmail("");
     }
   }
 
+  async function handleRegenerate() {
+    if (!result || !result.ok) return;
+    setRegenBusy(true);
+    setRegenError(null);
+    const res = await resetStudentPasswordAction({ targetUserId: result.userId });
+    setRegenBusy(false);
+    if (res.ok) {
+      setTempPassword(res.tempPassword);
+    } else {
+      setRegenError(REASON_COPY[res.reason] ?? "Something went wrong.");
+    }
+  }
+
+  async function handleEnroll() {
+    if (!result || !result.ok || courseId === "") return;
+    setEnrollBusy(true);
+    setEnrollMessage(null);
+    setEnrollError(null);
+    const res = await enrollStudentsAction({
+      courseId,
+      studentUserIds: [result.userId],
+    });
+    setEnrollBusy(false);
+    if (!res.ok) {
+      setEnrollError(REASON_COPY[res.reason] ?? "Something went wrong.");
+      return;
+    }
+    if (res.enrolled.length > 0) {
+      setEnrollMessage("Enrolled.");
+    } else if (res.alreadyEnrolled.length > 0) {
+      setEnrollMessage("Already enrolled.");
+    } else {
+      setEnrollError("Something went wrong.");
+    }
+  }
+
   const disabled = busy || name.trim() === "" || email.trim() === "";
+  const loginUrl =
+    typeof window !== "undefined" ? `${window.location.origin}/login` : "/login";
+  const inviteText = buildInviteText({ loginUrl, email: createdEmail, tempPassword });
 
   return (
     <div className="space-y-8">
@@ -80,22 +152,80 @@ export function RegisterForm() {
           {REASON_COPY[result.reason] ?? "Something went wrong."}
         </p>
       )}
+
       {result && result.ok && (
-        <div role="status" className="space-y-2 text-sm">
-          <p>Account created. Share this temporary password now — it won’t be shown again.</p>
-          <div className="flex items-center gap-2">
-            <code className="rounded-lg border border-border bg-muted px-3 py-1.5 text-sm">
-              {result.tempPassword}
-            </code>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label="Copy password"
-              onClick={() => void navigator.clipboard?.writeText(result.tempPassword)}
-            >
-              Copy
-            </Button>
+        <div role="status" className="space-y-6 text-sm">
+          <div className="space-y-2">
+            <p>
+              Account created — share this temporary password now, it won’t
+              be shown again.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="rounded-lg border border-border bg-muted px-3 py-1.5 text-sm">
+                {tempPassword}
+              </code>
+              <CopyButton value={tempPassword} label="Copy" aria-label="Copy password" />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleRegenerate()}
+                disabled={regenBusy}
+              >
+                {regenBusy ? "Regenerating…" : "Regenerate password"}
+              </Button>
+            </div>
+            {regenError && (
+              <p role="alert" className="text-sm text-destructive">
+                {regenError}
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-sm font-medium">Invite message</p>
+            <p className="rounded-lg border border-border bg-muted px-3 py-2 text-muted-foreground">
+              {inviteText}
+            </p>
+            <CopyButton value={inviteText} label="Copy invite" aria-label="Copy invite" />
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-sm font-medium">Enroll into a course</p>
+            {courses.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No courses available to enroll into.
+              </p>
+            ) : (
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Course"
+                  value={courseId}
+                  onChange={(e) => setCourseId(e.target.value)}
+                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-base sm:text-sm shadow-sm focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                >
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void handleEnroll()}
+                  disabled={enrollBusy || courseId === ""}
+                >
+                  {enrollBusy ? "Enrolling…" : "Enroll"}
+                </Button>
+              </div>
+            )}
+            {enrollMessage && <p>{enrollMessage}</p>}
+            {enrollError && (
+              <p role="alert" className="text-sm text-destructive">
+                {enrollError}
+              </p>
+            )}
           </div>
         </div>
       )}

@@ -30,15 +30,26 @@
 //                                               of-1); no credit, no mint (200 so
 //                                               the client reads the body, not
 //                                               misread as a network error)
-//   200 { ok:false, reason:"capped" }         — was already capped or just hit cap
-//                                               (200 so client reads the body,
+//   200 { ok:false, reason:"capped" }         — already capped BEFORE this
+//                                               beat (pre-authorize site; no
+//                                               post-increment enrollment row
+//                                               in scope there, so no
+//                                               remainingSeconds field)
+//   200 { ok:false, reason:"capped", remainingSeconds:0 } — just hit cap THIS
+//                                               beat (post-increment site;
+//                                               200 so client reads the body,
 //                                               not misread as a network error)
 //   500 { ok:false, reason:"misconfigured" }  — missing Bunny env vars
-//   200 { ok:true, token, expires }           — success, fresh token
+//   200 { ok:true, token, expires, remainingSeconds } — success, fresh token.
+//                                               remainingSeconds is the
+//                                               server-authoritative watch
+//                                               budget left (null = uncapped)
+//                                               — see watch-budget.ts.
 
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import { attestPlaybackContext } from "@/features/video-protect/attest";
 import { authorizeLesson } from "@/features/video-protect/authorize-lesson";
+import { isCoursePreviewer } from "@/features/admin/resolve-previewer.server";
 import { applyHeartbeat } from "@/features/video-protect/heartbeat-core";
 import { applyLease } from "@/features/video-protect/lease-core";
 import {
@@ -47,6 +58,7 @@ import {
   leaseStore,
   mintToken,
 } from "@/features/video-protect/stores";
+import { remainingSeconds } from "@/features/video-protect/watch-budget";
 import { prisma } from "@/shared/db/client";
 
 export async function POST(request: Request): Promise<Response> {
@@ -93,12 +105,17 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  // 4. Authorize — resolves lesson → enrollment and checks access gate.
+  // 4. Authorize — resolves lesson → enrollment and checks access gate. The
+  // previewer resolver (F3) lets a course owner/admin keep a preview session
+  // alive on their own draft content; server-derived, only consulted when the
+  // published gate fails.
   const auth = await authorizeLesson(
     lessonStore,
     enrollmentStore,
     guard.user.id,
     lessonId,
+    undefined,
+    isCoursePreviewer,
   );
 
   if (!auth.ok) {
@@ -172,10 +189,23 @@ export async function POST(request: Request): Promise<Response> {
     updated.watchCapSeconds !== null &&
     updated.watchSecondsUsed >= updated.watchCapSeconds;
 
+  // Server-authoritative remaining watch-budget seconds (TC7): null cap ->
+  // null, else cap - used, clamped at 0. Threaded through so the in-player
+  // warning chip never has to reconstruct this from a client-side clock.
+  const remaining = remainingSeconds(
+    updated.watchSecondsUsed,
+    updated.watchCapSeconds,
+  );
+
   // 8. Decide: just hit cap this beat → capped at 200, else mint fresh token.
   if (capped) {
-    // Credited but now capped — enforce by refusing the re-mint.
-    return Response.json({ ok: false, reason: "capped" }, { status: 200 });
+    // Credited but now capped — enforce by refusing the re-mint. Zero budget
+    // left by definition, so remainingSeconds is always 0 here (not the
+    // computed `remaining`, which is redundant but would also be 0).
+    return Response.json(
+      { ok: false, reason: "capped", remainingSeconds: 0 },
+      { status: 200 },
+    );
   }
 
   const mint = mintToken(auth.bunnyVideoId);
@@ -187,7 +217,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   return Response.json(
-    { ok: true, token: mint.token, expires: mint.expires },
+    { ok: true, token: mint.token, expires: mint.expires, remainingSeconds: remaining },
     { status: 200 },
   );
 }

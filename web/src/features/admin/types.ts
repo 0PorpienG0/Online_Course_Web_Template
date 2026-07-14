@@ -18,7 +18,8 @@ export type AdminAction =
   | "forceRelease"
   | "register"
   | "createCourse"
-  | "manageCourse";
+  | "manageCourse"
+  | "resetPassword";
 
 /** Course access policy — the subset of a Course row that drives terms. */
 export interface CoursePolicy {
@@ -152,6 +153,8 @@ export interface CourseRow {
   accessType: CourseAccessType;
   durationDays: number | null;
   watchTimeCapHours: number | null;
+  /** F11 — publish/draft. New courses are born draft (Prisma default false). */
+  published: boolean;
 }
 
 /** Partial metadata update (T3 edit-course). */
@@ -197,6 +200,15 @@ export interface UserProvisionStore {
 }
 
 // ---------------------------------------------------------------------------
+// ST-3 — admin-gated password reset (D2) + arm mustChangePassword (D6).
+// ---------------------------------------------------------------------------
+
+/** Admin-gated password reset (Better Auth admin plugin setUserPassword). */
+export interface PasswordResetStore {
+  resetPassword(userId: string, newPassword: string): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
 // User-first revoke UI — read side (A2 LOCKED scoping).
 // ---------------------------------------------------------------------------
 
@@ -213,6 +225,39 @@ export interface EnrollmentListStore {
   listAllForUser(userId: string): Promise<EnrolledCourseRow[]>;
   /** A user's enrollments only in courses taught by `teacherId` (teacher scope; SQL owner filter). */
   listOwnedForUser(userId: string, teacherId: string): Promise<EnrolledCourseRow[]>;
+}
+
+// ---------------------------------------------------------------------------
+// F3 — per-course student roster (admin course editor). Read side only; the
+// revoke button reuses revokeEnrollmentAction/revoke-core.ts as-is.
+// ---------------------------------------------------------------------------
+
+/** One row in a per-course student roster: the enrollment's terms/usage
+ * joined to the enrolled user's name/email. */
+export interface CourseStudentRow {
+  userId: string;
+  name: string;
+  email: string;
+  enrolledAt: Date;
+  expiresAt: Date | null;
+  watchSecondsUsed: number;
+  watchCapSeconds: number | null;
+}
+
+/** Per-course student listing (F3). Kept as a SEPARATE interface from
+ * EnrollmentListStore above (same reason CourseWriteStore is separate from
+ * CourseStore, documented elsewhere in this file): revoke-list-core.test.ts
+ * types its fake `enrollmentListStore` as an exact `EnrollmentListStore`
+ * object literal ({listAllForUser, listOwnedForUser} only), and adding a new
+ * required member directly to that interface would break it for no benefit.
+ * The real `enrollmentListStore` in stores.ts implements both interfaces on
+ * the same object. */
+export interface CourseRosterListStore {
+  /** Every enrollment in a course, including the teacher's own preview
+   * self-enrollment (if any) — the caller (course-roster-core.ts) filters
+   * that row out, keeping the "exclude the teacher" decision testable in
+   * pure code rather than baked into the query. */
+  listStudentsInCourse(courseId: string): Promise<CourseStudentRow[]>;
 }
 
 // ---------------------------------------------------------------------------
@@ -267,6 +312,27 @@ export interface ContentNodeStore {
  * typing (it has isCourseTaughtBy). */
 export interface CourseOwnershipStore {
   isCourseTaughtBy(courseId: string, userId: string): Promise<boolean>;
+}
+
+// ---------------------------------------------------------------------------
+// F11 — publish/draft toggle seams. Kept as SEPARATE interfaces (same reason
+// CourseWriteStore is separate from CourseStore, and LessonVideoStore is
+// separate from ContentNodeStore): several existing tests type their fakes
+// as exact ContentNodeStore/CourseOwnershipStore object literals, and adding
+// a new required member to those interfaces directly would break them for no
+// benefit. The real nodeStore/courseStore in stores.ts implement these too.
+// ---------------------------------------------------------------------------
+
+/** Publish/draft toggle for a single ContentNode (a lesson, in practice —
+ * the UI only exposes this for lessons, though the field exists on every
+ * node). */
+export interface NodePublishStore {
+  setNodePublished(nodeId: string, published: boolean): Promise<void>;
+}
+
+/** Publish/draft toggle for a Course. */
+export interface CoursePublishStore {
+  setCoursePublished(courseId: string, published: boolean): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,12 +1,15 @@
-import { resolveIsStaff } from "@/features/admin/viewer-role.server";
+import { courseStore } from "@/features/admin/stores";
+import { getViewerRole } from "@/features/admin/viewer-role.server";
 import { requireSession } from "@/features/auth/session-guard.server";
 import { CourseCard } from "@/features/course-site/course-card";
 import { buildCourseCardProps } from "@/features/dashboard/course-card-props";
 import { DashboardEmptyState } from "@/features/dashboard/dashboard-empty-state";
 import { DashboardHero } from "@/features/dashboard/dashboard-hero";
 import { aggregateDashboardStats, pickMostRecentCourse, sortCoursesByActivity } from "@/features/dashboard/enrolled-course";
+import { isEnrollmentExpired } from "@/features/dashboard/enrollment-expiry";
 import { getMyCourses } from "@/features/dashboard/get-my-courses";
 import { StatStrip } from "@/features/dashboard/stat-strip";
+import { TaughtCoursesSection } from "@/features/dashboard/taught-courses-section";
 import { deriveContinueAction, deriveOutlineSummary } from "@/features/player/outline-core";
 
 // T5 — the gated `/` route as the learner dashboard: a continue-learning
@@ -24,11 +27,15 @@ export default async function Home() {
 
   const courses = await getMyCourses(user.id);
 
+  const role = await getViewerRole(user.id);
+  const isStaff = role === "admin" || role === "teacher";
+  const taught = isStaff ? await courseStore.listOwnedBy(user.id) : [];
+
   if (courses.length === 0) {
-    const isStaff = await resolveIsStaff(user.id);
     return (
       <main className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6">
         <DashboardEmptyState isStaff={isStaff} />
+        <TaughtCoursesSection courses={taught} />
       </main>
     );
   }
@@ -42,7 +49,13 @@ export default async function Home() {
     summary: deriveOutlineSummary(course.outline),
   }));
 
-  const heroCourse = pickMostRecentCourse(courses) ?? ordered[0];
+  // Fix 1 — an expired enrollment is never the "Continue" hero target; it
+  // stays visible in the grid below as a greyed, renew-only card instead.
+  const activeOrdered = ordered.filter(
+    (course) => !isEnrollmentExpired(course.expiresAt),
+  );
+  const heroCourse =
+    pickMostRecentCourse(activeOrdered) ?? activeOrdered[0] ?? ordered[0];
   const heroSummary =
     withSummary.find((entry) => entry.course === heroCourse)?.summary ??
     deriveOutlineSummary(heroCourse.outline);
@@ -70,6 +83,8 @@ export default async function Home() {
           ))}
         </div>
       </section>
+
+      <TaughtCoursesSection courses={taught} />
 
       <div className="mt-10">
         <StatStrip {...aggregateDashboardStats(withSummary.map((entry) => entry.summary))} />

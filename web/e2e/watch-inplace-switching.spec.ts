@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-import { enroll, resetUser } from "./db";
+import { enroll, resetUser, seedAuthUser } from "./db";
 import {
   seedInplaceCourse,
   INPLACE_COURSE_ID,
@@ -78,16 +78,6 @@ test.afterAll(async () => {
 // Shared helpers — mirror watch-not-recorded.spec.ts's inline auth flow.
 // ---------------------------------------------------------------------------
 
-async function signUp(page: Page) {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(NAME);
-  await page.getByPlaceholder("Email").fill(EMAIL);
-  await page.getByPlaceholder(/Password/).fill(PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
-}
-
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByPlaceholder("Email").fill(EMAIL);
@@ -142,7 +132,8 @@ async function forcePlaybackToEnd(page: Page) {
 test("1. rail swap in place: clicking a different recorded lesson swaps without a full navigation", async ({
   page,
 }) => {
-  await signUp(page);
+  seedAuthUser(EMAIL, NAME, PASSWORD);
+  await login(page);
   enroll(EMAIL, INPLACE_COURSE_ID);
 
   await page.goto(`/watch/${INPLACE_LESSON_A_ID}`);

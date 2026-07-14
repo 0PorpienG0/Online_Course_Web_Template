@@ -35,6 +35,8 @@ const lesson: LessonRow = {
   type: "lesson",
   courseId: "course-1",
   bunnyVideoId: "bunny-vid-abc",
+  published: true,
+  coursePublished: true,
 };
 
 const enrollment: EnrollmentRow = {
@@ -195,6 +197,214 @@ describe("authorizeLesson", () => {
       now,
     );
     expect(result.ok).toBe(true);
+  });
+
+  // ── publish/draft gate (F11) ────────────────────────────────────────────────
+  // A lesson is watchable/mintable only if BOTH its course and the lesson
+  // itself are published. Unpublished → "not_found" (no-leak: indistinguishable
+  // from a nonexistent lesson). Per the locked no-leak ordering (Q4), the
+  // published check runs AFTER the enrollment gate resolves, so a non-enrolled
+  // user still gets their existing enrollment-based reason and never learns
+  // "this exists but is unpublished" vs "you're just not enrolled".
+
+  it("ADVERSARIAL: refuses 'not_found' for an enrolled, otherwise-authorized user requesting an unpublished lesson (mint-path exploit)", async () => {
+    const unpublishedLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-unpublished",
+      published: false,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([unpublishedLesson]),
+      fakeEnrollmentStore([enrollment]),
+      "user-1",
+      "lesson-unpublished",
+      now,
+    );
+    expect(result).toEqual({ ok: false, reason: "not_found" });
+    // No token/bunnyVideoId leaked on the refusal object.
+    expect(result).not.toHaveProperty("bunnyVideoId");
+  });
+
+  it("ADVERSARIAL: refuses 'not_found' for an enrolled, otherwise-authorized user requesting a lesson in a draft (unpublished) course", async () => {
+    const draftCourseLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-draft-course",
+      coursePublished: false,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([draftCourseLesson]),
+      fakeEnrollmentStore([enrollment]),
+      "user-1",
+      "lesson-draft-course",
+      now,
+    );
+    expect(result).toEqual({ ok: false, reason: "not_found" });
+    expect(result).not.toHaveProperty("bunnyVideoId");
+  });
+
+  it("allows an enrolled user when both lesson.published and coursePublished are true (regression guard)", async () => {
+    const publishedLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-published",
+      published: true,
+      coursePublished: true,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([publishedLesson]),
+      fakeEnrollmentStore([enrollment]),
+      "user-1",
+      "lesson-published",
+      now,
+    );
+    expect(result).toEqual({
+      ok: true,
+      bunnyVideoId: "bunny-vid-abc",
+      courseId: "course-1",
+      enrollment,
+    });
+  });
+
+  it("no-leak ordering: a non-enrolled user requesting an unpublished lesson still gets the enrollment reason, not a published-specific code", async () => {
+    const unpublishedLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-unpublished-noenroll",
+      published: false,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([unpublishedLesson]),
+      fakeEnrollmentStore([]), // no enrollment rows
+      "user-1",
+      "lesson-unpublished-noenroll",
+      now,
+    );
+    expect(result).toEqual({ ok: false, reason: "none" });
+  });
+
+  it("no-leak ordering: a non-enrolled user requesting a lesson in a draft course still gets the enrollment reason", async () => {
+    const draftCourseLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-draft-course-noenroll",
+      coursePublished: false,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([draftCourseLesson]),
+      fakeEnrollmentStore([]), // no enrollment rows
+      "user-1",
+      "lesson-draft-course-noenroll",
+      now,
+    );
+    expect(result).toEqual({ ok: false, reason: "none" });
+  });
+
+  it("no-leak ordering: an enrolled-but-expired user requesting an unpublished lesson gets 'expired', not 'not_found'", async () => {
+    const unpublishedLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-unpublished-expired",
+      published: false,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([unpublishedLesson]),
+      fakeEnrollmentStore([{ ...enrollment, expiresAt: past }]),
+      "user-1",
+      "lesson-unpublished-expired",
+      now,
+    );
+    expect(result).toEqual({ ok: false, reason: "expired" });
+  });
+
+  // ── F3 preview bypass ───────────────────────────────────────────────────────
+  // A course owner/admin (resolveIsPreviewer -> true) may mint a token for their
+  // OWN draft content; the resolver is consulted only when the publish gate would
+  // fail, and never bypasses enrollment.
+
+  it("F3: a previewer (resolver true) is authorized for an unpublished lesson", async () => {
+    const unpublishedLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-preview",
+      published: false,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([unpublishedLesson]),
+      fakeEnrollmentStore([{ ...enrollment, courseId: "course-1" }]),
+      "user-1",
+      "lesson-preview",
+      now,
+      async () => true,
+    );
+    expect(result).toEqual({
+      ok: true,
+      bunnyVideoId: "bunny-vid-abc",
+      courseId: "course-1",
+      enrollment: { ...enrollment, courseId: "course-1" },
+    });
+  });
+
+  it("F3: a previewer (resolver true) is authorized for a draft course", async () => {
+    const draftCourseLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-preview-course",
+      coursePublished: false,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([draftCourseLesson]),
+      fakeEnrollmentStore([enrollment]),
+      "user-1",
+      "lesson-preview-course",
+      now,
+      async () => true,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it("F3: the resolver does NOT bypass the enrollment gate (a non-enrolled previewer still gets 'none')", async () => {
+    const unpublishedLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-preview-noenroll",
+      published: false,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([unpublishedLesson]),
+      fakeEnrollmentStore([]), // not enrolled
+      "user-1",
+      "lesson-preview-noenroll",
+      now,
+      async () => true,
+    );
+    expect(result).toEqual({ ok: false, reason: "none" });
+  });
+
+  it("F3: the resolver is NOT consulted for published content (hot-path guard)", async () => {
+    let consulted = false;
+    const result = await authorizeLesson(
+      fakeLessonStore([lesson]),
+      fakeEnrollmentStore([enrollment]),
+      "user-1",
+      "lesson-1",
+      now,
+      async () => {
+        consulted = true;
+        return true;
+      },
+    );
+    expect(result.ok).toBe(true);
+    expect(consulted).toBe(false);
+  });
+
+  it("F3: a non-previewer (resolver false) is still refused not_found on draft content", async () => {
+    const unpublishedLesson: LessonRow = {
+      ...lesson,
+      id: "lesson-noprev",
+      published: false,
+    };
+    const result = await authorizeLesson(
+      fakeLessonStore([unpublishedLesson]),
+      fakeEnrollmentStore([enrollment]),
+      "user-1",
+      "lesson-noprev",
+      now,
+      async () => false,
+    );
+    expect(result).toEqual({ ok: false, reason: "not_found" });
   });
 
   // ── now defaults correctly ─────────────────────────────────────────────────

@@ -110,16 +110,20 @@ describe("createWatchSession().mint", () => {
     }
   });
 
-  it("maps a network failure (fetch throws) to the misconfigured message", async () => {
+  it("F12: maps a network failure (fetch throws) to the misconfigured message + reason", async () => {
     global.fetch = vi.fn(() => Promise.reject(new Error("network down"))) as unknown as typeof fetch;
 
     const session = createWatchSession();
     const result = await session.mint("lesson-1");
 
-    expect(result).toEqual({ ok: false, message: BOOTSTRAP_MESSAGES.misconfigured });
+    expect(result).toEqual({
+      ok: false,
+      message: BOOTSTRAP_MESSAGES.misconfigured,
+      reason: "misconfigured",
+    });
   });
 
-  it("maps 401 to the logged-out message", async () => {
+  it("F12: maps 401 to the logged-out message + reason", async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve(jsonResponse(401, {})),
     ) as unknown as typeof fetch;
@@ -127,14 +131,18 @@ describe("createWatchSession().mint", () => {
     const session = createWatchSession();
     const result = await session.mint("lesson-1");
 
-    expect(result).toEqual({ ok: false, message: BOOTSTRAP_MESSAGES.loggedout });
+    expect(result).toEqual({
+      ok: false,
+      message: BOOTSTRAP_MESSAGES.loggedout,
+      reason: "loggedout",
+    });
   });
 
   it.each([
     ["capped", BOOTSTRAP_MESSAGES.capped],
     ["expired", BOOTSTRAP_MESSAGES.expired],
     ["none", BOOTSTRAP_MESSAGES.none],
-  ] as const)("maps 403 reason=%s to its message", async (reason, expectedMessage) => {
+  ] as const)("F12: maps 403 reason=%s to its message + reason", async (reason, expectedMessage) => {
     global.fetch = vi.fn(() =>
       Promise.resolve(jsonResponse(403, { reason })),
     ) as unknown as typeof fetch;
@@ -142,10 +150,10 @@ describe("createWatchSession().mint", () => {
     const session = createWatchSession();
     const result = await session.mint("lesson-1");
 
-    expect(result).toEqual({ ok: false, message: expectedMessage });
+    expect(result).toEqual({ ok: false, message: expectedMessage, reason });
   });
 
-  it("maps an unrecognized 403 reason to the misconfigured message", async () => {
+  it("F12: maps an unrecognized 403 reason to the misconfigured message + reason", async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve(jsonResponse(403, { reason: "something-unknown" })),
     ) as unknown as typeof fetch;
@@ -153,10 +161,14 @@ describe("createWatchSession().mint", () => {
     const session = createWatchSession();
     const result = await session.mint("lesson-1");
 
-    expect(result).toEqual({ ok: false, message: BOOTSTRAP_MESSAGES.misconfigured });
+    expect(result).toEqual({
+      ok: false,
+      message: BOOTSTRAP_MESSAGES.misconfigured,
+      reason: "misconfigured",
+    });
   });
 
-  it("maps an unparseable 403 body to the misconfigured message", async () => {
+  it("F12: maps an unparseable 403 body to the misconfigured message + reason", async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve(new Response("not json", { status: 403 })),
     ) as unknown as typeof fetch;
@@ -164,10 +176,14 @@ describe("createWatchSession().mint", () => {
     const session = createWatchSession();
     const result = await session.mint("lesson-1");
 
-    expect(result).toEqual({ ok: false, message: BOOTSTRAP_MESSAGES.misconfigured });
+    expect(result).toEqual({
+      ok: false,
+      message: BOOTSTRAP_MESSAGES.misconfigured,
+      reason: "misconfigured",
+    });
   });
 
-  it("maps any other error status (e.g. 500) to the generic misconfigured message", async () => {
+  it("F12: maps any other error status (e.g. 500) to the generic misconfigured message + reason", async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve(jsonResponse(500, {})),
     ) as unknown as typeof fetch;
@@ -175,10 +191,14 @@ describe("createWatchSession().mint", () => {
     const session = createWatchSession();
     const result = await session.mint("lesson-1");
 
-    expect(result).toEqual({ ok: false, message: BOOTSTRAP_MESSAGES.misconfigured });
+    expect(result).toEqual({
+      ok: false,
+      message: BOOTSTRAP_MESSAGES.misconfigured,
+      reason: "misconfigured",
+    });
   });
 
-  it("maps an unparseable 200 body to the misconfigured message", async () => {
+  it("F12: maps an unparseable 200 body to the misconfigured message + reason", async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve(new Response("not json", { status: 200 })),
     ) as unknown as typeof fetch;
@@ -186,7 +206,11 @@ describe("createWatchSession().mint", () => {
     const session = createWatchSession();
     const result = await session.mint("lesson-1");
 
-    expect(result).toEqual({ ok: false, message: BOOTSTRAP_MESSAGES.misconfigured });
+    expect(result).toEqual({
+      ok: false,
+      message: BOOTSTRAP_MESSAGES.misconfigured,
+      reason: "misconfigured",
+    });
   });
 });
 
@@ -199,6 +223,7 @@ describe("createWatchSession().attach", () => {
       tokenRef,
       setStatus: vi.fn(),
       setFailMessage: vi.fn(),
+      setRemaining: vi.fn(),
       ...overrides,
     };
   }
@@ -218,6 +243,17 @@ describe("createWatchSession().attach", () => {
     );
     expect(mockControllerAttach).toHaveBeenCalledWith(ctx.video);
     expect(mockControllerAccessCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it("wires onRemaining to ctx.setRemaining", () => {
+    const ctx = makeCtx();
+    const session = createWatchSession();
+
+    session.attach(ctx);
+
+    expect(mockCreateProtectionController).toHaveBeenCalledWith(
+      expect.objectContaining({ onRemaining: ctx.setRemaining }),
+    );
   });
 
   it("wires onStatusChange to ctx.setStatus", () => {

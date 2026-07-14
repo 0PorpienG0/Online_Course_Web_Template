@@ -158,6 +158,19 @@ export function makeUser(email: string, name: string): void {
   run("mkuser", email, name);
 }
 
+// Seed an authenticatable user (email+password sign-in works through the real
+// /login form) directly in the DB — the e2e replacement for the removed
+// public self-signup flow. Idempotent (reset-then-create): safe to call at
+// the top of every spec/beforeAll. Role defaults to "student".
+export function seedAuthUser(
+  email: string,
+  name: string,
+  password: string,
+  role: "student" | "teacher" | "admin" = "student",
+): void {
+  run("mkauthuser", email, name, password, role);
+}
+
 // Upsert a bare course (no content nodes) owned by the given (already
 // signed-up) teacher — T3 fixture for actor-scoped course-listing e2e
 // coverage on /admin/enroll (teacher sees only owned courses; admin sees all).

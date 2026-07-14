@@ -8,7 +8,7 @@
 
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { NoAccessCard, NO_ACCESS_MESSAGE } from "./no-access-card";
+import { NoAccessCard, NO_ACCESS_MESSAGE, NO_ACCESS_GUIDANCE } from "./no-access-card";
 
 describe("NoAccessCard", () => {
   it("renders the heading and the 'none' message", () => {
@@ -54,6 +54,38 @@ describe("NoAccessCard", () => {
       none: "You don't have access to this course yet.",
       expired: "Your access to this course has expired.",
       capped: "You've used up your watch time for this course.",
+    });
+  });
+
+  it("renders the 'none' guidance line", () => {
+    render(<NoAccessCard reason="none" backHref="/courses" backLabel="Back to courses" />);
+
+    expect(
+      screen.getByText("Ask your tutor to enroll you."),
+    ).toBeInTheDocument();
+  });
+
+  it("renders the 'expired' guidance line", () => {
+    render(<NoAccessCard reason="expired" backHref="/courses" backLabel="Back to courses" />);
+
+    expect(
+      screen.getByText("Contact your tutor to renew your access."),
+    ).toBeInTheDocument();
+  });
+
+  it("renders the 'capped' guidance line", () => {
+    render(<NoAccessCard reason="capped" backHref="/courses" backLabel="Back to courses" />);
+
+    expect(
+      screen.getByText("Contact your tutor to renew your access."),
+    ).toBeInTheDocument();
+  });
+
+  it("exports NO_ACCESS_GUIDANCE with the exact expected strings", () => {
+    expect(NO_ACCESS_GUIDANCE).toEqual({
+      none: "Ask your tutor to enroll you.",
+      expired: "Contact your tutor to renew your access.",
+      capped: "Contact your tutor to renew your access.",
     });
   });
 });

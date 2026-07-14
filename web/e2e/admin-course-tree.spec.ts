@@ -1,6 +1,7 @@
 import { test, expect, type Page, type BrowserContext } from "@playwright/test";
 
-import { resetUser, setRole, makeCourseForTeacher, removeCourse } from "./db";
+import { resetUser, setRole, makeCourseForTeacher, removeCourse, seedAuthUser } from "./db";
+import { signIn } from "./auth";
 
 // T5-ui — admin course-tree-authoring E2E. Proves the tree editor end to end
 // against a real DB: a teacher opens their course's editor (a bare course with
@@ -47,13 +48,8 @@ test.afterAll(async () => {
 });
 
 test("a teacher signs up, is promoted, and owns a bare course fixture", async () => {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign up" }).click();
-  await page.getByPlaceholder("Name").fill(TEACHER_NAME);
-  await page.getByPlaceholder("Email").fill(TEACHER_EMAIL);
-  await page.getByPlaceholder(/Password/).fill(TEACHER_PASSWORD);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/$/);
+  seedAuthUser(TEACHER_EMAIL, TEACHER_NAME, TEACHER_PASSWORD);
+  await signIn(page, TEACHER_EMAIL, TEACHER_PASSWORD);
 
   setRole(TEACHER_EMAIL, "teacher");
   makeCourseForTeacher(COURSE_ID, COURSE_SLUG, COURSE_TITLE, TEACHER_EMAIL);

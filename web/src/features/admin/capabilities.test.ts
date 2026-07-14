@@ -2,14 +2,16 @@ import { describe, it, expect } from "vitest";
 import { authorizeAdminAction } from "./capabilities";
 
 // Branch B — T1: pure authorization matrix for admin-direct enrollment
-// provisioning. Exhaustive coverage of every cell in the truth table: 6
+// provisioning. Exhaustive coverage of every cell in the truth table: 7
 // actions ("enroll" | "revoke" | "forceRelease" | "register" | "createCourse"
-// | "manageCourse") × 4 role states (admin, teacher-owns, teacher-not-owns,
-// student, null). Mirrors authorize-lesson.ts / lease-core.ts style:
-// reason-typed refusals, named branches, exact toEqual. "register" and
+// | "manageCourse" | "resetPassword") × 4 role states (admin, teacher-owns,
+// teacher-not-owns, student, null). Mirrors authorize-lesson.ts / lease-core.ts
+// style: reason-typed refusals, named branches, exact toEqual. "register" and
 // "createCourse" are ok for both admin and teacher, unconditionally — neither
 // is course-scoped, so ownsCourse never matters. "manageCourse" mirrors
-// enroll/revoke: ownsCourse-gated for teachers, admin always ok.
+// enroll/revoke: ownsCourse-gated for teachers, admin always ok. ST-3:
+// "resetPassword" mirrors "forceRelease" — admin-only regardless of
+// ownsCourse (a password reset is global, not course-scoped).
 
 describe("authorizeAdminAction", () => {
   // ── role: admin → ok for ALL actions, regardless of ownsCourse ────────────
@@ -101,6 +103,24 @@ describe("authorizeAdminAction", () => {
     it("manageCourse: ok, ownsCourse false — admin doesn't need ownership", () => {
       const result = authorizeAdminAction({
         action: "manageCourse",
+        role: "admin",
+        ownsCourse: false,
+      });
+      expect(result).toEqual({ ok: true });
+    });
+
+    it("resetPassword: ok, ownsCourse true", () => {
+      const result = authorizeAdminAction({
+        action: "resetPassword",
+        role: "admin",
+        ownsCourse: true,
+      });
+      expect(result).toEqual({ ok: true });
+    });
+
+    it("resetPassword: ok, ownsCourse false — admin-only action, admin always passes", () => {
+      const result = authorizeAdminAction({
+        action: "resetPassword",
         role: "admin",
         ownsCourse: false,
       });
@@ -210,6 +230,24 @@ describe("authorizeAdminAction", () => {
       });
       expect(result).toEqual({ ok: false, reason: "not_owner" });
     });
+
+    it("resetPassword: ownsCourse true → admin_only (ownership doesn't rescue it; global, not course-scoped)", () => {
+      const result = authorizeAdminAction({
+        action: "resetPassword",
+        role: "teacher",
+        ownsCourse: true,
+      });
+      expect(result).toEqual({ ok: false, reason: "admin_only" });
+    });
+
+    it("resetPassword: ownsCourse false → admin_only", () => {
+      const result = authorizeAdminAction({
+        action: "resetPassword",
+        role: "teacher",
+        ownsCourse: false,
+      });
+      expect(result).toEqual({ ok: false, reason: "admin_only" });
+    });
   });
 
   // ── role: student → always not_staff, for every action, regardless of ownsCourse ──
@@ -278,6 +316,15 @@ describe("authorizeAdminAction", () => {
       });
       expect(result).toEqual({ ok: false, reason: "not_staff" });
     });
+
+    it("resetPassword: not_staff", () => {
+      const result = authorizeAdminAction({
+        action: "resetPassword",
+        role: "student",
+        ownsCourse: true,
+      });
+      expect(result).toEqual({ ok: false, reason: "not_staff" });
+    });
   });
 
   // ── role: null (deleted user / missing role) → always not_staff ───────────
@@ -323,6 +370,15 @@ describe("authorizeAdminAction", () => {
     it("manageCourse: not_staff", () => {
       const result = authorizeAdminAction({
         action: "manageCourse",
+        role: null,
+        ownsCourse: false,
+      });
+      expect(result).toEqual({ ok: false, reason: "not_staff" });
+    });
+
+    it("resetPassword: not_staff", () => {
+      const result = authorizeAdminAction({
+        action: "resetPassword",
         role: null,
         ownsCourse: false,
       });
