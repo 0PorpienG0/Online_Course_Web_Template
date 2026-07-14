@@ -29,6 +29,7 @@
 
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import { authorizeLesson } from "@/features/video-protect/authorize-lesson";
+import { isCoursePreviewer } from "@/features/admin/resolve-previewer.server";
 import {
   lessonStore,
   enrollmentStore,
@@ -61,11 +62,18 @@ export async function savePosition(
 
     // 2. Authorise — resolves lesson → enrollment and checks access gate.
     //    Pass the guard regardless; resolveSavePosition handles the !ok case.
+    //    F3: thread the previewer resolver like mint/heartbeat/load-watch-payload
+    //    so a course owner/admin previewing their own draft content still has
+    //    resume position + completion persisted (otherwise the draft gate refuses
+    //    the write and preview always restarts at 0). Server-derived, consulted
+    //    lazily only when the published gate fails.
     const authorize = await authorizeLesson(
       lessonStore,
       enrollmentStore,
       guard.ok ? guard.user.id : "",
       lessonId,
+      undefined,
+      isCoursePreviewer,
     );
 
     // 3. Pure decision: combine guard + authorize + clamp into a write/skip verdict.
