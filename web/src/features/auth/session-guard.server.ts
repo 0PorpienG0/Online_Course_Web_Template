@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import { auth } from "./auth";
+import { shouldForcePasswordChange } from "./must-change-password";
 
 // B3 — sessionGuard request wrapper. The entry gate for the player route and the
 // heartbeat endpoint: resolves the Better Auth session from the request cookies
@@ -39,6 +40,13 @@ async function loadSession() {
   const guard = await sessionGuard();
   if (!guard.ok) {
     redirect("/login");
+  }
+  // D4 — a flagged (temp-password) user is bounced to the forced
+  // change-password route before reaching any other requireSession-gated
+  // page. That route calls raw sessionGuard(), not requireSession(), so this
+  // redirect never loops.
+  if (shouldForcePasswordChange(guard.user as { mustChangePassword?: boolean | null })) {
+    redirect("/must-change-password");
   }
   return { user: guard.user, session: guard.session };
 }
