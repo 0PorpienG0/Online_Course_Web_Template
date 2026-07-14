@@ -94,6 +94,7 @@ import { usePlayerControls } from "./use-player-controls";
 import type { UseFullscreenResult } from "./use-fullscreen";
 import { useWakeLock } from "./use-wake-lock";
 import { savePosition } from "./save-position";
+import { nextFailureCount, chipVisible } from "./save-failure-core";
 import { isIOS } from "@/shared/utils/is-ios";
 import { type TokenValue, appendToken } from "@/features/video-protect/token-ref";
 import { createTokenLoaderConfig } from "@/features/video-protect/hls-loader";
@@ -583,6 +584,13 @@ export function PlayerCore({
   // (no session has reported yet, or the session has no cap). Feeds the quiet
   // WatchBudgetChip only — display-only, never gates canPlay.
   const [remaining, setRemaining] = useState<number | null>(null);
+
+  // F21 — consecutive tracked (in-play) save-position write errors. Only the
+  // throttled active-playback save updates this; the lifecycle flush
+  // (pagehide/visibilitychange/unmount) and the end-of-video completion
+  // write are fire-and-forget and never touch it (see flushSavePosition's
+  // `track` param below). Feeds the quiet save-failure chip.
+  const [saveFailureCount, setSaveFailureCount] = useState(0);
 
   // Derived gate: watermark term only applies when a watermark capability is
   // injected (watch). Authoring has no watermark, so the gate drops that term
@@ -1255,7 +1263,8 @@ export function PlayerCore({
   // Save-position helpers
   // ---------------------------------------------------------------------------
 
-  const flushSavePosition = useCallback(() => {
+  const flushSavePosition = useCallback((opts: { track?: boolean } = {}) => {
+    const { track = false } = opts;
     // T3: no progress capability (authoring) → NEVER write. Writing student
     // progress from admin authoring would be data corruption.
     if (!progress) return;
@@ -1271,7 +1280,30 @@ export function PlayerCore({
         : lastPositionRef.current;
     if (pos.currentTime === 0 || endedRef.current) return;
     // Fire-and-forget; savePosition never throws.
-    void savePosition(lessonId, pos.currentTime, pos.duration);
+    const savePromise = savePosition(lessonId, pos.currentTime, pos.duration);
+    // F21: only the THROTTLED IN-PLAY caller (scheduleSavePosition, armed off
+    // active-playback timeupdate) tracks the outcome toward the sustained
+    // save-failure chip. The pagehide/visibilitychange/unmount lifecycle
+    // flush calls this with no args (track defaults false) — that's not
+    // "active playback" and has no UI surface to report through, so it never
+    // touches saveFailureCount, matching or breaking the streak silently.
+    if (track) {
+      void savePromise.then(
+        (result) => {
+          setSaveFailureCount((count) =>
+            nextFailureCount(count, result.ok ? "ok" : result.kind),
+          );
+        },
+        () => {
+          // Defensive: savePosition's own contract is "never throws", but a
+          // rejected promise here is still treated as an error rather than
+          // silently dropped.
+          setSaveFailureCount((count) => nextFailureCount(count, "error"));
+        },
+      );
+    } else {
+      void savePromise;
+    }
     // T2 — notify the host shell (if any) so it can warm its local outline
     // mirror with the position this lesson is being left at. Every call site
     // of flushSavePosition (pagehide, visibility=hidden, and the unmount
@@ -1294,7 +1326,8 @@ export function PlayerCore({
       return;
     }
     saveTimerRef.current = setTimeout(() => {
-      flushSavePosition();
+      // F21: this IS the active-playback save — track its outcome.
+      flushSavePosition({ track: true });
       saveTimerRef.current = null;
     }, SAVE_DEBOUNCE_MS);
   }, [flushSavePosition, progress]);
@@ -1993,6 +2026,27 @@ export function PlayerCore({
           never intercepts clicks. Renders nothing until the session pushes a
           remaining budget within the quiet threshold (watchWarningText). */}
       <WatchBudgetChip remaining={remaining} />
+
+      {/* F21 — sustained save-failure chip. Mirrors WatchBudgetChip's shape
+          (role=status/aria-live=polite/pointer-events-none/z-5) but sits at
+          top-12 so it never collides with the budget chip at top-3. Only
+          appears after 3+ CONSECUTIVE tracked (active-playback) write errors;
+          a later successful tracked save resets the streak and hides it.
+          Gated on `progress` — authoring has no progress capability, never
+          writes, and must never show this. Suppressed under a terminal
+          overlay: a capped/ended/logged-out/taken-over screen already owns
+          the user's attention, and this chip would just be visual noise
+          underneath it. */}
+      {chipVisible(saveFailureCount) && !showTerminalOverlay && progress && (
+        <div
+          data-testid="save-failure-chip"
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none absolute left-3 top-12 z-[5] rounded-md border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] font-medium text-white/70 backdrop-blur"
+        >
+          Trouble saving your progress
+        </div>
+      )}
 
       {/* Lesson-title overlay — z-15, pointer-events-none so it never steals the
           center click-to-toggle. Top-down gradient scrim mirrors the control bar's

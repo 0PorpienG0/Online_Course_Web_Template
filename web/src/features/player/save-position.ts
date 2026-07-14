@@ -10,8 +10,10 @@
 //   - Best-effort resume: never throw to the client. A failed save is silently
 //     ignored — the player still works, the user just won't resume from the
 //     exact position on reload.
-//   - Returns { ok: boolean } so the caller can optionally log failures without
-//     coupling to implementation details.
+//   - Returns a SavePositionResult union — { ok: true }, { ok: false,
+//     kind: "skipped" } (authorized-but-refused write; not a failure), or
+//     { ok: false, kind: "error" } (genuine write error) — so the caller can
+//     tell an expected no-op apart from a real failure worth surfacing (F21).
 //
 // Write target (D6): this action upserts the per-lesson `LessonProgress` row
 // (keyed by the compound `enrollmentId_lessonId` unique constraint), not the
@@ -26,6 +28,14 @@
 //     enrollmentId (IDOR-safe).
 //   - seconds is clamped to [0, duration] via clampPosition — the client value
 //     is never written raw.
+//
+// F21: SavePositionResult is a discriminated union so callers can tell an
+// authorized-but-refused write (kind:"skipped" — e.g. capped/expired/no
+// enrollment; expected, not a failure) apart from a genuine write error
+// (kind:"error" — e.g. a Prisma throw). This lets the player track
+// CONSECUTIVE real errors during active playback and surface a sustained-
+// failure chip after enough of them in a row, without ever alarming the user
+// over an ordinary skip.
 
 import { sessionGuard } from "@/features/auth/session-guard.server";
 import { authorizeLesson } from "@/features/video-protect/authorize-lesson";
@@ -37,9 +47,10 @@ import {
 import { prisma } from "@/shared/db/client";
 import { resolveSavePosition } from "./save-position-core";
 
-export interface SavePositionResult {
-  ok: boolean;
-}
+export type SavePositionResult =
+  | { ok: true }
+  | { ok: false; kind: "skipped" }
+  | { ok: false; kind: "error" };
 
 /**
  * Persist the viewer's current playback position for resumption on next load,
@@ -86,8 +97,10 @@ export async function savePosition(
     });
 
     if (!verdict.write) {
-      // Gate refused or session invalid — silently skip.
-      return { ok: false };
+      // Gate refused or session invalid — silently skip. Not a failure: the
+      // caller (player-core.tsx) must never count this toward the sustained
+      // save-failure chip's error streak.
+      return { ok: false, kind: "skipped" };
     }
 
     // 4. Upsert the server-resolved enrollment's LessonProgress row (never a
@@ -116,8 +129,11 @@ export async function savePosition(
     });
 
     return { ok: true };
-  } catch {
-    // Best-effort: swallow all errors so a failed save never breaks the player.
-    return { ok: false };
+  } catch (err) {
+    // Best-effort: swallow all errors so a failed save never breaks the
+    // player. Still log server-side (F21) so a sustained failure is visible
+    // in server logs even though the client only sees a quiet chip.
+    console.error("[save-position] write failed", err);
+    return { ok: false, kind: "error" };
   }
 }

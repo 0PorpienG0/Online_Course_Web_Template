@@ -123,6 +123,9 @@ function setupMatchMedia() {
 
 import { PlayerCore, type PlayerCoreProps } from "./player-core";
 import { createWatchSession } from "./watch-session";
+import { savePosition } from "@/features/player/save-position";
+
+const mockSavePosition = vi.mocked(savePosition);
 
 // T3 — PlayerCore now takes an injected `session` + capability bundles
 // instead of the flat watch props (name/email/maskedId/seed/
@@ -266,5 +269,178 @@ describe("PlayerCore — autoPlay (PC2)", () => {
     await waitFor(() => {
       expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+// ===========================================================================
+// F21 — sustained save-failure chip
+//
+// A silent save-position write can fail forever with zero user feedback.
+// After 3 CONSECUTIVE true write-errors during ACTIVE PLAYBACK (the
+// throttled in-play save, armed off `timeupdate` via scheduleSavePosition),
+// a quiet chip appears. It clears on the next success. Errors from the
+// untracked call sites (pagehide/visibilitychange/unmount lifecycle flush,
+// and the end-of-video completion write) never count toward the threshold —
+// those aren't "active playback" and have no UI surface to report through.
+//
+// Mirrors CP25's pattern in course-player.test.tsx: open the gate under real
+// timers first (renderAndOpenGate's internal waitFor needs them), THEN
+// switch to fake timers to control the SAVE_DEBOUNCE_MS throttle.
+// ===========================================================================
+
+// Mirrors player-core.tsx's internal SAVE_DEBOUNCE_MS (not exported).
+const SAVE_DEBOUNCE_MS = 10_000;
+
+async function driveTrackedSaveCycle(video: HTMLVideoElement, currentTime: number) {
+  video.currentTime = currentTime;
+  await act(async () => {
+    video.dispatchEvent(new Event("timeupdate"));
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
+  });
+}
+
+describe("PlayerCore — sustained save-failure chip (F21)", () => {
+  beforeEach(() => {
+    mockSavePosition.mockReset();
+    mockSavePosition.mockResolvedValue({ ok: true });
+  });
+
+  it("chip appears after 3 consecutive in-play save errors during active playback", async () => {
+    mockSavePosition.mockResolvedValue({ ok: false, kind: "error" });
+    await renderAndOpenGate({ progress: { initialPositionSeconds: 0 } });
+    const video = document.querySelector("video") as HTMLVideoElement;
+
+    vi.useFakeTimers();
+    try {
+      expect(
+        screen.queryByTestId("save-failure-chip"),
+      ).not.toBeInTheDocument();
+
+      await driveTrackedSaveCycle(video, 10);
+      await driveTrackedSaveCycle(video, 20);
+      expect(
+        screen.queryByTestId("save-failure-chip"),
+      ).not.toBeInTheDocument();
+
+      await driveTrackedSaveCycle(video, 30);
+      expect(screen.getByTestId("save-failure-chip")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears after a later successful tracked save", async () => {
+    mockSavePosition.mockResolvedValue({ ok: false, kind: "error" });
+    await renderAndOpenGate({ progress: { initialPositionSeconds: 0 } });
+    const video = document.querySelector("video") as HTMLVideoElement;
+
+    vi.useFakeTimers();
+    try {
+      await driveTrackedSaveCycle(video, 10);
+      await driveTrackedSaveCycle(video, 20);
+      await driveTrackedSaveCycle(video, 30);
+      expect(screen.getByTestId("save-failure-chip")).toBeInTheDocument();
+
+      mockSavePosition.mockResolvedValue({ ok: true });
+      await driveTrackedSaveCycle(video, 40);
+
+      expect(
+        screen.queryByTestId("save-failure-chip"),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does NOT count errors from the pagehide/visibilitychange lifecycle flush (untracked)", async () => {
+    mockSavePosition.mockResolvedValue({ ok: false, kind: "error" });
+    await renderAndOpenGate({ progress: { initialPositionSeconds: 0 } });
+    const video = document.querySelector("video") as HTMLVideoElement;
+
+    // Live video element stays attached; flushSavePosition reads currentTime
+    // directly off it, so no timeupdate is needed to arm this path — pagehide
+    // calls flushSavePosition() (untracked) straight away.
+    video.currentTime = 50;
+
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+      });
+    }
+
+    expect(mockSavePosition).toHaveBeenCalled();
+    expect(
+      screen.queryByTestId("save-failure-chip"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does NOT count an error from the end-of-video completion write (untracked)", async () => {
+    mockSavePosition.mockResolvedValue({ ok: false, kind: "error" });
+    await renderAndOpenGate({
+      progress: { initialPositionSeconds: 0 },
+      endCard: { nextLessonId: undefined },
+    });
+    const video = document.querySelector("video") as HTMLVideoElement;
+
+    await act(async () => {
+      video.dispatchEvent(new Event("ended"));
+    });
+
+    expect(mockSavePosition).toHaveBeenCalledTimes(1);
+    const [calledLessonId, , , calledCompleted] = mockSavePosition.mock.calls[0];
+    expect(calledLessonId).toBe("lesson-1");
+    expect(calledCompleted).toBe(true);
+    expect(
+      screen.queryByTestId("save-failure-chip"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does NOT count an error from the unmount-cleanup flush (untracked) and does not crash", async () => {
+    mockSavePosition.mockResolvedValue({ ok: false, kind: "error" });
+    const result = await renderAndOpenGate({
+      progress: { initialPositionSeconds: 0 },
+    });
+    const video = document.querySelector("video") as HTMLVideoElement;
+    video.currentTime = 70;
+    // The unmount-cleanup flush runs after React has already detached
+    // videoRef.current, so it falls back to lastPositionRef — which is only
+    // kept fresh by timeupdate. Drive one so the snapshot isn't still {0, null}.
+    await act(async () => {
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+
+    await act(async () => {
+      result.unmount();
+    });
+
+    expect(mockSavePosition).toHaveBeenCalled();
+  });
+
+  it("suppresses the chip while a terminal overlay is showing, even with a sustained failure streak", async () => {
+    mockSavePosition.mockResolvedValue({ ok: false, kind: "error" });
+    await renderAndOpenGate({ progress: { initialPositionSeconds: 0 } });
+    const video = document.querySelector("video") as HTMLVideoElement;
+
+    vi.useFakeTimers();
+    try {
+      await driveTrackedSaveCycle(video, 10);
+      await driveTrackedSaveCycle(video, 20);
+      await driveTrackedSaveCycle(video, 30);
+      expect(screen.getByTestId("save-failure-chip")).toBeInTheDocument();
+
+      // Force a terminal status (e.g. watch-time cap) — the full-screen
+      // terminal overlay must win over the quiet failure chip.
+      await act(async () => {
+        _latestStatusCallback?.("capped");
+      });
+
+      expect(
+        screen.queryByTestId("save-failure-chip"),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
