@@ -1412,4 +1412,95 @@ describe("CourseTreeEditor", () => {
       expect(screen.getByRole("button", { name: /unpublish course/i })).toBeInTheDocument();
     });
   });
+
+  // F8 — the Retry/Re-upload/Add-video file-picker labels are promoted from
+  // a plain text-link (`underline`) to an outline-button style
+  // (`buttonVariants({ variant: "outline", size: "sm" })`), matching the
+  // "Edit chapters" link's outline-button treatment (course-tree-editor.tsx
+  // ~L991). Assert on two stable class tokens from that variant/size pair
+  // (`border-border` — the outline variant's border color, `h-8` — the "sm"
+  // size's fixed height) rather than the whole brittle class string, and
+  // assert `underline` is gone. Each label must still directly wrap its
+  // `<input type="file">` — that's what keeps the native no-JS file picker
+  // working.
+  describe("outline-button styling for file-picker labels (F8)", () => {
+    function labelFor(input: HTMLElement): HTMLLabelElement {
+      const label = input.closest("label");
+      if (!label) throw new Error("expected the file input to be wrapped in a <label>");
+      return label;
+    }
+
+    it("styles the 'Add video' label (no video yet) as an outline button, not an underlined link", () => {
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
+
+      const input = screen.getByLabelText(/upload video for lesson a/i);
+      const label = labelFor(input);
+
+      expect(label).toHaveClass("border-border", "h-8");
+      expect(label).not.toHaveClass("underline");
+    });
+
+    it("styles the 'Re-upload' label (errored bunnyStatus, no in-flight upload) as an outline button", () => {
+      const tree: AdminCourseTree = {
+        sections: [
+          {
+            id: "sec-1",
+            title: "Section One",
+            order: 1,
+            lessons: [
+              {
+                id: "les-1",
+                title: "Lesson A",
+                order: 1,
+                bunnyVideoId: "guid-1",
+                bunnyStatus: "errored",
+                durationSeconds: null,
+                published: true,
+              },
+            ],
+          },
+        ],
+      };
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={tree} isAdmin={false} />);
+
+      const input = screen.getByLabelText(/re-upload video for lesson a/i);
+      const label = labelFor(input);
+
+      expect(label).toHaveClass("border-border", "h-8");
+      expect(label).not.toHaveClass("underline");
+    });
+
+    it("styles the 'Retry' label (in-flight tus upload failure) as an outline button", async () => {
+      mockCreateVideo.mockResolvedValue({
+        ok: true,
+        guid: "g1",
+        upload: {
+          ok: true,
+          endpoint: "https://video.bunnycdn.com/tusupload",
+          libraryId: "L",
+          guid: "g1",
+          signature: "s",
+          expiration: 123,
+        },
+      });
+      const user = userEvent.setup();
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={TWO_SECTION_TREE} isAdmin={false} />);
+
+      const inputA = screen.getByLabelText(/upload video for lesson a/i);
+      await user.upload(inputA, makeFile());
+
+      await waitFor(() => expect(mockCapturedTusOptions.length).toBe(1));
+
+      await act(async () => {
+        mockCapturedTusOptions[0].onError?.(new Error("boom"));
+      });
+
+      expect(screen.getByText(/upload failed\. retry\./i)).toBeInTheDocument();
+      const retryInput = screen.getByLabelText(/upload video for lesson a/i);
+      const label = labelFor(retryInput);
+
+      expect(label).toHaveClass("border-border", "h-8");
+      expect(label).not.toHaveClass("underline");
+    });
+  });
 });

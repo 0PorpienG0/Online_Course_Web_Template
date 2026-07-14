@@ -1085,7 +1085,7 @@ export function CourseTreeEditor({
                               <p role="alert" className="text-sm text-destructive">
                                 {upload.message}
                               </p>
-                              <label className="inline-flex cursor-pointer items-center text-sm underline">
+                              <label className={buttonVariants({ variant: "outline", size: "sm" })}>
                                 Retry
                                 <input
                                   type="file"
@@ -1138,7 +1138,7 @@ export function CourseTreeEditor({
                                 <p role="alert" className="text-sm text-destructive">
                                   {statusBadgeText(lesson.bunnyStatus)}
                                 </p>
-                                <label className="inline-flex cursor-pointer items-center text-sm underline">
+                                <label className={buttonVariants({ variant: "outline", size: "sm" })}>
                                   Re-upload
                                   <input
                                     type="file"
@@ -1167,7 +1167,7 @@ export function CourseTreeEditor({
                         }
 
                         return (
-                          <label className="inline-flex cursor-pointer items-center text-sm underline">
+                          <label className={buttonVariants({ variant: "outline", size: "sm" })}>
                             Add video
                             <input
                               type="file"
