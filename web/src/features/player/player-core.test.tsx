@@ -401,6 +401,25 @@ describe("PlayerCore — sustained save-failure chip (F21)", () => {
     }
   });
 
+  it("Fix 3c: sits in the top-left slot (left-3 top-3) freed by the relocated budget chip", async () => {
+    mockSavePosition.mockResolvedValue({ ok: false, kind: "error" });
+    await renderAndOpenGate({ progress: { initialPositionSeconds: 0 } });
+    const video = document.querySelector("video") as HTMLVideoElement;
+
+    vi.useFakeTimers();
+    try {
+      await driveTrackedSaveCycle(video, 10);
+      await driveTrackedSaveCycle(video, 20);
+      await driveTrackedSaveCycle(video, 30);
+      const chip = screen.getByTestId("save-failure-chip");
+      expect(chip.className).toContain("left-3");
+      expect(chip.className).toContain("top-3");
+      expect(chip.className).not.toContain("top-12");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("clears after a later successful tracked save", async () => {
     mockSavePosition.mockResolvedValue({ ok: false, kind: "error" });
     await renderAndOpenGate({ progress: { initialPositionSeconds: 0 } });

@@ -2074,25 +2074,28 @@ export function PlayerCore({
       {/* Watch-budget quiet chip — z-5. Strictly BELOW the watermark (z-10,
           forensic — must never be occluded) and pointer-events-none so it
           never intercepts clicks. Renders nothing until the session pushes a
-          remaining budget within the quiet threshold (watchWarningText). */}
-      <WatchBudgetChip remaining={remaining} />
+          remaining budget within the quiet threshold (watchWarningText).
+          Fix 3c — lives top-RIGHT (right-3 top-3; top-14 in pseudo-fullscreen
+          to clear the exit-✕ button), freeing the top-left top-3 slot for
+          the F21 save-failure chip below. */}
+      <WatchBudgetChip remaining={remaining} isPseudoFullscreen={isPseudoFullscreen} />
 
       {/* F21 — sustained save-failure chip. Mirrors WatchBudgetChip's shape
-          (role=status/aria-live=polite/pointer-events-none/z-5) but sits at
-          top-12 so it never collides with the budget chip at top-3. Only
-          appears after 3+ CONSECUTIVE tracked (active-playback) write errors;
-          a later successful tracked save resets the streak and hides it.
-          Gated on `progress` — authoring has no progress capability, never
-          writes, and must never show this. Suppressed under a terminal
-          overlay: a capped/ended/logged-out/taken-over screen already owns
-          the user's attention, and this chip would just be visual noise
-          underneath it. */}
+          (role=status/aria-live=polite/pointer-events-none/z-5). Fix 3c moved
+          the budget chip to the top-right, freeing top-left top-3 for this
+          chip. Only appears after 3+ CONSECUTIVE tracked (active-playback)
+          write errors; a later successful tracked save resets the streak and
+          hides it. Gated on `progress` — authoring has no progress
+          capability, never writes, and must never show this. Suppressed
+          under a terminal overlay: a capped/ended/logged-out/taken-over
+          screen already owns the user's attention, and this chip would just
+          be visual noise underneath it. */}
       {chipVisible(saveFailureCount) && !showTerminalOverlay && progress && (
         <div
           data-testid="save-failure-chip"
           role="status"
           aria-live="polite"
-          className="pointer-events-none absolute left-3 top-12 z-[5] rounded-md border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] font-medium text-white/70 backdrop-blur"
+          className="pointer-events-none absolute left-3 top-3 z-[5] rounded-md border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] font-medium text-white/70 backdrop-blur"
         >
           Trouble saving your progress
         </div>
@@ -2100,8 +2103,9 @@ export function PlayerCore({
 
       {/* Fix 2 — "Tap to unmute" chip: shown only when the two-stage
           autoplay attempt was blocked unmuted and had to fall back to a
-          muted autoplay. Sits at top-24 — below the budget chip (top-3) and
-          the save-failure chip (top-12) so none collide. Unlike those two
+          muted autoplay. Sits at top-24 in the left column, below the
+          save-failure chip (top-3), so the two never collide. (The budget
+          chip now lives in the top-right column per Fix 3c.) Unlike those
           quiet chips this one is INTERACTIVE (pointer-events-auto, a real
           button) since its whole point is to be tapped; it also still
           auto-clears after UNMUTE_CHIP_DURATION_MS so it never lingers for a

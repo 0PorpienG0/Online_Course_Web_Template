@@ -9,14 +9,25 @@
 // z-10 and must NEVER be occluded (forensic requirement). This chip sits at
 // z-5 — strictly below the watermark — and is pointer-events-none so it can
 // never intercept clicks meant for the video/controls beneath/above it.
+//
+// Fix 3c — the chip lives in the top-RIGHT corner (right-3 top-3 windowed).
+// In pseudo-fullscreen it drops to top-14 so it clears the fullscreen exit-✕
+// button, which is pinned top-right (size-9, ~0.75rem inset) in that mode.
+// This frees the top-left top-3 slot, now reclaimed by the F21 save-failure
+// chip in player-core.tsx.
 
+import { cn } from "@/shared/utils/cn";
 import { watchWarningText } from "./watch-budget";
 
 export interface WatchBudgetChipProps {
   remaining: number | null;
+  isPseudoFullscreen?: boolean;
 }
 
-export function WatchBudgetChip({ remaining }: WatchBudgetChipProps) {
+export function WatchBudgetChip({
+  remaining,
+  isPseudoFullscreen,
+}: WatchBudgetChipProps) {
   const text = watchWarningText(remaining);
   if (text === null) return null;
 
@@ -28,7 +39,10 @@ export function WatchBudgetChip({ remaining }: WatchBudgetChipProps) {
       // just shown visually. Chip is pointer-events-none / display-only.
       role="status"
       aria-live="polite"
-      className="pointer-events-none absolute left-3 top-3 z-[5] rounded-md border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] font-medium text-white/70 backdrop-blur"
+      className={cn(
+        "pointer-events-none absolute z-[5] rounded-md border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] font-medium text-white/70 backdrop-blur",
+        isPseudoFullscreen ? "right-3 top-14" : "right-3 top-3",
+      )}
     >
       {text}
     </div>

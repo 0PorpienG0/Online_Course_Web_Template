@@ -54,3 +54,26 @@ describe("WatchBudgetChip — stacking / interaction contract", () => {
     expect(node.className.includes("pointer-events-none")).toBe(true);
   });
 });
+
+describe("WatchBudgetChip — Fix 3c: top-right position", () => {
+  it("sits top-right (right-3 top-3) when windowed", () => {
+    render(<WatchBudgetChip remaining={480} />);
+    const node = screen.getByTestId("watch-budget-chip");
+    expect(node.className).toContain("right-3");
+    expect(node.className).toContain("top-3");
+    expect(node.className).not.toContain("left-3");
+  });
+
+  it("drops to top-14 in pseudo-fullscreen to clear the exit button", () => {
+    render(<WatchBudgetChip remaining={480} isPseudoFullscreen />);
+    const node = screen.getByTestId("watch-budget-chip");
+    expect(node.className).toContain("right-3");
+    expect(node.className).toContain("top-14");
+    expect(node.className).not.toContain("left-3");
+  });
+
+  it("still renders nothing when text is null, even in pseudo-fullscreen", () => {
+    render(<WatchBudgetChip remaining={null} isPseudoFullscreen />);
+    expect(screen.queryByTestId("watch-budget-chip")).not.toBeInTheDocument();
+  });
+});
