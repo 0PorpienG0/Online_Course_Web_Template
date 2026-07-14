@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono, Roboto } from "next/font/google";
+import { Geist, Geist_Mono, Roboto, Bai_Jamjuree, Anuphan } from "next/font/google";
 import "./globals.css";
 import { IosInstallHint } from "@/shared/ui/ios-install-hint";
 
@@ -22,6 +22,24 @@ const roboto = Roboto({
   weight: ["400", "500", "600", "700", "800"],
 });
 
+// Bai Jamjuree — Thai display face (headings, card titles, chapter names).
+// Not a variable font, so weight is required. DESIGN.md > Typography.
+const baiJamjuree = Bai_Jamjuree({
+  variable: "--font-bai-jamjuree",
+  subsets: ["thai", "latin"],
+  weight: ["500", "600", "700"],
+  display: "swap",
+});
+
+// Anuphan — Thai body/UI/data face (body copy, buttons, labels, all numbers).
+// Variable font. DESIGN.md > Typography.
+const anuphan = Anuphan({
+  variable: "--font-anuphan",
+  subsets: ["thai", "latin"],
+  weight: ["400", "500", "600"],
+  display: "swap",
+});
+
 export const metadata: Metadata = {
   title: "Online Course Platform",
   description: "On-demand video courses with a traceable, watermarked player.",
@@ -41,8 +59,9 @@ export const metadata: Metadata = {
 };
 
 // Drives <meta name="theme-color"> — colours the mobile browser UI / splash.
+// #FBFAF8 is DESIGN.md's light-theme page background.
 export const viewport: Viewport = {
-  themeColor: "#000000",
+  themeColor: "#FBFAF8",
 };
 
 export default function RootLayout({
@@ -52,8 +71,8 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} ${roboto.variable} h-full antialiased`}
+      lang="th"
+      className={`${geistSans.variable} ${geistMono.variable} ${roboto.variable} ${baiJamjuree.variable} ${anuphan.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
         {children}
