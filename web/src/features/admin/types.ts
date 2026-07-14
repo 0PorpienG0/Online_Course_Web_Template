@@ -18,7 +18,8 @@ export type AdminAction =
   | "forceRelease"
   | "register"
   | "createCourse"
-  | "manageCourse";
+  | "manageCourse"
+  | "resetPassword";
 
 /** Course access policy — the subset of a Course row that drives terms. */
 export interface CoursePolicy {
@@ -196,6 +197,15 @@ export type CreateStudentResult =
 /** Admin-direct new-account creation (Better Auth admin plugin createUser). */
 export interface UserProvisionStore {
   createStudent(input: { email: string; name: string; password: string }): Promise<CreateStudentResult>;
+}
+
+// ---------------------------------------------------------------------------
+// ST-3 — admin-gated password reset (D2) + arm mustChangePassword (D6).
+// ---------------------------------------------------------------------------
+
+/** Admin-gated password reset (Better Auth admin plugin setUserPassword). */
+export interface PasswordResetStore {
+  resetPassword(userId: string, newPassword: string): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------

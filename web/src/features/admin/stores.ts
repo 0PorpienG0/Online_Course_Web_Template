@@ -7,6 +7,7 @@
 
 import "server-only";
 
+import { headers } from "next/headers";
 import { prisma } from "@/shared/db/client";
 import { auth } from "@/features/auth/auth";
 import type {
@@ -25,6 +26,7 @@ import type {
   CoursePolicy,
   UserProvisionStore,
   CreateStudentResult,
+  PasswordResetStore,
   EnrollmentListStore,
   EnrolledCourseRow,
   CourseRosterListStore,
@@ -557,6 +559,19 @@ export const userProvisionStore = {
           role: "student" as "admin" | "user",
         },
       });
+
+      // D6: arm the force-change flag on every admin-direct registration.
+      // Best-effort — a failed arm must not fail account creation (the
+      // account already exists at this point).
+      try {
+        await prisma.user.update({
+          where: { id: res.user.id },
+          data: { mustChangePassword: true },
+        });
+      } catch (err) {
+        console.warn("createStudent: failed to arm mustChangePassword", err);
+      }
+
       return { ok: true, userId: res.user.id };
     } catch (err) {
       if (isDuplicateEmailError(err)) {
@@ -566,6 +581,27 @@ export const userProvisionStore = {
     }
   },
 } satisfies UserProvisionStore;
+
+// ---------------------------------------------------------------------------
+// ST-3 — Prisma/Better-Auth-backed PasswordResetStore: admin-gated password
+// reset (D2) + re-arm mustChangePassword (D6).
+//
+// CRITICAL (security): unlike createUser, auth.api.setUserPassword goes
+// through adminMiddleware, which REQUIRES a session (getSessionFromCtx(ctx);
+// if (!session) throw UNAUTHORIZED) — there is no headerless bypass. So we
+// forward the admin's own request headers (verified: it mints no session and
+// sets no cookie, so the admin's own session cookie is never swapped for the
+// target student's). The default `admin` role holds the `user:set-password`
+// permission, so an admin session passes the endpoint's permission check.
+// ---------------------------------------------------------------------------
+
+export const passwordResetStore = {
+  async resetPassword(userId: string, newPassword: string): Promise<void> {
+    await auth.api.setUserPassword({ body: { newPassword, userId }, headers: await headers() });
+    // Re-arm the force-change flag — setUserPassword only rewrites the hash.
+    await prisma.user.update({ where: { id: userId }, data: { mustChangePassword: true } });
+  },
+} satisfies PasswordResetStore;
 
 // ---------------------------------------------------------------------------
 // Chapter creation tool PR-A (T2) — Prisma-backed ChapterStore: in-video
