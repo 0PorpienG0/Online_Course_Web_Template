@@ -4,14 +4,23 @@
 // one, see their owner-scoped enrolled courses (admin=all, teacher=owned via
 // listEnrollmentsForUserAction), and revoke access per course. The revoke
 // action is the real authorization boundary — this is only the surface.
+//
+// ST-4 (D2 + D7): the selected-student block also offers a "Reset password"
+// action (resetStudentPasswordAction — admin-only; teachers get the mapped
+// admin_only copy). On success it shows the new temp password via the
+// shared, robust CopyButton (F4) plus a ready-to-paste invite message
+// (buildInviteText).
 
 import { useState } from "react";
 
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
+import { CopyButton } from "@/shared/ui/copy-button";
 import { searchStudentsAction } from "@/features/admin/search-students";
 import { listEnrollmentsForUserAction } from "@/features/admin/list-enrollments";
 import { revokeEnrollmentAction } from "@/features/admin/revoke";
+import { resetStudentPasswordAction } from "@/features/admin/reset-password";
+import { buildInviteText } from "@/features/admin/invite-text";
 import type { UserOption, EnrolledCourseRow } from "@/features/admin/types";
 import { authzReasonCopy } from "./authz-reason-copy";
 
@@ -34,6 +43,10 @@ export function RevokeForm() {
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetTempPassword, setResetTempPassword] = useState<string | null>(null);
+
   async function runSearch() {
     setSearching(true);
     const found = await searchStudentsAction(query);
@@ -46,10 +59,25 @@ export function RevokeForm() {
     setCourses([]);
     setError(null);
     setStatusMessage(null);
+    setResetError(null);
+    setResetTempPassword(null);
     setLoadingCourses(true);
     const found = await listEnrollmentsForUserAction(user.id);
     setCourses(found);
     setLoadingCourses(false);
+  }
+
+  async function handleResetPassword() {
+    if (!selectedUser) return;
+    setResetBusy(true);
+    setResetError(null);
+    const res = await resetStudentPasswordAction({ targetUserId: selectedUser.id });
+    setResetBusy(false);
+    if (res.ok) {
+      setResetTempPassword(res.tempPassword);
+    } else {
+      setResetError(REASON_COPY[res.reason] ?? "Something went wrong.");
+    }
   }
 
   async function handleRevoke(course: EnrolledCourseRow) {
@@ -69,6 +97,9 @@ export function RevokeForm() {
       setError(REASON_COPY[res.reason] ?? "Something went wrong.");
     }
   }
+
+  const loginUrl =
+    typeof window !== "undefined" ? `${window.location.origin}/login` : "/login";
 
   return (
     <div className="space-y-8">
@@ -126,6 +157,48 @@ export function RevokeForm() {
           <div className="space-y-0.5">
             <p className="text-sm font-medium">{selectedUser.name}</p>
             <p className="text-sm text-muted-foreground">{selectedUser.email}</p>
+          </div>
+
+          <div className="space-y-2 border-t border-border pt-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleResetPassword()}
+              disabled={resetBusy}
+            >
+              {resetBusy ? "Resetting…" : "Reset password"}
+            </Button>
+            {resetTempPassword && (
+              <div className="space-y-2 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="rounded-lg border border-border bg-muted px-3 py-1.5 text-sm">
+                    {resetTempPassword}
+                  </code>
+                  <CopyButton value={resetTempPassword} label="Copy" aria-label="Copy password" />
+                </div>
+                <p className="rounded-lg border border-border bg-muted px-3 py-2 text-muted-foreground">
+                  {buildInviteText({
+                    loginUrl,
+                    email: selectedUser.email,
+                    tempPassword: resetTempPassword,
+                  })}
+                </p>
+                <CopyButton
+                  value={buildInviteText({
+                    loginUrl,
+                    email: selectedUser.email,
+                    tempPassword: resetTempPassword,
+                  })}
+                  label="Copy invite"
+                  aria-label="Copy invite"
+                />
+              </div>
+            )}
+            {resetError && (
+              <p role="alert" className="text-sm text-destructive">
+                {resetError}
+              </p>
+            )}
           </div>
 
           {loadingCourses && (
