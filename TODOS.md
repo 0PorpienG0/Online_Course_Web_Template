@@ -60,6 +60,40 @@ Not yet built. Branches `features/player` off `features/video-protect`.
 - [ ] **Bunny allowed-referrer:** allow `localhost` during the C1 spike; re-set to the Vercel
   domain at **DP3**. (Also noted in PHASE1-BUILD Lane C blast radius.)
 
+## Design system apply — Refined Studio (from /plan-design-review 2026-07-14)
+
+State-coverage gaps found in code during the design review. The core DESIGN.md
+code-apply (fonts, tokens, radius, `lang="th"`, tabular-nums) is tracked separately as
+the next build; these are the deferrable state holes locked as "must-fix" in DESIGN.md.
+
+- [ ] **Branded error boundary (`error.tsx` / `global-error.tsx`).**
+  - **Surfaced by:** `/plan-design-review` (2026-07-14), Pass 2 states audit.
+  - **What:** There is no `error.tsx` or `global-error.tsx` anywhere under `web/src/app`
+    (confirmed repo-wide). Any unhandled server-render exception (e.g. a Prisma
+    connection failure) on the dashboard, course outline, watch, or admin surfaces
+    renders Next.js's default error page.
+  - **Why:** Single biggest structural states gap; a raw framework error page breaks the
+    "calm private studio" feel exactly when something is already wrong.
+  - **Where to start:** add a root `app/global-error.tsx` + at least an `(app)/error.tsx`
+    using the Interaction-States "error" pattern in DESIGN.md — reason-generic copy
+    (Thai), calm surface, one "กลับหน้าหลัก / back home" action. Tokens, no raw palette.
+  - **Depends on:** nothing. Pairs with the DESIGN.md states section.
+
+- [ ] **Three small empty/loading state holes.**
+  - **Surfaced by:** `/plan-design-review` (2026-07-14), Pass 2 states audit.
+  - **What & where:**
+    1. **Dashboard has no `loading.tsx`** (`app/(app)/page.tsx`) though it makes several
+       sequential DB calls (`getMyCourses`, `getViewerRole`, `courseStore.listOwnedBy`);
+       its siblings `/courses/[slug]` and `/watch/[lessonId]` both have one.
+    2. **Empty course-outline renders a bare box** — `course-outline.tsx:196-259` maps
+       `outline.chapters` with no empty branch, so a 0-chapter enrolled course shows an
+       empty bordered box. Apply the empty pattern ("ยังไม่มีบทเรียน — No lessons yet").
+    3. **Zero-result student search shows nothing** — `enroll-form.tsx:126` and
+       `revoke-form.tsx:132` gate the list on `length > 0`, so a real zero-result search
+       is indistinguishable from "haven't searched." Add "ไม่พบนักเรียน / No students found."
+  - **Why:** Empty states are features; these read as broken/blank at first-use moments.
+  - **Depends on:** nothing; each is an isolated component/route edit.
+
 ## Lane C — live half still owed (human + Bunny creds; hermetic core landed 2026-06-14)
 
 The whole offline Lane C core (C2/C3 routes, C4 controller, pure signer, 101 Vitest tests) is built

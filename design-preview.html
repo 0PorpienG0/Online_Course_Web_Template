@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="th" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Refined Studio — ตัวอย่างระบบดีไซน์</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Trirong:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Anuphan:wght@400;500;600;700&family=Maitree:wght@400;500;600&family=Sarabun:wght@400;500;600;700&family=Bai+Jamjuree:wght@400;500;600;700&family=Noto+Serif+Thai:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Chonburi&family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=Geist:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@400;500;600&family=Geist+Mono:wght@400;500&family=JetBrains+Mono:wght@400;500&family=DM+Mono:wght@400;500&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --font-display: 'Geist', 'Bai Jamjuree', system-ui, sans-serif;
+    --font-sans: 'Geist', 'Anuphan', system-ui, sans-serif;
+    --font-mono: 'Geist Mono', ui-monospace, monospace;
+    --r: 8px;
+    --r-sm: 5px;
+    --r-lg: 12px;
+    --r-full: 9999px;
+  }
+  [data-theme="light"] {
+    --bg: #FBFAF8;
+    --surface: #FFFFFF;
+    --surface-2: #F6F3EE;
+    --ink: #2A2723;
+    --muted: #6E675E;
+    --border: #E7E3DD;
+    --ember: #BE6E2C;
+    --ember-hover: #A85F24;
+    --ember-soft: #F6EADB;
+    --on-ember: #FFFBF6;
+    --success: #3E9B6C;
+    --warning: #C68A0F;
+    --error: #C8412F;
+    --shadow: 0 1px 2px rgba(42,39,35,.06), 0 8px 24px rgba(42,39,35,.05);
+  }
+  [data-theme="dark"] {
+    --bg: #1C1A17;
+    --surface: #242019;
+    --surface-2: #2B2620;
+    --ink: #F4F1EC;
+    --muted: #A39A8D;
+    --border: rgba(255,255,255,.10);
+    --ember: #D98A3D;
+    --ember-hover: #E59A50;
+    --ember-soft: rgba(217,138,61,.14);
+    --on-ember: #1C1A17;
+    --success: #59B587;
+    --warning: #E0B54B;
+    --error: #E8695A;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 32px rgba(0,0,0,.35);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-weight: 400;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+    transition: background .3s ease, color .3s ease;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 28px; }
+  h1,h2,h3 { font-family: var(--font-display); font-weight: 600; letter-spacing: -.005em; line-height: 1.2; }
+
+  .topbar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 16px 28px;
+    background: color-mix(in oklab, var(--bg) 82%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-family: var(--font-display); font-weight: 600; font-size: 20px; }
+  .brand .dot { width: 12px; height: 12px; border-radius: var(--r-full); background: var(--ember); box-shadow: 0 0 0 4px var(--ember-soft); }
+  .toggle {
+    font-family: var(--font-sans); font-size: 13px; font-weight: 500;
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 8px 14px; border-radius: var(--r-full);
+    border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer;
+    transition: border-color .2s;
+  }
+  .toggle:hover { border-color: var(--ember); }
+
+  .hero { padding: 76px 0 40px; }
+  .eyebrow { font-family: var(--font-sans); font-size: 12px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--ember); margin-bottom: 20px; }
+  .hero h1 { font-size: clamp(38px, 6vw, 68px); font-weight: 500; letter-spacing: -.01em; line-height: 1.25; }
+  .hero h1 em { font-style: italic; color: var(--ember); font-weight: 500; }
+  .hero p { font-size: 18px; color: var(--muted); max-width: 46ch; margin: 22px 0 32px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+
+  .btn { font-family: var(--font-sans); font-size: 14px; font-weight: 500; cursor: pointer;
+    padding: 11px 20px; border-radius: var(--r); border: 1px solid transparent; transition: all .18s ease; }
+  .btn-primary { background: var(--ember); color: var(--on-ember); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  .btn-primary:hover { background: var(--ember-hover); transform: translateY(-1px); }
+  .btn-secondary { background: var(--surface); color: var(--ink); border-color: var(--border); }
+  .btn-secondary:hover { border-color: var(--ember); }
+  .btn-ghost { background: transparent; color: var(--ink); }
+  .btn-ghost:hover { background: var(--surface-2); }
+  .btn-sm { padding: 7px 13px; font-size: 13px; }
+
+  section { padding: 44px 0; border-top: 1px solid var(--border); }
+  .kicker { font-family: var(--font-sans); font-weight: 600; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 22px; }
+  .sec-h { font-size: 28px; font-weight: 600; margin-bottom: 6px; }
+  .sec-sub { color: var(--muted); margin-bottom: 28px; max-width: 62ch; }
+
+  .spec { display: grid; gap: 26px; }
+  .spec-row { display: grid; grid-template-columns: 150px 1fr; gap: 24px; align-items: baseline; padding-bottom: 22px; border-bottom: 1px solid var(--border); }
+  .spec-row:last-child { border-bottom: none; }
+  .spec-label { font-family: var(--font-mono); font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .t-display { font-family: var(--font-display); font-size: 40px; font-weight: 500; letter-spacing: -.01em; line-height: 1.2; }
+  .t-display em { font-style: italic; color: var(--ember); }
+  .t-h { font-family: var(--font-display); font-size: 24px; font-weight: 600; }
+  .t-body { font-size: 16px; max-width: 60ch; color: var(--ink); }
+  .t-data { font-family: var(--font-sans); font-size: 15px; font-variant-numeric: tabular-nums; }
+  .t-mono { font-family: var(--font-mono); font-size: 14px; color: var(--muted); }
+
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px,1fr)); gap: 14px; }
+  .sw { border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; background: var(--surface); }
+  .sw .chip { height: 68px; }
+  .sw .meta { padding: 10px 12px; }
+  .sw .nm { font-size: 13px; font-weight: 500; }
+  .sw .hx { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+
+  .grid { display: grid; gap: 18px; }
+  .cols-3 { grid-template-columns: repeat(3, 1fr); }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 20px; box-shadow: var(--shadow); }
+  .card h4 { font-family: var(--font-display); font-size: 18px; font-weight: 600; margin-bottom: 6px; }
+  .card p { font-size: 14px; color: var(--muted); }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; padding: 3px 11px; border-radius: var(--r-full); }
+  .badge-ember { background: var(--ember-soft); color: var(--ember); }
+  .badge-ok { background: color-mix(in oklab, var(--success) 16%, transparent); color: var(--success); }
+  .badge-warn { background: color-mix(in oklab, var(--warning) 18%, transparent); color: var(--warning); }
+  .input { width: 100%; font-family: var(--font-sans); font-size: 14px; padding: 10px 13px; border-radius: var(--r); border: 1px solid var(--border); background: var(--bg); color: var(--ink); }
+  .input:focus { outline: none; border-color: var(--ember); box-shadow: 0 0 0 3px var(--ember-soft); }
+  .label { font-size: 12px; font-weight: 500; color: var(--muted); display: block; margin-bottom: 6px; }
+  .alert { display: flex; gap: 11px; padding: 12px 15px; border-radius: var(--r); font-size: 14px; border: 1px solid var(--border); align-items: flex-start; }
+  .alert .bar { width: 3px; align-self: stretch; border-radius: var(--r-full); flex: none; }
+  .alert-ok .bar { background: var(--success); } .alert-warn .bar { background: var(--warning); } .alert-err .bar { background: var(--error); }
+
+  .mock { border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); box-shadow: var(--shadow); }
+  .mock-head { padding: 8px 14px; border-bottom: 1px solid var(--border); display: flex; gap: 7px; align-items: center; background: var(--surface-2); }
+  .mock-head .d { width: 10px; height: 10px; border-radius: var(--r-full); background: var(--border); }
+  .mock-head .u { margin-left: 10px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+  .mock-body { padding: 22px; }
+
+  .dash-top { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 20px; flex-wrap: wrap; gap: 12px; }
+  .dash-top h3 { font-size: 26px; }
+  .stat { display: flex; gap: 22px; }
+  .stat .v { font-family: var(--font-display); font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .stat .k { font-size: 12px; color: var(--muted); }
+  .course-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 14px; }
+  .cc { border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; background: var(--bg); }
+  .cc .thumb { height: 84px; background: linear-gradient(135deg, var(--surface-2), var(--ember-soft)); position: relative; }
+  .cc .thumb .pill { position: absolute; left: 10px; top: 10px; }
+  .cc .cbody { padding: 12px; }
+  .cc .cbody .ct { font-family: var(--font-display); font-size: 16px; font-weight: 600; margin-bottom: 8px; }
+  .prog { height: 5px; border-radius: var(--r-full); background: var(--surface-2); overflow: hidden; }
+  .prog i { display: block; height: 100%; background: var(--ember); border-radius: var(--r-full); }
+  .prog-meta { font-size: 11px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+
+  .outline { display: grid; grid-template-columns: 1fr 230px; gap: 22px; }
+  .chap { margin-bottom: 16px; }
+  .chap .cnum { font-family: var(--font-mono); font-size: 11px; color: var(--ember); letter-spacing: .05em; }
+  .chap .cname { font-family: var(--font-display); font-size: 19px; font-weight: 600; margin: 3px 0 10px; }
+  .les { display: flex; align-items: center; gap: 11px; padding: 9px 12px; border-radius: var(--r); font-size: 14px; }
+  .les.active { background: var(--ember-soft); color: var(--ember); font-weight: 500; }
+  .les .ico { width: 18px; height: 18px; border-radius: var(--r-full); border: 1.5px solid var(--muted); flex: none; }
+  .les.active .ico { border-color: var(--ember); background: var(--ember); }
+  .les .dur { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .rail { background: var(--surface-2); border-radius: var(--r); padding: 16px; height: fit-content; }
+  .rail .rt { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 12px; }
+  .ring { display: flex; align-items: center; gap: 12px; }
+  .ring .big { font-family: var(--font-display); font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .player { background: #0E0D0B; border-radius: var(--r-lg); overflow: hidden; position: relative; aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; }
+  .player .stage { position: absolute; inset: 0; background:
+      radial-gradient(120% 90% at 50% 40%, rgba(217,138,61,.10), transparent 60%),
+      linear-gradient(160deg, #14120F, #0E0D0B); }
+  .player .wm { position: absolute; right: 18px; top: 16px; font-family: var(--font-mono); font-size: 11px; color: rgba(255,255,255,.16); letter-spacing: .04em; }
+  .player .center { position: relative; z-index: 2; text-align: center; }
+  .player .play { width: 62px; height: 62px; border-radius: var(--r-full); background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.18); display: inline-flex; align-items: center; justify-content: center; backdrop-filter: blur(6px); }
+  .player .play::after { content:''; border-left: 15px solid rgba(255,255,255,.92); border-top: 9px solid transparent; border-bottom: 9px solid transparent; margin-left: 4px; }
+  .player .chrome { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; padding: 14px 16px 13px; background: linear-gradient(transparent, rgba(0,0,0,.55)); }
+  .player .scrub { height: 4px; border-radius: var(--r-full); background: rgba(255,255,255,.20); position: relative; margin-bottom: 11px; }
+  .player .scrub i { position: absolute; left: 0; top: 0; bottom: 0; width: 42%; background: var(--ember); border-radius: var(--r-full); }
+  .player .scrub i::after { content:''; position: absolute; right: -5px; top: 50%; transform: translateY(-50%); width: 11px; height: 11px; border-radius: var(--r-full); background: #fff; box-shadow: 0 0 0 3px rgba(217,138,61,.4); }
+  .player .ctrls { display: flex; align-items: center; gap: 16px; color: rgba(255,255,255,.85); font-size: 12px; font-variant-numeric: tabular-nums; font-family: var(--font-mono); }
+  .player .budget { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-sans); background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); padding: 4px 11px; border-radius: var(--r-full); font-size: 11px; }
+  .player .budget .d { width: 6px; height: 6px; border-radius: 50%; background: var(--ember); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; padding: 0 14px 12px; border-bottom: 1px solid var(--border); }
+  td { padding: 13px 14px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: none; }
+  .avatar { width: 30px; height: 30px; border-radius: var(--r-full); background: var(--ember-soft); color: var(--ember); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; margin-right: 10px; vertical-align: middle; }
+  .cell-name { display: inline-flex; align-items: center; }
+
+  footer { padding: 50px 0 70px; color: var(--muted); font-size: 13px; text-align: center; border-top: 1px solid var(--border); }
+  .note { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+
+  @media (max-width: 760px) {
+    .cols-3, .course-grid { grid-template-columns: 1fr; }
+    .outline { grid-template-columns: 1fr; }
+    .spec-row { grid-template-columns: 1fr; gap: 8px; }
+    .t-display { font-size: 30px; }
+  }
+</style>
+</head>
+<body>
+  <div style="background:var(--ember-soft);color:var(--ember);font-family:var(--font-sans);font-size:12px;font-weight:600;text-align:center;padding:8px 16px;border-bottom:1px solid var(--border)">
+    ⚠ ตัวอย่าง/แซนด์บ็อกซ์เท่านั้น — DESIGN.md คือแหล่งอ้างอิงหลัก · Exploratory sandbox — DESIGN.md is the source of truth
+  </div>
+  <div class="topbar">
+    <div class="brand"><span class="dot"></span> Studio <span class="note" style="font-weight:400">· ชื่อแบรนด์ชั่วคราว</span></div>
+    <div class="row" style="gap:10px">
+      <select id="fontpick" class="toggle" onchange="setPairing(this.value)" style="padding-right:10px">
+        <option value="geometric" selected>อักษร: Bai Jamjuree + Anuphan (canonical — DESIGN.md)</option>
+        <option value="anuphan">อักษร: Anuphan ล้วน (โมเดิร์น อบอุ่น)</option>
+        <option value="plex">อักษร: IBM Plex Sans Thai ล้วน (โปรฯ คมชัด)</option>
+        <option value="maitree">อักษร: Maitree + Sarabun (เซริฟนุ่ม)</option>
+        <option value="refined">อักษร: Trirong + IBM Plex Sans Thai (superseded)</option>
+        <option value="noto">อักษร: Noto Serif + Sans Thai (กลาง ปลอดภัย)</option>
+        <option value="chonburi">อักษร: Chonburi + Anuphan (ดิสเพลย์หนา)</option>
+      </select>
+      <select id="latinpick" class="toggle" onchange="setLatin(this.value)" style="padding-right:10px">
+        <option value="geist" selected>อังกฤษ: Geist (canonical — ทุกบทบาท)</option>
+        <option value="match">อังกฤษ: ใช้ Latin ในตัวฟอนต์ไทย</option>
+        <option value="plex">อังกฤษ: IBM Plex Serif + Sans</option>
+        <option value="editorial">อังกฤษ: Fraunces + Geist</option>
+      </select>
+      <select id="monopick" class="toggle" onchange="setMono(this.value)" style="padding-right:10px">
+        <option value="geistmono">โมโน: Geist Mono (ในแอปตอนนี้)</option>
+        <option value="jetbrains">โมโน: JetBrains Mono</option>
+        <option value="dmmono">โมโน: DM Mono</option>
+        <option value="spacemono">โมโน: Space Mono</option>
+        <option value="plexmono">โมโน: IBM Plex Mono</option>
+        <option value="none">โมโน: ไม่ใช้ (ใช้ฟอนต์ปกติ)</option>
+      </select>
+      <button class="toggle" onclick="toggleTheme()"><span id="tglabel">◐ โหมดมืด</span></button>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div class="hero">
+      <div class="eyebrow">Refined Studio · ระบบดีไซน์</div>
+      <h1>ห้องเรียนที่เงียบสงบ<br>สำหรับการเรียนรู้อย่าง<em>จริงจัง</em></h1>
+      <p>โทนสีนิวทรัลอุ่น สีเน้นอำพัน และฟอนต์เซริฟเชิงบรรณาธิการ — พื้นที่พรีเมียมที่ให้เนื้อหาเป็นพระเอก และทุกอย่างอื่นถอยหลังไปอยู่เบื้องหลัง</p>
+      <div class="row">
+        <button class="btn btn-primary">ดูต่อ</button>
+        <button class="btn btn-secondary">เลือกคอร์ส</button>
+        <button class="btn btn-ghost">เข้าสู่ระบบ</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <section>
+      <div class="kicker">01 · ตัวอักษร / Typography</div>
+      <div class="sec-h">Trirong + IBM Plex Sans Thai</div>
+      <div class="sec-sub">Trirong (เซริฟ) รับบทบุคลิกบนหัวเรื่อง ส่วน IBM Plex Sans Thai ทำงานเงียบ ๆ สำหรับเนื้อหา ปุ่ม และตัวเลขในตาราง เพิ่มฟอนต์ใหม่แค่ตัวเดียว ได้บุคลิกเต็มที่</div>
+      <div class="spec">
+        <div class="spec-row"><span class="spec-label">Display / Trirong</span><span class="t-display">พื้นฐาน<em>แคลคูลัส</em></span></div>
+        <div class="spec-row"><span class="spec-label">Heading / Trirong</span><span class="t-h">บทที่ 3 · ลิมิตและความต่อเนื่อง</span></div>
+        <div class="spec-row"><span class="spec-label">Body / IBM Plex Sans Thai</span><span class="t-body">ทุกบทเรียนสตรีมพร้อมลายน้ำที่ผูกกับนักเรียนที่ลงทะเบียน เพื่อให้เนื้อหาพรีเมียมตรวจสอบย้อนกลับได้ โดยไม่รบกวนการรับชม</span></div>
+        <div class="spec-row"><span class="spec-label">Data / tnum</span><span class="t-data">ดูแล้ว 1,284 นาที · 42 บทเรียน · เสร็จ 96.5%</span></div>
+        <div class="spec-row"><span class="spec-label">Mono / IBM Plex Mono</span><span class="t-mono">session 8f3a · 2026-07-14T09:12Z · lease=active</span></div>
+      </div>
+
+      <div style="margin-top:34px;padding:22px;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--surface-2)">
+        <div style="font-size:13px;font-weight:600;margin-bottom:4px">ตัวเลข / ทรงเลขศูนย์ — Numerals &amp; the shape of zero</div>
+        <div style="font-size:13px;color:var(--muted);margin-bottom:18px">มองที่เลข 0 — คุณต้องการแบบ "ไม่มีจุดตรงกลาง" (plain oval). แถวสีอำพัน = โอเค / แถวจาง = มีจุดหรือขีด</div>
+        <div id="numgrid"></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="kicker">02 · สี / Color</div>
+      <div class="sec-h">นิวทรัลอุ่น + สีเน้นอำพันหนึ่งสี</div>
+      <div class="sec-sub">ปรับโทนเทาให้อุ่นขึ้นเป็นโทนหิน (เลิกใช้เทาล้วน) สีอำพัน (Ember) สงวนไว้สำหรับปุ่มหลัก สถานะที่กำลังใช้งาน และแถบความคืบหน้าเท่านั้น</div>
+      <div class="swatches">
+        <div class="sw"><div class="chip" style="background:var(--ember)"></div><div class="meta"><div class="nm">Ember</div><div class="hx">#BE6E2C</div></div></div>
+        <div class="sw"><div class="chip" style="background:var(--ink)"></div><div class="meta"><div class="nm">Ink</div><div class="hx">#2A2723</div></div></div>
+        <div class="sw"><div class="chip" style="background:var(--muted)"></div><div class="meta"><div class="nm">Muted</div><div class="hx">#6E675E</div></div></div>
+        <div class="sw"><div class="chip" style="background:var(--surface-2)"></div><div class="meta"><div class="nm">Surface</div><div class="hx">#F6F3EE</div></div></div>
+        <div class="sw"><div class="chip" style="background:var(--border)"></div><div class="meta"><div class="nm">Border</div><div class="hx">#E7E3DD</div></div></div>
+        <div class="sw"><div class="chip" style="background:var(--success)"></div><div class="meta"><div class="nm">Success</div><div class="hx">#3E9B6C</div></div></div>
+        <div class="sw"><div class="chip" style="background:var(--warning)"></div><div class="meta"><div class="nm">Warning</div><div class="hx">#C68A0F</div></div></div>
+        <div class="sw"><div class="chip" style="background:var(--error)"></div><div class="meta"><div class="nm">Error</div><div class="hx">#C8412F</div></div></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="kicker">03 · คอมโพเนนต์ / Components</div>
+      <div class="sec-h">ชุดองค์ประกอบ</div>
+      <div class="sec-sub">ปุ่ม แบดจ์ ช่องกรอก การ์ด และการแจ้งเตือน มุมโค้ง 8px ให้ความรู้สึกคมและแม่นยำ</div>
+      <div class="grid cols-3">
+        <div class="card">
+          <h4>ปุ่ม</h4>
+          <div class="row" style="margin-top:14px">
+            <button class="btn btn-primary btn-sm">หลัก</button>
+            <button class="btn btn-secondary btn-sm">รอง</button>
+            <button class="btn btn-ghost btn-sm">โปร่ง</button>
+          </div>
+          <div class="row" style="margin-top:14px">
+            <span class="badge badge-ember">● ลงทะเบียนแล้ว</span>
+            <span class="badge badge-ok">เผยแพร่แล้ว</span>
+            <span class="badge badge-warn">ฉบับร่าง</span>
+          </div>
+        </div>
+        <div class="card">
+          <h4>ช่องกรอก</h4>
+          <div style="margin-top:14px">
+            <label class="label">อีเมลนักเรียน</label>
+            <input class="input" value="student@school.ac.th">
+          </div>
+        </div>
+        <div class="card">
+          <h4>ชิปลายน้ำ</h4>
+          <p style="margin-bottom:12px">ถอยหลบ ไม่ประกาศตัว</p>
+          <span class="t-mono" style="background:var(--surface-2);padding:6px 10px;border-radius:var(--r-full)">student@school.ac.th · 09:12</span>
+        </div>
+      </div>
+      <div class="grid cols-3" style="margin-top:16px">
+        <div class="alert alert-ok"><span class="bar"></span><div><strong>บันทึกแล้ว</strong> ตำแหน่งของคุณซิงค์ข้ามอุปกรณ์แล้ว</div></div>
+        <div class="alert alert-warn"><span class="bar"></span><div><strong>โปรดทราบ</strong> เหลือเวลาดูประมาณ 10 นาทีวันนี้</div></div>
+        <div class="alert alert-err"><span class="bar"></span><div><strong>หยุดเล่นชั่วคราว</strong> เซสชันนี้ถูกเปิดบนอุปกรณ์อื่น</div></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="kicker">04 · หน้าจอ · แดชบอร์ด</div>
+      <div class="sec-h">คอร์สของคุณ</div>
+      <div class="mock">
+        <div class="mock-head"><span class="d"></span><span class="d"></span><span class="d"></span><span class="u">studio.app / dashboard</span></div>
+        <div class="mock-body">
+          <div class="dash-top">
+            <h3>ยินดีต้อนรับกลับมา มินา</h3>
+            <div class="stat">
+              <div class="s"><div class="v">21ชม 24น</div><div class="k">ดูเดือนนี้</div></div>
+              <div class="s"><div class="v">3</div><div class="k">คอร์สที่เรียนอยู่</div></div>
+              <div class="s"><div class="v">45น</div><div class="k">เวลาเหลือวันนี้</div></div>
+            </div>
+          </div>
+          <div class="course-grid">
+            <div class="cc"><div class="thumb"><span class="badge badge-ember pill">● กำลังเรียน</span></div><div class="cbody"><div class="ct">พื้นฐานแคลคูลัส</div><div class="prog"><i style="width:68%"></i></div><div class="prog-meta">68% · บทที่ 3 จาก 5</div></div></div>
+            <div class="cc"><div class="thumb"><span class="badge badge-ok pill">ใหม่</span></div><div class="cbody"><div class="ct">เคมีอินทรีย์ 1</div><div class="prog"><i style="width:12%"></i></div><div class="prog-meta">12% · บทที่ 1 จาก 8</div></div></div>
+            <div class="cc"><div class="thumb"></div><div class="cbody"><div class="ct">ฟิสิกส์: กลศาสตร์</div><div class="prog"><i style="width:94%"></i></div><div class="prog-meta">94% · ใกล้จบแล้ว</div></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="kicker">05 · หน้าจอ · เครื่องเล่น</div>
+      <div class="sec-h">เชิงภาพยนตร์ มีลายน้ำ สงบ</div>
+      <div class="sec-sub">โครมสีเข้มแบบห้องฉาย แถบเลื่อนสีอำพัน และชิปเวลาดูที่เงียบ ลายน้ำวางนิ่งอยู่มุมจอ — มีอยู่ แต่ไม่ตะโกน</div>
+      <div class="player">
+        <div class="stage"></div>
+        <div class="wm">mina@school.ac.th · 2026-07-14 09:12</div>
+        <div class="center"><div class="play"></div></div>
+        <div class="chrome">
+          <div class="scrub"><i></i></div>
+          <div class="ctrls">
+            <span>▶</span><span>12:04 / 28:31</span>
+            <span class="budget"><span class="d"></span> เหลือ 45 นาทีวันนี้</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="kicker">06 · หน้าจอ · โครงร่างคอร์ส</div>
+      <div class="sec-h">บท → บทเรียน</div>
+      <div class="mock">
+        <div class="mock-head"><span class="d"></span><span class="d"></span><span class="d"></span><span class="u">studio.app / courses / calculus</span></div>
+        <div class="mock-body">
+          <div class="outline">
+            <div>
+              <div class="chap">
+                <div class="cnum">บทที่ 03</div>
+                <div class="cname">ลิมิตและความต่อเนื่อง</div>
+                <div class="les active"><span class="ico"></span> นิยามของลิมิตอย่างเป็นทางการ <span class="dur">14:20</span></div>
+                <div class="les"><span class="ico"></span> ลิมิตด้านเดียว <span class="dur">09:05</span></div>
+                <div class="les"><span class="ico"></span> ความต่อเนื่องบนช่วง <span class="dur">11:48</span></div>
+              </div>
+              <div class="chap">
+                <div class="cnum">บทที่ 04</div>
+                <div class="cname">อนุพันธ์</div>
+                <div class="les"><span class="ico"></span> อัตราการเปลี่ยนแปลง <span class="dur">10:12</span></div>
+                <div class="les"><span class="ico"></span> กฎกำลัง <span class="dur">08:40</span></div>
+              </div>
+            </div>
+            <div class="rail">
+              <div class="rt">ความคืบหน้าของคุณ</div>
+              <div class="ring"><span class="big">68%</span><div class="prog-meta">บทที่ 3 จาก 5<br>17 จาก 42 บทเรียน</div></div>
+              <div class="prog" style="margin-top:14px"><i style="width:68%"></i></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="kicker">07 · หน้าจอ · รายชื่อนักเรียน (แอดมิน)</div>
+      <div class="sec-h">นักเรียน</div>
+      <div class="sec-sub">ข้อมูลแน่นแต่ยังอบอุ่น ตัวเลขเรียงตรงกันด้วย tabular figures สีอำพันใช้บอกสถานะเท่านั้น</div>
+      <div class="mock">
+        <div class="mock-head"><span class="d"></span><span class="d"></span><span class="d"></span><span class="u">studio.app / admin / students</span></div>
+        <div class="mock-body">
+          <table>
+            <thead><tr><th>นักเรียน</th><th>คอร์ส</th><th>ความคืบหน้า</th><th>เวลาดู</th><th>สถานะ</th></tr></thead>
+            <tbody>
+              <tr><td><span class="cell-name"><span class="avatar">ม</span> มินา อรุณ</span></td><td>แคลคูลัส</td><td>68%</td><td>21ชม 24น</td><td><span class="badge badge-ok">ใช้งาน</span></td></tr>
+              <tr><td><span class="cell-name"><span class="avatar">จ</span> เจ กิตติทัศน์</span></td><td>เคมี</td><td>12%</td><td>03ชม 09น</td><td><span class="badge badge-ember">● กำลังดู</span></td></tr>
+              <tr><td><span class="cell-name"><span class="avatar">ส</span> สุริยะ พิชัย</span></td><td>ฟิสิกส์</td><td>94%</td><td>48ชม 02น</td><td><span class="badge badge-warn">ถึงขีดจำกัด</span></td></tr>
+            </tbody>
+          </table>
+          <div class="row" style="margin-top:18px">
+            <button class="btn btn-primary btn-sm">ลงทะเบียนนักเรียน</button>
+            <button class="btn btn-secondary btn-sm">ส่งออกรายชื่อ</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer class="wrap">
+    Refined Studio — ตัวอย่างจาก /design-consultation · สลับโหมดสว่าง/มืดด้านบน · ชื่อแบรนด์เป็นตัวอย่างชั่วคราว
+  </footer>
+
+<script>
+  function toggleTheme() {
+    const r = document.documentElement;
+    const next = r.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    r.setAttribute('data-theme', next);
+    document.getElementById('tglabel').textContent = next === 'dark' ? '◑ โหมดสว่าง' : '◐ โหมดมืด';
+  }
+  const PAIRINGS = {
+    refined:   { d: "'Trirong', serif",          s: "'IBM Plex Sans Thai', sans-serif" },
+    anuphan:   { d: "'Anuphan', sans-serif",     s: "'Anuphan', sans-serif" },
+    plex:      { d: "'IBM Plex Sans Thai', sans-serif", s: "'IBM Plex Sans Thai', sans-serif" },
+    maitree:   { d: "'Maitree', serif",          s: "'Sarabun', sans-serif" },
+    geometric: { d: "'Bai Jamjuree', sans-serif", s: "'Anuphan', sans-serif" },
+    noto:      { d: "'Noto Serif Thai', serif",  s: "'Noto Sans Thai', sans-serif" },
+    chonburi:  { d: "'Chonburi', serif",         s: "'Anuphan', sans-serif" },
+  };
+  // Latin fonts placed FIRST in the stack render English; Thai font (from the
+  // pairing) sits after and catches Thai glyphs per-character.
+  const LATIN = {
+    geist:     { d: "'Geist', ",          s: "'Geist', " },
+    match:     { d: "", s: "" },
+    plex:      { d: "'IBM Plex Serif', ", s: "'IBM Plex Sans', " },
+    editorial: { d: "'Fraunces', ",       s: "'Geist', " },
+  };
+  const MONOS = {
+    geistmono: "'Geist Mono', ui-monospace, monospace",
+    jetbrains: "'JetBrains Mono', ui-monospace, monospace",
+    dmmono:    "'DM Mono', ui-monospace, monospace",
+    spacemono: "'Space Mono', ui-monospace, monospace",
+    plexmono:  "'IBM Plex Mono', ui-monospace, monospace",
+    none:      "var(--font-sans)",
+  };
+  let thaiKey = 'geometric', latinKey = 'geist', monoKey = 'geistmono';
+  function render() {
+    const p = PAIRINGS[thaiKey] || PAIRINGS.refined;
+    const l = LATIN[latinKey] || LATIN.match;
+    const r = document.documentElement.style;
+    r.setProperty('--font-display', l.d + p.d);
+    r.setProperty('--font-sans', l.s + p.s);
+    r.setProperty('--font-mono', MONOS[monoKey] || MONOS.geistmono);
+  }
+  function setPairing(key) { thaiKey = key; render(); }
+  function setLatin(key) { latinKey = key; render(); }
+  function setMono(key) { monoKey = key; render(); }
+
+  // Numeral / zero-shape comparison. tag: 'plain' (no dot/slash, what you want),
+  // 'dotted' (center dot), 'see' (look for yourself).
+  const NUMFONTS = [
+    { name: "IBM Plex Sans Thai (body sans)", ff: "'IBM Plex Sans Thai',sans-serif", tag: "plain" },
+    { name: "Anuphan (body sans)",            ff: "'Anuphan',sans-serif",            tag: "plain" },
+    { name: "Geist (Latin sans)",             ff: "'Geist',sans-serif",              tag: "plain" },
+    { name: "DM Mono",                        ff: "'DM Mono',monospace",             tag: "see" },
+    { name: "Space Mono",                     ff: "'Space Mono',monospace",          tag: "see" },
+    { name: "Geist Mono",                     ff: "'Geist Mono',monospace",          tag: "see" },
+    { name: "JetBrains Mono",                 ff: "'JetBrains Mono',monospace",      tag: "dotted" },
+    { name: "IBM Plex Mono (rejected)",       ff: "'IBM Plex Mono',monospace",       tag: "dotted" },
+  ];
+  const TAGTEXT = { plain: "ไม่มีจุด ✓", dotted: "มีจุดตรงกลาง", see: "ดูเอง" };
+  (function buildNumGrid(){
+    const host = document.getElementById('numgrid');
+    if (!host) return;
+    host.innerHTML = NUMFONTS.map(f => {
+      const on = f.tag === 'plain';
+      const col = on ? 'var(--ember)' : 'var(--muted)';
+      const op  = f.tag === 'dotted' ? '.55' : '1';
+      return `<div style="display:grid;grid-template-columns:190px 1fr 96px;gap:16px;align-items:center;padding:11px 0;border-top:1px solid var(--border);opacity:${op}">
+        <span style="font-size:12px;color:var(--muted)">${f.name}</span>
+        <span style="font-family:${f.ff};font-size:30px;letter-spacing:.08em;font-variant-numeric:tabular-nums">0 1 2 3 4 5 6 7 8 9 &nbsp; 09:12 &nbsp; 2026</span>
+        <span style="font-size:11px;color:${col};text-align:right">${TAGTEXT[f.tag]}</span>
+      </div>`;
+    }).join('');
+  })();
+  render();
+</script>
+</body>
+</html>
