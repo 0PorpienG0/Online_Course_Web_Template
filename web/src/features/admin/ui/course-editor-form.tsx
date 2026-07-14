@@ -9,7 +9,7 @@
 
 import { useState } from "react";
 
-import { Button } from "@/shared/ui/button";
+import { Button, buttonVariants } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { updateCourseAction } from "@/features/admin/courses";
 import type { UpdateCourseResult } from "@/features/admin/update-course-core";
@@ -23,7 +23,19 @@ const REASON_COPY: Record<string, string> = {
   course_not_found: "This course no longer exists.",
   invalid_input: "Check the title, slug, and duration fields and try again.",
   slug_unavailable: "That slug is already taken by another course — choose a different one.",
+  // F9 — thumbnail-upload validation reasons (from /api/admin/courses/thumbnail).
+  unsupported_type: "Only JPEG, PNG, or WebP images are supported.",
+  too_large: "Image must be 5 MB or smaller.",
 };
+
+// F9 — upload state for the thumbnail file input. A separate small state
+// machine from `result` (the save-form result) since the upload and the
+// Save button are independent actions that can each be in flight or errored
+// without affecting the other.
+type ThumbnailUploadState =
+  | { status: "idle" }
+  | { status: "uploading" }
+  | { status: "error"; reason: string };
 
 const selectClassName =
   "flex h-10 w-full rounded-lg border border-input bg-background px-3 text-base sm:text-sm shadow-sm focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
@@ -31,11 +43,21 @@ const selectClassName =
 const textareaClassName =
   "flex min-h-24 w-full rounded-lg border border-input bg-background px-3 py-2 text-base sm:text-sm shadow-sm placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
 
-export function CourseEditorForm({ course }: { course: CourseRow }) {
+export function CourseEditorForm({
+  course,
+  thumbnailUploadEnabled,
+}: {
+  course: CourseRow;
+  /** F9 — server-computed from isBunnyStorageConfigured() (bunny-storage.ts).
+   * true: show the file uploader. false: Bunny Storage isn't configured —
+   * fall back to the raw thumbnail-URL paste field so the app still works. */
+  thumbnailUploadEnabled: boolean;
+}) {
   const [title, setTitle] = useState(course.title);
   const [slug, setSlug] = useState(course.slug);
   const [description, setDescription] = useState(course.description ?? "");
   const [thumbnailUrl, setThumbnailUrl] = useState(course.thumbnailUrl ?? "");
+  const [uploadState, setUploadState] = useState<ThumbnailUploadState>({ status: "idle" });
   const [priceTHB, setPriceTHB] = useState(
     course.priceTHB === null ? "" : String(course.priceTHB),
   );
@@ -68,6 +90,38 @@ export function CourseEditorForm({ course }: { course: CourseRow }) {
     });
     setBusy(false);
     setResult(res);
+  }
+
+  // F9 — proxies the file to /api/admin/courses/thumbnail (route.ts), which
+  // authorizes and forwards it to Bunny Storage server-side (the AccessKey
+  // never reaches this browser code). On success, feeds the returned URL
+  // into the same `thumbnailUrl` state the raw-URL input used to drive
+  // directly, so the existing Save → updateCourseAction path is unchanged.
+  async function handleThumbnailFile(file: File) {
+    setUploadState({ status: "uploading" });
+    const formData = new FormData();
+    formData.set("courseId", course.id);
+    formData.set("file", file);
+
+    let json: { ok: boolean; url?: string; reason?: string };
+    try {
+      const res = await fetch("/api/admin/courses/thumbnail", {
+        method: "POST",
+        body: formData,
+      });
+      json = await res.json();
+    } catch {
+      setUploadState({ status: "error", reason: "bunny_error" });
+      return;
+    }
+
+    if (!json.ok || !json.url) {
+      setUploadState({ status: "error", reason: json.reason ?? "bunny_error" });
+      return;
+    }
+
+    setThumbnailUrl(json.url);
+    setUploadState({ status: "idle" });
   }
 
   const disabled =
@@ -105,16 +159,59 @@ export function CourseEditorForm({ course }: { course: CourseRow }) {
           />
         </div>
 
-        <div className="space-y-1.5">
-          <label htmlFor="thumbnail-url" className="text-sm font-medium">
-            Thumbnail URL
-          </label>
-          <Input
-            id="thumbnail-url"
-            value={thumbnailUrl}
-            onChange={(e) => setThumbnailUrl(e.target.value)}
-          />
-        </div>
+        {thumbnailUploadEnabled ? (
+          <div className="space-y-1.5">
+            <span className="text-sm font-medium">Thumbnail image</span>
+            {thumbnailUrl && (
+              // eslint-disable-next-line @next/next/no-img-element -- external Bunny CDN URL, not an optimizable local asset (mirrors course-visuals.ts's background-image approach for the same reason).
+              <img
+                src={thumbnailUrl}
+                alt="Course thumbnail preview"
+                className="h-24 w-40 rounded-md border border-input object-cover"
+              />
+            )}
+            <div>
+              <label className={buttonVariants({ variant: "outline", size: "sm" })}>
+                {uploadState.status === "uploading"
+                  ? "Uploading…"
+                  : thumbnailUrl
+                    ? "Change thumbnail"
+                    : "Upload thumbnail"}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="sr-only"
+                  aria-label="Upload course thumbnail"
+                  disabled={uploadState.status === "uploading"}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void handleThumbnailFile(file);
+                  }}
+                />
+              </label>
+            </div>
+            {uploadState.status === "error" && (
+              <p role="alert" className="text-sm text-destructive">
+                {REASON_COPY[uploadState.reason] ?? "Upload failed — try again."}
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <label htmlFor="thumbnail-url" className="text-sm font-medium">
+              Thumbnail URL
+            </label>
+            <Input
+              id="thumbnail-url"
+              value={thumbnailUrl}
+              onChange={(e) => setThumbnailUrl(e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">
+              Image upload isn’t set up yet — paste an image URL instead.
+            </p>
+          </div>
+        )}
 
         <div className="space-y-1.5">
           <label htmlFor="price-thb" className="text-sm font-medium">

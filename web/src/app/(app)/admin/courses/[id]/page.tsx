@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 
 import { getViewerRole } from "@/features/admin/viewer-role.server";
 import { courseStore } from "@/features/admin/stores";
+import { isBunnyStorageConfigured } from "@/features/admin/bunny-storage";
 import { getAdminCourseTree } from "@/features/admin/course-tree";
 import { listCourseRosterAction } from "@/features/admin/course-roster";
 import { requireSession } from "@/features/auth/session-guard.server";
@@ -46,7 +47,7 @@ export default async function AdminCourseEditorPage({
         </p>
       </div>
       <div className="space-y-8">
-        <CourseEditorForm course={course} />
+        <CourseEditorForm course={course} thumbnailUploadEnabled={isBunnyStorageConfigured()} />
         <PreviewAsStudent courseId={course.id} />
         <CourseTreeEditor
           courseId={course.id}
