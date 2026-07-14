@@ -32,6 +32,9 @@
 //         not the stale initial value.
 //   WS7 — coming_soon response does NOT roll back; renders the coming-soon
 //         card for the newly selected lesson.
+//   WS8 — Fix 2: the very first render passes autoPlay: true to CoursePlayer
+//         (the initial /watch load now attempts autoplay); popstate restore
+//         still passes autoPlay: false (re-asserted alongside WS4).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, act, fireEvent } from "@testing-library/react";
@@ -354,6 +357,33 @@ describe("WatchShell — popstate (WS4)", () => {
     expect(screen.getByTestId("stub-autoplay").textContent).toBe("false");
     expect(pushStateSpy).not.toHaveBeenCalled();
     expect(mockSwitchLessonAction).toHaveBeenCalledWith("lesson-a");
+  });
+});
+
+// ===========================================================================
+// WS8 — Fix 2: first-load autoplay; popstate restore stays paused
+// ===========================================================================
+
+describe("WatchShell — first-load autoplay (WS8, Fix 2)", () => {
+  it("passes autoPlay: true to CoursePlayer on the very first render", () => {
+    render(<WatchShell {...baseProps()} />);
+
+    expect(screen.getByTestId("stub-autoplay").textContent).toBe("true");
+  });
+
+  it("a popstate restore still passes autoPlay: false, overriding the first-load true", async () => {
+    render(<WatchShell {...baseProps({ initialLessonId: "lesson-b" })} />);
+
+    // First render — autoplay should have been true before any user action.
+    expect(screen.getByTestId("stub-autoplay").textContent).toBe("true");
+
+    await act(async () => {
+      window.dispatchEvent(
+        new PopStateEvent("popstate", { state: { lessonId: "lesson-a" } }),
+      );
+    });
+
+    expect(screen.getByTestId("stub-autoplay").textContent).toBe("false");
   });
 });
 

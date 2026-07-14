@@ -159,11 +159,13 @@ export function WatchShell({
   // The CURRENT lesson has no recorded video (windowed-only path — Continue
   // always targets a recorded lesson, and the rail is hidden in fullscreen).
   const [comingSoonLessonId, setComingSoonLessonId] = useState<string | null>(null);
-  // undefined on the very first render — preserves the pre-T2 initial page
-  // load behavior (no forced play; the viewer presses play). Every
-  // handleSelect call sets this explicitly afterwards (true for rail/
-  // Continue, false for popstate restore or a failed-swap rollback).
-  const [autoPlayFlag, setAutoPlayFlag] = useState<boolean | undefined>(undefined);
+  // Fix 2 — true on the very first render: the initial /watch load now
+  // attempts autoplay too (PlayerCore's two-stage attemptAutoplay handles the
+  // browser blocking an unmuted attempt). Every handleSelect call re-sets
+  // this explicitly afterwards (true for rail/Continue, false for popstate
+  // restore or a failed-swap rollback), so the initial `true` only ever
+  // drives the very first PlayerCore mount.
+  const [autoPlayFlag, setAutoPlayFlag] = useState<boolean | undefined>(true);
   // F15 — silent failed lesson switch. null = hidden; an object (possibly
   // with a null title) = shown. Cleared at the start of every fresh select
   // attempt (so a retry — success or failure — never shows a stale banner)

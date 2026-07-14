@@ -356,6 +356,12 @@ const SAVE_DEBOUNCE_MS = 10_000;
 /** Hide controls 2.5 s after last pointer activity (while playing). */
 const CONTROLS_HIDE_DELAY_MS = 2500;
 /**
+ * Fix 2 — how long the "Tap to unmute" chip stays up after a forced-muted
+ * autoplay before it auto-clears (mirrors the volume-flash/seek-flash
+ * auto-clearing chip pattern).
+ */
+const UNMUTE_CHIP_DURATION_MS = 5000;
+/**
  * Seek-backwards threshold (seconds): Shift+← or the ‹ button within this
  * many seconds of the current chapter's start jumps to the PREVIOUS chapter;
  * otherwise the current chapter is restarted (YouTube double-back, Q7).
@@ -806,23 +812,67 @@ export function PlayerCore({
   }, [onPlayheadReady, playheadHandle]);
 
   // ---------------------------------------------------------------------------
-  // T2 — best-effort autoplay (autoPlay === true only; see prop doc).
+  // Fix 2 — two-stage best-effort autoplay (autoPlay === true only; see prop
+  // doc). WatchShell now passes `true` on the very FIRST /watch load too (not
+  // just rail/Continue swaps), so every fresh lesson attempts to start
+  // playing itself.
   //
   // Fires at most once per mount (this component is remounted wholesale on a
   // lesson switch via the FRAME's key={lessonId}, so autoPlayAttemptedRef is
-  // naturally fresh per lesson — no manual reset needed). `controls.play()`
-  // is itself gated on canPlay and already swallows a rejected AbortError, so
-  // a browser that blocks the attempt just leaves the video paused — no crash,
-  // no defeated autoplay policy.
+  // naturally fresh per lesson — no manual reset needed). `controls
+  // .attemptAutoplay()` tries unmuted first; if the browser's autoplay policy
+  // blocks it, it retries muted and resolves "muted" — we surface the
+  // auto-clearing "Tap to unmute" chip in that case only. `cancelled` guards
+  // the async continuation against a lesson switch (unmount) racing the
+  // in-flight attempt.
   // ---------------------------------------------------------------------------
   const autoPlayAttemptedRef = useRef(false);
+  const [showUnmuteChip, setShowUnmuteChip] = useState(false);
+  const unmuteChipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const armUnmuteChipAutoClear = useCallback(() => {
+    setShowUnmuteChip(true);
+    if (unmuteChipTimerRef.current !== null) clearTimeout(unmuteChipTimerRef.current);
+    unmuteChipTimerRef.current = setTimeout(() => {
+      setShowUnmuteChip(false);
+      unmuteChipTimerRef.current = null;
+    }, UNMUTE_CHIP_DURATION_MS);
+  }, []);
+
   useEffect(() => {
     if (autoPlay !== true) return;
     if (autoPlayAttemptedRef.current) return;
     if (!canPlay) return;
     autoPlayAttemptedRef.current = true;
-    controls.play();
-  }, [autoPlay, canPlay, controls]);
+    let cancelled = false;
+    void controls.attemptAutoplay().then((result) => {
+      if (cancelled) return;
+      if (result === "muted") armUnmuteChipAutoClear();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [autoPlay, canPlay, controls, armUnmuteChipAutoClear]);
+
+  // Tap-to-unmute: unmutes the element (toggleMute reads the live DOM
+  // .muted, which attemptAutoplay's fallback set to true directly — correct
+  // regardless of whether a volumechange event has re-synced React state
+  // yet) and dismisses the chip immediately instead of waiting out the timer.
+  const handleUnmuteChipClick = useCallback(() => {
+    controls.toggleMute();
+    setShowUnmuteChip(false);
+    if (unmuteChipTimerRef.current !== null) {
+      clearTimeout(unmuteChipTimerRef.current);
+      unmuteChipTimerRef.current = null;
+    }
+  }, [controls]);
+
+  // Clear a pending unmute-chip timer on unmount.
+  useEffect(() => {
+    return () => {
+      if (unmuteChipTimerRef.current !== null) clearTimeout(unmuteChipTimerRef.current);
+    };
+  }, []);
 
   // Keep the screen awake while playing (Screen Wake Lock API; no-op where
   // unsupported, e.g. iOS Safari / non-secure contexts). The hook re-acquires
@@ -2046,6 +2096,27 @@ export function PlayerCore({
         >
           Trouble saving your progress
         </div>
+      )}
+
+      {/* Fix 2 — "Tap to unmute" chip: shown only when the two-stage
+          autoplay attempt was blocked unmuted and had to fall back to a
+          muted autoplay. Sits at top-24 — below the budget chip (top-3) and
+          the save-failure chip (top-12) so none collide. Unlike those two
+          quiet chips this one is INTERACTIVE (pointer-events-auto, a real
+          button) since its whole point is to be tapped; it also still
+          auto-clears after UNMUTE_CHIP_DURATION_MS so it never lingers for a
+          viewer who plays on muted deliberately. */}
+      {showUnmuteChip && (
+        <button
+          type="button"
+          data-testid="unmute-chip"
+          role="status"
+          aria-live="polite"
+          onClick={handleUnmuteChipClick}
+          className="pointer-events-auto absolute left-3 top-24 z-[5] rounded-md border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] font-medium text-white/70 backdrop-blur transition-colors hover:bg-black/60"
+        >
+          Tap to unmute
+        </button>
       )}
 
       {/* Lesson-title overlay — z-15, pointer-events-none so it never steals the

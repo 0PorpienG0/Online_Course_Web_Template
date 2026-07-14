@@ -250,25 +250,95 @@ describe("PlayerCore — onRequestNext (PC1)", () => {
 // PC2 — autoPlay
 // ===========================================================================
 
-describe("PlayerCore — autoPlay (PC2)", () => {
+describe("PlayerCore — autoPlay (PC2 — Fix 2 two-stage autoplay)", () => {
   it("autoPlay={false} does not attempt play() when the gate opens", async () => {
     await renderAndOpenGate({ autoPlay: false });
 
     expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
   });
 
-  it("autoPlay left undefined does not attempt play() (preserves pre-T2 behavior)", async () => {
+  it("autoPlay left undefined does not attempt play() (only autoPlay === true triggers it)", async () => {
     await renderAndOpenGate();
 
     expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
   });
 
-  it("autoPlay={true} attempts a best-effort play() once the gate opens", async () => {
+  it("autoPlay={true}: unmuted play() succeeds — plays once, stays unmuted, no unmute chip", async () => {
     await renderAndOpenGate({ autoPlay: true });
 
     await waitFor(() => {
       expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
     });
+    const video = document.querySelector("video") as HTMLVideoElement;
+    expect(video.muted).toBe(false);
+    expect(screen.queryByTestId("unmute-chip")).not.toBeInTheDocument();
+  });
+
+  it("autoPlay={true}: unmuted play() blocked — retries muted and shows the auto-clearing unmute chip", async () => {
+    const playMock = vi
+      .fn()
+      .mockImplementationOnce(() =>
+        Promise.reject(new DOMException("blocked", "NotAllowedError")),
+      )
+      .mockImplementationOnce(() => Promise.resolve());
+    HTMLMediaElement.prototype.play = playMock;
+
+    // Mirrors the F21 save-failure-chip pattern: open the gate under REAL
+    // timers (renderAndOpenGate's own waitFor needs them), then switch to
+    // fake timers BEFORE the event that arms the chip's auto-clear timeout —
+    // here that's firing the "ok" status callback itself, since PlayerCore's
+    // autoplay effect (and its attemptAutoplay().then chip-arming callback)
+    // only runs once canPlay flips true. Switching to fake timers only
+    // AFTER the chip already appeared would leave its setTimeout scheduled
+    // on the real clock, unreachable by vi.advanceTimersByTimeAsync.
+    await act(async () => {
+      render(<PlayerCore {...BASE_PROPS} autoPlay={true} />);
+    });
+    await waitFor(() => {
+      expect(mockHlsLoadSource).toHaveBeenCalled();
+    });
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        _latestStatusCallback?.("ok");
+      });
+
+      expect(screen.getByTestId("unmute-chip")).toBeInTheDocument();
+      const video = document.querySelector("video") as HTMLVideoElement;
+      expect(video.muted).toBe(true);
+      expect(playMock).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(screen.queryByTestId("unmute-chip")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clicking the unmute chip unmutes the video and hides the chip immediately", async () => {
+    const playMock = vi
+      .fn()
+      .mockImplementationOnce(() =>
+        Promise.reject(new DOMException("blocked", "NotAllowedError")),
+      )
+      .mockImplementationOnce(() => Promise.resolve());
+    HTMLMediaElement.prototype.play = playMock;
+
+    await renderAndOpenGate({ autoPlay: true });
+
+    const chip = await waitFor(() => screen.getByTestId("unmute-chip"));
+    const video = document.querySelector("video") as HTMLVideoElement;
+    expect(video.muted).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(chip);
+    });
+
+    expect(video.muted).toBe(false);
+    expect(screen.queryByTestId("unmute-chip")).not.toBeInTheDocument();
   });
 });
 

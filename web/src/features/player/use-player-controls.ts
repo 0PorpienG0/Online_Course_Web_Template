@@ -73,6 +73,23 @@ export interface PlayerControls {
   togglePlay(): void;
   /** Start playback if canPlay; swallows AbortError. No-op when canPlay false. */
   play(): void;
+  /**
+   * Fix 2 — two-stage best-effort autoplay. Tries `video.play()` UNMUTED
+   * first. If the browser's autoplay policy rejects it (most commonly a
+   * `NotAllowedError`), forces `video.muted = true` and retries once. No-op
+   * (resolves `"blocked"` immediately, no attempt made) when canPlay is false
+   * or the ref is null — callers should already be gating on canPlay, this is
+   * just belt-and-suspenders symmetry with the other gated commands.
+   *
+   * Resolves:
+   *   "played"  — unmuted play succeeded, no fallback needed.
+   *   "muted"   — unmuted play was blocked; the muted retry succeeded.
+   *   "blocked" — both attempts were rejected (or the command no-opped).
+   *
+   * Never rejects — every rejection path is caught internally so callers can
+   * safely `.then()` without a `.catch`.
+   */
+  attemptAutoplay(): Promise<"played" | "muted" | "blocked">;
   /** Pause playback. Always allowed (not gated by canPlay). */
   pause(): void;
   /**
@@ -221,6 +238,37 @@ export function usePlayerControls(
     playInternal();
   }, [playInternal]);
 
+  /**
+   * Fix 2 — two-stage autoplay. Deliberately does NOT go through
+   * playInternal/canPlayRef's early `!video.paused` short-circuit reuse —
+   * it needs the real play() promise to observe a policy rejection, which
+   * playInternal's fire-and-forget `.catch` swallows. Still gated by
+   * canPlayRef, matching every other play-class command.
+   */
+  const attemptAutoplay = useCallback((): Promise<"played" | "muted" | "blocked"> => {
+    const video = videoRef.current;
+    if (!video) return Promise.resolve("blocked");
+    if (!canPlayRef.current) return Promise.resolve("blocked");
+
+    return video.play().then(
+      () => "played" as const,
+      (err: unknown) => {
+        // Unmuted attempt was blocked by the browser's autoplay policy
+        // (typically NotAllowedError). Retry muted — browsers universally
+        // permit muted autoplay.
+        void err;
+        video.muted = true;
+        return video.play().then(
+          () => "muted" as const,
+          (err2: unknown) => {
+            console.warn("video.play() (muted autoplay fallback) failed:", err2);
+            return "blocked" as const;
+          },
+        );
+      },
+    );
+  }, [videoRef]);
+
   const pause = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -298,13 +346,14 @@ export function usePlayerControls(
     () => ({
       togglePlay,
       play,
+      attemptAutoplay,
       pause,
       seek,
       seekBy,
       setVolume,
       toggleMute,
     }),
-    [togglePlay, play, pause, seek, seekBy, setVolume, toggleMute],
+    [togglePlay, play, attemptAutoplay, pause, seek, seekBy, setVolume, toggleMute],
   );
 
   // ------------------------------------------------------------------

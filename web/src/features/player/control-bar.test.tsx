@@ -61,6 +61,7 @@ function buildControls(overrides: Partial<PlayerControls> = {}): PlayerControls 
   return {
     togglePlay: vi.fn(),
     play: vi.fn(),
+    attemptAutoplay: vi.fn(() => Promise.resolve("played" as const)),
     pause: vi.fn(),
     seek: vi.fn(),
     seekBy: vi.fn(),
