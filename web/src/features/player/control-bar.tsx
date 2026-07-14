@@ -851,7 +851,7 @@ export function ControlBar({
                     onSeekToChapter?.(ch.start);
                     setChaptersOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] ${
+                  className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px] ${
                     i === activeChapterIdx ? "text-white" : ""
                   }`}
                 >
@@ -985,7 +985,7 @@ export function ControlBar({
                     type="button"
                     role="menuitem"
                     onClick={() => setPanel("quality")}
-                    className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
+                    className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px]"
                   >
                     <span>Quality</span>
                     <span className="text-[#9aa0ad]">{currentQualityLabel} ›</span>
@@ -996,7 +996,7 @@ export function ControlBar({
                   type="button"
                   role="menuitem"
                   onClick={() => setPanel("skip")}
-                  className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
+                  className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px]"
                 >
                   <span>Skip</span>
                   <span className="text-[#9aa0ad]">{skipSeconds}s ›</span>
@@ -1013,7 +1013,7 @@ export function ControlBar({
                   type="button"
                   role="menuitem"
                   onClick={() => setPanel("shortcuts")}
-                  className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
+                  className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px]"
                 >
                   <span>Keyboard shortcuts</span>
                   <span className="text-[#9aa0ad]">?</span>
@@ -1027,7 +1027,7 @@ export function ControlBar({
                 <button
                   type="button"
                   onClick={() => setPanel("root")}
-                  className="mb-1 flex w-full items-center gap-2 rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
+                  className="mb-1 flex w-full items-center gap-2 rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px]"
                 >
                   <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden>
                     <path d="M15 6l-6 6 6 6" />
@@ -1046,7 +1046,7 @@ export function ControlBar({
                       onQualityChange(level.index);
                       closeSettings();
                     }}
-                    className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] ${
+                    className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px] ${
                       level.index === currentQuality ? "text-white" : ""
                     }`}
                   >
@@ -1063,7 +1063,7 @@ export function ControlBar({
                     onQualityChange(-1);
                     closeSettings();
                   }}
-                  className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] ${
+                  className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px] ${
                     currentQuality === -1 ? "text-white" : ""
                   }`}
                 >
@@ -1079,7 +1079,7 @@ export function ControlBar({
                 <button
                   type="button"
                   onClick={() => setPanel("root")}
-                  className="mb-1 flex w-full items-center gap-2 rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
+                  className="mb-1 flex w-full items-center gap-2 rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px]"
                 >
                   <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden>
                     <path d="M15 6l-6 6 6 6" />
@@ -1098,7 +1098,7 @@ export function ControlBar({
                       onSkipSecondsChange(seconds);
                       closeSettings();
                     }}
-                    className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] ${
+                    className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px] ${
                       seconds === skipSeconds ? "text-white" : ""
                     }`}
                   >
@@ -1115,7 +1115,7 @@ export function ControlBar({
                 <button
                   type="button"
                   onClick={() => setPanel("root")}
-                  className="mb-1 flex w-full items-center gap-2 rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07]"
+                  className="mb-1 flex w-full items-center gap-2 rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px]"
                 >
                   <svg
                     className="size-4"
