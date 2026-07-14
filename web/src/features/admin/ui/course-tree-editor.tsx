@@ -1156,7 +1156,11 @@ export function CourseTreeEditor({
                             );
                           }
                           return (
-                            <p className="text-sm text-muted-foreground">
+                            <p
+                              role="status"
+                              aria-live="polite"
+                              className="text-sm text-muted-foreground"
+                            >
                               {statusBadgeText(lesson.bunnyStatus)}
                             </p>
                           );

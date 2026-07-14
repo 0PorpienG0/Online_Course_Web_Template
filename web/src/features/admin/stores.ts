@@ -91,7 +91,7 @@ export const courseStore = {
   listOwnedBy(teacherId: string) {
     return prisma.course.findMany({
       where: { teacherId },
-      select: { id: true, title: true },
+      select: { id: true, title: true, published: true },
       orderBy: { title: "asc" },
     });
   },

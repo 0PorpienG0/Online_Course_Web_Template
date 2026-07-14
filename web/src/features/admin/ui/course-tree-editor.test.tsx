@@ -966,6 +966,24 @@ describe("CourseTreeEditor", () => {
       });
       expect(mockRefreshStatus).toHaveBeenCalledTimes(1);
     });
+
+    it("announces video status via a polite live region", async () => {
+      mockRefreshStatus.mockResolvedValue({ ok: true, status: "processing", durationSeconds: null });
+      render(<CourseTreeEditor courseId={COURSE_ID} tree={treeWithLesson("processing")} isAdmin={false} />);
+
+      const processingRegion = screen.getByText("Processing…").closest('[role="status"]');
+      expect(processingRegion).toBeTruthy();
+      expect(processingRegion).toHaveAttribute("aria-live", "polite");
+
+      mockRefreshStatus.mockResolvedValue({ ok: true, status: "finished", durationSeconds: 12 });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+
+      const readyRegion = screen.getByText("Video ready").closest('[role="status"]');
+      expect(readyRegion).toBeTruthy();
+      expect(readyRegion).toHaveAttribute("aria-live", "polite");
+    });
   });
 
   // Layer 3 — 30s client heartbeat. Keeps the server-side upload liveness
