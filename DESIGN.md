@@ -7,9 +7,8 @@ Always read this before making any UI, type, color, spacing, or motion decision.
 > Base UI). The root `CLAUDE.md` "Karpathy LLM Wiki" content is stale and does not
 > describe this product. This file governs design.
 >
-> **Canonical:** THIS file is the source of truth. `design-preview.html` is an
-> exploratory sandbox (font/zero-shape switcher); its defaults were repointed to the
-> canonical system but it is superseded — never treat it as the spec.
+> **Canonical:** THIS file is the source of truth. The exploratory `design-preview.html`
+> sandbox it superseded has been deleted; no rendered artifact outranks this file.
 >
 > **v1 scope:** light theme only. The video player is intentionally always-dark. See
 > "Not in Scope" for what is deliberately deferred.
