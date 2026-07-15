@@ -66,8 +66,8 @@
      an ember colour references it with var() below and never re-types the value,
      so recolouring the brand is a one-line edit here. design-system.test.ts
      fails if a literal is ever copy-pasted back out. */
-  --ember: oklch(0.616 0.128 56.25);
-  --ember-hover: oklch(0.559 0.119 55.48);
+  --ember: oklch(0.559 0.119 55.48);
+  --ember-hover: oklch(0.508 0.108 54.41);
   --ember-soft: oklch(0.942 0.024 73.61);
   --ember-ink: oklch(0.486 0.101 55.57);
   --on-ember: oklch(0.99 0.008 73.75);
