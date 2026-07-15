@@ -46,6 +46,7 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
   --color-primary: var(--primary);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
@@ -79,6 +80,7 @@
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.275 0.008 75.24);
   --primary: var(--ember);
+  --primary-hover: var(--ember-hover);
   --primary-foreground: var(--on-ember);
   --secondary: oklch(0.965 0.007 80.72);
   --secondary-foreground: oklch(0.275 0.008 75.24);
