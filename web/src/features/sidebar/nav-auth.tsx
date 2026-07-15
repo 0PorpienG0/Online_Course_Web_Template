@@ -45,7 +45,7 @@ export function NavAuth() {
     <Menu.Root>
       <Menu.Trigger
         aria-label="Account menu"
-        className="inline-flex size-7 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground transition-opacity outline-none hover:opacity-90 focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="inline-flex size-7 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground transition-opacity outline-none hover:opacity-90 focus-visible:ring-1 focus-visible:ring-ring"
       >
         {initial}
       </Menu.Trigger>

@@ -196,7 +196,7 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
               aria-label={railCollapsed ? label : undefined}
               onClick={onNavigate}
               className={cn(
-                "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
                 active
                   ? "bg-muted text-foreground"
                   : "text-muted-foreground hover:bg-muted hover:text-foreground",

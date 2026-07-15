@@ -87,7 +87,7 @@ export function EnrollForm({ courses }: { courses: CourseOption[] }) {
             id="course"
             value={courseId}
             onChange={(e) => setCourseId(e.target.value)}
-            className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-base sm:text-sm shadow-sm focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+            className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-base sm:text-sm shadow-sm focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
           >
             {courses.map((c) => (
               <option key={c.id} value={c.id}>
