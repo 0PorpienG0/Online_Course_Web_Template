@@ -61,24 +61,35 @@
 }
 
 :root {
+  /* Ember is the brand accent, and these five are its source of truth: the only
+     place in this file their literals are written. Every shadcn name that wants
+     an ember colour references it with var() below and never re-types the value,
+     so recolouring the brand is a one-line edit here. design-system.test.ts
+     fails if a literal is ever copy-pasted back out. */
+  --ember: oklch(0.616 0.128 56.25);
+  --ember-hover: oklch(0.559 0.119 55.48);
+  --ember-soft: oklch(0.942 0.024 73.61);
+  --ember-ink: oklch(0.486 0.101 55.57);
+  --on-ember: oklch(0.99 0.008 73.75);
+
   --background: oklch(0.985 0.003 84.56);
   --foreground: oklch(0.275 0.008 75.24);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.275 0.008 75.24);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.275 0.008 75.24);
-  --primary: oklch(0.616 0.128 56.25);
-  --primary-foreground: oklch(0.99 0.008 73.75);
+  --primary: var(--ember);
+  --primary-foreground: var(--on-ember);
   --secondary: oklch(0.965 0.007 80.72);
   --secondary-foreground: oklch(0.275 0.008 75.24);
   --muted: oklch(0.965 0.007 80.72);
   --muted-foreground: oklch(0.517 0.016 74.29);
-  --accent: oklch(0.942 0.024 73.61);
-  --accent-foreground: oklch(0.486 0.101 55.57);
+  --accent: var(--ember-soft);
+  --accent-foreground: var(--ember-ink);
   --destructive: oklch(0.566 0.174 30.7);
   --border: oklch(0.917 0.009 78.28);
   --input: oklch(0.917 0.009 78.28);
-  --ring: oklch(0.616 0.128 56.25);
+  --ring: var(--ember);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -91,19 +102,14 @@
   --warning-foreground: oklch(0.275 0.008 75.24);
   --error: oklch(0.566 0.174 30.7);
   --error-foreground: oklch(1 0 0);
-  --ember: oklch(0.616 0.128 56.25);
-  --ember-hover: oklch(0.559 0.119 55.48);
-  --ember-soft: oklch(0.942 0.024 73.61);
-  --ember-ink: oklch(0.486 0.101 55.57);
-  --on-ember: oklch(0.99 0.008 73.75);
   --sidebar: oklch(1 0 0);
   --sidebar-foreground: oklch(0.275 0.008 75.24);
-  --sidebar-primary: oklch(0.616 0.128 56.25);
-  --sidebar-primary-foreground: oklch(0.99 0.008 73.75);
-  --sidebar-accent: oklch(0.942 0.024 73.61);
-  --sidebar-accent-foreground: oklch(0.486 0.101 55.57);
+  --sidebar-primary: var(--ember);
+  --sidebar-primary-foreground: var(--on-ember);
+  --sidebar-accent: var(--ember-soft);
+  --sidebar-accent-foreground: var(--ember-ink);
   --sidebar-border: oklch(0.917 0.009 78.28);
-  --sidebar-ring: oklch(0.616 0.128 56.25);
+  --sidebar-ring: var(--ember);
 }
 
 .dark {
