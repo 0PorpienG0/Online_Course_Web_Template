@@ -1,7 +1,8 @@
 # Design System — Refined Studio
 
-**v1.1** — 2026-07-15. Ember darkened for button contrast, type-scale table
-deleted, token vocabulary documented. See Decisions Log for the full list.
+**v1.3** — 2026-07-15. Kit-board promotions: primary-button hover token + cursor,
+hover-lift rule deleted, `EmptyState` primitive, a thinner focus ring, a
+per-device touch floor, and badge density. See Decisions Log for the full list.
 
 The secure online-course platform's single source of truth for visual design.
 Always read this before making any UI, type, color, spacing, or motion decision.
@@ -173,9 +174,16 @@ Two tiers, and they're not interchangeable:
 - **Source tier** — `--ember`, `--ember-hover`, `--ember-soft`, `--ember-ink`,
   `--on-ember` in `globals.css`. The only place those literals are written.
 - **Consumption tier** — shadcn names reference the source with `var()`:
-  `--primary: var(--ember)`, `--primary-foreground: var(--on-ember)`,
-  `--ring: var(--ember)`, `--accent: var(--ember-soft)`,
-  `--accent-foreground: var(--ember-ink)`, plus the four `--sidebar-*` equivalents.
+  `--primary: var(--ember)`, `--primary-hover: var(--ember-hover)`,
+  `--primary-foreground: var(--on-ember)`, `--ring: var(--ember)`,
+  `--accent: var(--ember-soft)`, `--accent-foreground: var(--ember-ink)`, plus the
+  four `--sidebar-*` equivalents.
+- `--primary-hover` is this project's addition, not stock shadcn — shadcn ships no
+  hover name, which is why the button reached for `bg-primary/80` instead. On a
+  light page an 80%-opacity ember composites *lighter*, so the button got paler on
+  hover rather than darker. The primary button's hover is now
+  `hover:bg-primary-hover`, which resolves to `ember-hover` and genuinely darkens.
+  Never write `hover:bg-primary/<n>`.
 - **Components write the shadcn names** (`bg-primary`, `text-muted-foreground`,
   `border-border`) — that's the vocabulary the codebase already speaks fluently.
   Measured usage: `text-muted-foreground` 99, `border-border` 51, `bg-background`
@@ -210,7 +218,15 @@ Two tiers, and they're not interchangeable:
 - **Approach:** intentional and calm. Nothing bouncy.
 - **Easing:** enter `ease-out`, exit `ease-in`, move `ease-in-out`.
 - **Duration:** micro 100ms, short 180ms, medium 250–400ms, long 400–700ms.
-- Entrances fade + small translate (≤4px). Hover on primary CTA lifts 1px.
+- Entrances fade + small translate (≤4px).
+- **Buttons do not lift on hover.** Hover is a *colour* change only (see Color →
+  `--primary-hover`); the only transform is a 1px press-down on `:active`. A v1.0
+  rule here specified a 1px hover lift; it was never implemented, and on review of
+  the rendered button the human chose to keep the button's existing shape and
+  change only the hover colour. Do not reintroduce the lift.
+- **Buttons show `cursor: pointer` on hover.** They render as real `<button>`
+  elements, which default to the arrow cursor; the pointer is a deliberate
+  affordance. `disabled:pointer-events-none` suppresses it when disabled.
 
 ## Screen Hierarchy
 
@@ -315,11 +331,32 @@ feels like a *calm private studio* or a *surveillance console*.
   fix is giving inputs a fill distinct from the page, since today an input is
   `bg-background` sitting on a `bg-background` page. **Deferred to the Forms
   phase** — not fixed here.
-- **Touch targets:** ≥ 44×44px for any tappable control (already the roster/list std).
-- **Focus:** every interactive element shows a visible focus ring — the 3px
-  `ember-soft` ring already defined. Never remove outlines without a replacement.
-- **Motion:** honor `prefers-reduced-motion` — collapse entrance fade/translate and
-  the 1px CTA lift to instant.
+- **Touch targets:** ≥ 44×44px for any tappable control **on coarse pointers**.
+  The floor is enforced per input device, not globally: `Button` (default) and
+  `Input` are `h-10` (40px) with `pointer-coarse:h-11`, so a mouse keeps the
+  tighter 40px visual and a finger gets 44px. This resolves what looked like a
+  conflict between "keep the button's size" and the touch floor — they were never
+  in conflict, they just apply to different devices. 40px on a fine pointer clears
+  WCAG 2.5.8 (24px, AA) comfortably; 44px is Apple HIG's touch guidance and WCAG
+  2.5.5 (AAA). The `xs`/`sm` button sizes are deliberately exempt: bumping them
+  would collapse the size ladder into one size on mobile.
+- **Focus:** every interactive element shows a visible focus ring — a **1px
+  full-strength `ember` ring** (`focus-visible:ring-1 focus-visible:ring-ring`)
+  plus an `ember` border. Never remove outlines without a replacement.
+  - This replaces a 3px `ring-ring/50` ring. Half-opacity ember over a warm page
+    composites to a muddy wash rather than a deliberate line — the old ring's
+    problem was as much the opacity as the width.
+  - v1.0–v1.1 of this document described "the 3px `ember-soft` ring already
+    defined". That ring never existed in code; the prose was wrong, not the CSS.
+  - **Known gap:** on a *bordered* control the ember border + ring give 2px of
+    contiguous ember, but on the primary button (ember border on an ember fill)
+    and the borderless sidebar nav, focus reads as a single 1px line. That clears
+    WCAG 1.4.11's 3:1 contrast floor (ember on `bg` = 4.65:1) but is under the 2px
+    perimeter of WCAG 2.2 SC 2.4.11 (AA). Accepted for now on the human's explicit
+    pick of the thinnest option; `ring-2` is the one-word upgrade if it proves too
+    quiet in real use.
+- **Motion:** honor `prefers-reduced-motion` — collapse entrance fade/translate to
+  instant. (There is no CTA hover lift to collapse; see Motion.)
 - **Language:** the app is Thai-first and `<html lang="th">` is set, so assistive tech
   uses Thai pronunciation. Keep it that way.
 
@@ -365,3 +402,10 @@ feels like a *calm private studio* or a *surveillance console*.
 | 2026-07-15 | `web/src/design-system.test.ts` enforces source-appears-once + bans numbered Tailwind palette outside player | Makes the token vocabulary a tested invariant, not just documentation (Q4) |
 | 2026-07-15 | `success`/`warning` "failures" identified as phantoms — no code path renders the failing pairing | Palette-level contrast checks don't reflect actual usage; re-measured against rendered pairings |
 | 2026-07-15 | `--input`/`--border` 1.23:1 contrast failure deferred to Forms phase | Real fix needs a fill distinct from the page background, not a darker border; out of scope here |
+| 2026-07-15 | Primary button hover = `--primary-hover` (→ `ember-hover`), replacing `bg-primary/80`; new consumption token | `/80` composites lighter on a light page — the button got *paler* on hover. Promoted off the kit board |
+| 2026-07-15 | Buttons get `cursor-pointer`; the 1px hover-lift rule is deleted, button shape (h-10, rounded-lg) kept as-is | Human review of the rendered kit board: keep the existing shape, change only hover colour + cursor. The lift was specified in v1.0 but never built |
+| 2026-07-15 | `EmptyState` promoted to `shared/ui/empty-state.tsx` as the centered-card candidate (ก); candidates ข + ค deleted | Kit-board Q6 choose-and-promote gate; losers deleted in the same commit. `DashboardEmptyState` adopts it in the Phase 4 pilot, not here |
+| 2026-07-15 | Focus ring: 3px `ring-ring/50` → 1px full-strength `ring-ring`, all 9 sites | Human picked the thinnest board option (ง). Half-opacity ember washed out; full-strength reads as a deliberate line. Known 2.4.11 gap on borderless controls, accepted |
+| 2026-07-15 | Touch floor enforced per input device: 40px on fine pointers, `pointer-coarse:h-11` → 44px on touch (Button default + icon, Input) | Dissolves the "keep the size" vs. 44px-floor conflict — they apply to different devices. `xs`/`sm` exempt to preserve the size ladder on mobile |
+| 2026-07-15 | Badge density px-2 py-0.5 → px-2.5 py-1; pill shape and tinted+bordered fill kept | Human picks 1ก/2ข/3ก. Thai stacks vowels and tone marks above/below the baseline; the tight box crowded them |
+| 2026-07-15 | Input fill unchanged — Forms-phase deferral of the 1.23:1 failure still stands | Human picked 1ก (no change), so the kit board did NOT pull the Phase 6 decision forward |
