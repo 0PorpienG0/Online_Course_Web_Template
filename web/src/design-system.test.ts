@@ -139,16 +139,18 @@ function toPosixRelative(filePath: string): string {
   return path.relative(SRC_DIR, filePath).split(path.sep).join("/");
 }
 
+function collectSourceFiles(): string[] {
+  return collectFiles(SRC_DIR, [".ts", ".tsx"]).filter((filePath) => {
+    const relPath = toPosixRelative(filePath);
+    if (relPath.startsWith("features/player/")) return false;
+    if (/\.(test|spec)\.tsx?$/.test(relPath)) return false;
+    return true;
+  });
+}
+
 describe("design system — no numbered Tailwind palette classes outside the player", () => {
   it("contains no bg-*/text-*/border-*/etc numbered color utilities in src/ (excluding features/player and test files)", () => {
-    const allFiles = collectFiles(SRC_DIR, [".ts", ".tsx"]);
-
-    const targetFiles = allFiles.filter((filePath) => {
-      const relPath = toPosixRelative(filePath);
-      if (relPath.startsWith("features/player/")) return false;
-      if (/\.(test|spec)\.tsx?$/.test(relPath)) return false;
-      return true;
-    });
+    const targetFiles = collectSourceFiles();
 
     const violations: string[] = [];
 
@@ -166,6 +168,75 @@ describe("design system — no numbered Tailwind palette classes outside the pla
     expect(
       violations,
       `Found ${violations.length} numbered Tailwind palette class(es) outside the design system's scope. Use a design-system token (e.g. var(--ember), bg-primary, text-muted-foreground) instead of a raw numbered palette utility:\n${violations.join("\n")}`,
+    ).toEqual([]);
+  });
+});
+
+// ── Rule 3 — the retired 3px translucent focus ring never comes back ──
+//
+// The focus ring is a system-wide rule that lives as a copy-pasted string in
+// ~9 files, not as one component: button, input, the sidebar nav + avatar, and
+// five admin forms that each re-type the input's classes. Nothing structurally
+// stops a new file from copying the retired pattern back in — and one already
+// did drift (the kit board's nav-item specimen kept the old ring after the real
+// sidebar moved), which is what motivated this guard. A text scan is the right
+// tool for the same reason as Rule 2: the pattern is a string, and it can sit
+// in a `cva` base, a plain constant, or a JSX className.
+
+// Both halves of the retired pattern are banned. The ring changed on two axes at
+// once — 3px → 1px and half-opacity → full-strength — so a partial revert that
+// re-copies only the width (`focus-visible:ring-3 focus-visible:ring-ring`) is at
+// least as likely as one that re-copies the opacity, and is the one a text scan
+// for "/50" alone would wave through. `focus-visible:` prefix-scoping is load-
+// bearing: bare `ring-3` would false-positive on the `aria-invalid:ring-3` error
+// ring, which is a persistent indicator rather than focus and is deliberately
+// still the chunky treatment.
+const RETIRED_FOCUS_RINGS = ["focus-visible:ring-ring/50", "focus-visible:ring-3"];
+
+// Comments are stripped before scanning: the whole point of a retired pattern is
+// that docs explain what it was and why it went away, and those explanations
+// have to be free to quote the literal string. Only live code counts.
+function stripComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+}
+
+describe("design system — the retired translucent focus ring stays retired", () => {
+  it.each(RETIRED_FOCUS_RINGS)(
+    "contains no %s in src/ (the ring is 1px full-strength ember)",
+    (retired) => {
+      const violations = collectSourceFiles()
+        .filter((filePath) => stripComments(readFileSync(filePath, "utf-8")).includes(retired))
+        .map(toPosixRelative);
+
+      expect(
+        violations,
+        `Found the retired focus ring "${retired}" in ${violations.length} file(s). DESIGN.md specifies a 1px full-strength ring: use "focus-visible:ring-1 focus-visible:ring-ring". A 3px half-opacity ember over the warm page composites to a muddy wash rather than a deliberate line:\n${violations.join("\n")}`,
+      ).toEqual([]);
+    },
+  );
+});
+
+// ── Rule 4 — the primary button's hover never goes back to an opacity fade ──
+//
+// DESIGN.md states this as a hard rule ("Never write `hover:bg-primary/<n>`"),
+// and it is the one rule in the system with a proven failure behind it: on a
+// light page `bg-primary/80` composites toward the *page*, so the button got
+// paler on hover instead of darker. The fix was a new consumption token,
+// `--primary-hover` → `ember-hover`. Stock shadcn ships no hover name, so every
+// future paste from shadcn docs or an LLM will reach for `bg-primary/<n>` again —
+// this is exactly the "nothing structurally stops it" shape that motivated Rule 3.
+
+const RETIRED_PRIMARY_HOVER = /hover:bg-primary\/\d/;
+
+describe("design system — the primary hover darkens, never fades", () => {
+  it("contains no hover:bg-primary/<n> in src/ (use hover:bg-primary-hover)", () => {
+    const violations = collectSourceFiles()
+      .filter((filePath) => RETIRED_PRIMARY_HOVER.test(stripComments(readFileSync(filePath, "utf-8"))))
+      .map(toPosixRelative);
+
+    expect(
+      violations,
+      `Found "hover:bg-primary/<n>" in ${violations.length} file(s). DESIGN.md: use "hover:bg-primary-hover", which resolves to ember-hover and genuinely darkens. An opacity fade composites toward the light page, making the button *paler* on hover:\n${violations.join("\n")}`,
     ).toEqual([]);
   });
 });
