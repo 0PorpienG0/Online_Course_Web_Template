@@ -1,11 +1,14 @@
 # Design System — Refined Studio
 
+**v1.1** — 2026-07-15. Ember darkened for button contrast, type-scale table
+deleted, token vocabulary documented. See Decisions Log for the full list.
+
 The secure online-course platform's single source of truth for visual design.
 Always read this before making any UI, type, color, spacing, or motion decision.
 
 > Scope note: the product lives in `web/` (Next.js, React 19, Tailwind v4, shadcn +
-> Base UI). The root `CLAUDE.md` "Karpathy LLM Wiki" content is stale and does not
-> describe this product. This file governs design.
+> Base UI). `AGENTS.md` at the repo root describes the product and points here; this
+> file governs design. `REDESIGN-PLAN.md` carries the redesign's plan of record.
 >
 > **Canonical:** THIS file is the source of truth. The exploratory `design-preview.html`
 > sandbox it superseded has been deleted; no rendered artifact outranks this file.
@@ -78,28 +81,25 @@ pair by design, with Geist carrying all Latin glyphs. No serif.
 --font-roboto:  'Roboto', 'Segoe UI', Arial, sans-serif;   /* player only */
 ```
 
-### Loading (next/font, in `web/src/app/layout.tsx`)
-- Add `Bai_Jamjuree` and `Anuphan` from `next/font/google` with
-  `subsets: ["thai", "latin"]` (Geist / Geist_Mono / Roboto already load, latin only).
-- Expose as `--font-bai-jamjuree` and `--font-anuphan` CSS variables and add the
-  variable classes to `<html>`.
-- **Fix the cyclic bug in `globals.css`:** `--font-sans: var(--font-sans);` (line 10)
-  is self-referential and silently falls back to OS sans. Wire it to the real chain:
-  `--font-sans: var(--font-geist-sans), var(--font-anuphan), system-ui, sans-serif;`
-  and `--font-heading:` / `--font-display:` to
-  `var(--font-geist-sans), var(--font-bai-jamjuree), system-ui, sans-serif;`.
+### Loading (next/font, in `web/src/app/layout.tsx`) — wired
+- `Bai_Jamjuree` and `Anuphan` load from `next/font/google` with
+  `subsets: ["thai", "latin"]`, exposed as `--font-bai-jamjuree` / `--font-anuphan`
+  (Geist / Geist_Mono / Roboto load latin only). The variable classes sit on `<html>`.
+- `globals.css` wires `--font-sans` to `var(--font-geist-sans), var(--font-anuphan), …`
+  and `--font-heading` / `--font-display` to the Bai Jamjuree chain. This once read
+  `--font-sans: var(--font-sans);`, which was self-referential and silently fell back
+  to OS sans — if Thai ever renders in the wrong face again, check for that cycle first.
 
-### Type scale (base 16px, ~1.25 modular, tuned to the specimen)
-| Token | Size | Role |
-|-------|------|------|
-| `text-xs`   | 12px | labels, meta, mono strings, badges |
-| `text-sm`   | 14px | secondary text, buttons, table cells |
-| `text-base` | 16px | body copy |
-| `text-lg`   | 18px | card titles |
-| `text-xl`   | 24px | h3 / sub-headings |
-| `text-2xl`  | 28px | section headings |
-| `text-3xl`  | 40px | display |
-| `text-hero` | `clamp(38px, 6vw, 68px)` | hero heading |
+### Type scale
+
+No override. Type sizes are Tailwind's defaults today — a v1.0 override table was
+designed here but never implemented in code, and it silently collided with
+Tailwind's own `text-xl`/`text-2xl`/`text-3xl` (3 tokens, 25 usages, 23 files, all
+the same copy-pasted `text-3xl font-semibold tracking-tight` triple). Deleted rather
+than implemented: the real gap is a missing `PageTitle`/`SectionHeading` component
+layer, not a missing scale. A later phase will extract those components
+demand-driven, sized on a rendered screen. Do not reintroduce a parallel scale that
+shadows Tailwind's.
 
 - Body line-height 1.65; headings 1.2; heading letter-spacing -0.005em to -0.01em.
 - Weights: headings 600 (display 500 at hero), body 400, emphasis/buttons 500.
@@ -118,14 +118,19 @@ when writing `globals.css` tokens (the app uses oklch).
 | ink         | `#2A2723` | primary text |
 | muted       | `#6E675E` | secondary text |
 | border      | `#E7E3DD` | hairline borders |
-| **ember**   | `#BE6E2C` | primary CTA, active nav, progress, focus |
-| ember-hover | `#A85F24` | primary hover |
+| **ember**   | `#A85F24` | primary CTA, active nav, progress, focus |
+| ember-hover | `#94521F` | primary hover |
 | ember-soft  | `#F6EADB` | active-state fill, badges, focus ring |
 | ember-ink   | `#8A4E1E` | ember AS TEXT on light/soft (active-row label, badge text) — passes AA |
 | on-ember    | `#FFFBF6` | text on ember |
 | success     | `#3E9B6C` | success states |
 | warning     | `#C68A0F` | warnings (pushed yellow so it never reads as ember) |
 | error       | `#C8412F` | errors |
+
+`ember` was darkened to `#A85F24` (from `#BE6E2C`) to fix the primary button label
+failing WCAG AA (see Accessibility). `#A85F24` was already the approved
+`ember-hover` — this promotes an existing color rather than adding a new one,
+keeping the "one ember" promise. `ember-hover` moves down to `#94521F`.
 
 ### Dark (deferred — post-v1, see "Not in Scope")
 > v1 ships light-only. This palette is designed and retained for a future dark
@@ -149,13 +154,43 @@ when writing `globals.css` tokens (the app uses oklch).
 | error       | `#E8695A` |
 
 - **Approach:** restrained. Ember is rare and meaningful — CTA, active state,
-  progress, focus only. Everything else is warm neutral.
-- **Ember is not a small-text color.** As text on light or `ember-soft` it fails
-  WCAG AA (≈3.7:1 / ≈3.4:1). Ember carries meaning via fill, bar, dot, icon, or
-  focus ring; for ember-colored text use `ember-ink` (`#8A4E1E`). See Accessibility.
+  progress, focus only. Everything else is warm neutral. That restraint is a taste
+  rule, not a contrast workaround — see below.
+- **Ember as text — measured, current numbers.** The darkened `ember` (`#A85F24`)
+  now passes 4.5:1 as small text on `surface`/`bg` (4.85:1 / 4.65:1), so the old
+  blanket "ember is never a small-text color" no longer holds. It still **fails on
+  `ember-soft`** (4.09:1) — and `ember-soft` is exactly where ember text lands in
+  practice (active-row labels, badge text). So `ember-ink` (`#8A4E1E`) stays as the
+  color for ember-as-text, especially on `ember-soft`. Full numbers in Accessibility.
 - **Dark mode:** raise ember lightness, keep saturation calm. Never pure black;
   the darkest surface is `#1C1A17`.
 - Player stage stays near-black (`#0E0D0B`) with a faint ember radial glow.
+
+### Token vocabulary
+
+Two tiers, and they're not interchangeable:
+
+- **Source tier** — `--ember`, `--ember-hover`, `--ember-soft`, `--ember-ink`,
+  `--on-ember` in `globals.css`. The only place those literals are written.
+- **Consumption tier** — shadcn names reference the source with `var()`:
+  `--primary: var(--ember)`, `--primary-foreground: var(--on-ember)`,
+  `--ring: var(--ember)`, `--accent: var(--ember-soft)`,
+  `--accent-foreground: var(--ember-ink)`, plus the four `--sidebar-*` equivalents.
+- **Components write the shadcn names** (`bg-primary`, `text-muted-foreground`,
+  `border-border`) — that's the vocabulary the codebase already speaks fluently.
+  Measured usage: `text-muted-foreground` 99, `border-border` 51, `bg-background`
+  34, `bg-muted` 30, `bg-primary` 12 — versus `bg-surface` 0 and `text-ink` 0 for
+  this document's own names. Recoloring the brand is a one-line edit at the source;
+  call sites never change.
+- **The trap:** shadcn's `--muted` is a *surface* color; this document's "muted" is
+  *secondary text*. Same word, opposite roles. In code, secondary text is
+  `text-muted-foreground`, NOT `text-muted` — nobody should ever write `text-muted`.
+- `web/src/design-system.test.ts` enforces the source-appears-once invariant and
+  bans the numbered Tailwind palette outside the player; a copy-pasted literal
+  fails the suite.
+- This document's hex names (bg / surface / ink / muted / ember…) are the **design
+  vocabulary** for discussing and specifying. The shadcn names are what actually
+  gets typed in components. Keep the two straight.
 
 ## Spacing
 - **Base unit:** 4px.
@@ -247,17 +282,46 @@ feels like a *calm private studio* or a *surveillance console*.
 
 - **Contrast:** AA minimum — 4.5:1 for text < 24px (or < 18.66px bold), 3:1 for large
   text and UI-component boundaries.
-- **Ember is not a small-text color on light.** `#BE6E2C` on white ≈ 3.7:1, on
-  `ember-soft` ≈ 3.4:1 — both fail. Use `ember-ink` (`#8A4E1E`, ≈6.4:1 on white,
-  ≈5.8:1 on ember-soft) when ember-colored text is unavoidable (active-lesson label,
-  badge text); otherwise carry ember as fill/bar/dot/icon/ring.
+- **Ember contrast — measured against the actual oklch tokens in `globals.css`:**
+
+  | Text color | on `surface`/card #FFF | on page `bg` #FBFAF8 | on `ember-soft` #F6EADB |
+  |---|---|---|---|
+  | `ember` #A85F24 | 4.85 PASS | 4.65 PASS | 4.09 FAIL |
+  | `ember-ink` #8A4E1E | 6.58 PASS | 6.31 PASS | 5.55 PASS |
+
+  The primary button label (`on-ember` on `ember`) is 4.71:1 PASS — the darkening
+  fixed it (`on-ember` on `ember-hover` is 5.85:1). `ember` as a fill/bar against
+  the page is 4.65:1, comfortably over the 3:1 UI-component floor. But `ember`
+  still **fails on `ember-soft`** (4.09:1), which is exactly where ember-colored
+  text lands in practice (active-row labels, badge text) — use `ember-ink`
+  there and anywhere else ember-colored text is unavoidable; otherwise carry ember
+  as fill/bar/dot/icon/ring (a taste preference, not a contrast requirement, now
+  that plain `ember` text passes on `surface`/`bg`). Accepted consequence: `ember`
+  and `ember-ink` are now only 1.36:1 apart — near-identical siblings, known and
+  kept. (Alternative tested and rejected: lightening `ember-soft` until `ember`
+  passed on it pushes `ember-soft` to `#FBF6EF`, 1.03:1 against the page — no
+  longer a visible tint.)
+- **Phantom failures — do not "fix" these:** `success` (#3E9B6C) reads as failing at
+  3.44:1 against a page-background estimate, but `bg-success` is used exactly once,
+  as a meter *fill* (3.29:1 against the page, passes the 3:1 UI floor), and
+  `--success-foreground` is consumed by nothing — the text-on-green pairing that
+  would fail doesn't exist in the product. Likewise `warning` (#C68A0F) reads as
+  failing at 2.98:1 in isolation, but the code always pairs it with `ink` at 4.99:1,
+  which passes. Always measure the pairing the code actually renders, not the
+  pairing the palette implies.
+- **One real remaining failure, deferred:** `--input` = `--border`, 1.23:1 against
+  the page — a genuine WCAG 1.4.11 failure on form controls. Not fixable by
+  darkening the border alone (even a muddy #A79C8B only reaches 2.59:1); the real
+  fix is giving inputs a fill distinct from the page, since today an input is
+  `bg-background` sitting on a `bg-background` page. **Deferred to the Forms
+  phase** — not fixed here.
 - **Touch targets:** ≥ 44×44px for any tappable control (already the roster/list std).
 - **Focus:** every interactive element shows a visible focus ring — the 3px
   `ember-soft` ring already defined. Never remove outlines without a replacement.
 - **Motion:** honor `prefers-reduced-motion` — collapse entrance fade/translate and
   the 1px CTA lift to instant.
-- **Language:** the app is Thai-first; set `<html lang="th">` (currently `en`) so
-  assistive tech uses Thai pronunciation.
+- **Language:** the app is Thai-first and `<html lang="th">` is set, so assistive tech
+  uses Thai pronunciation. Keep it that way.
 
 ## Media & Placeholders
 
@@ -295,3 +359,9 @@ feels like a *calm private studio* or a *surveillance console*.
 | 2026-07-14 | design-preview.html defaults repointed to canonical fonts + marked superseded | Preview was showing the rejected serif system (Pass 5) |
 | 2026-07-14 | Accessibility floor added; `ember-ink` #8A4E1E for ember-as-text | Ember text failed WCAG AA at small sizes (Pass 6) |
 | 2026-07-14 | Set `<html lang="th">` | Thai-first product; assistive-tech pronunciation (Pass 6) |
+| 2026-07-15 | Ember darkened `#BE6E2C` → `#A85F24` (promoted from `ember-hover`); `ember-hover` → `#94521F` | Primary button label (`on-ember` on `ember`) measured 3.74:1, failed AA (Q1) |
+| 2026-07-15 | Documented token vocabulary: `--ember`/`--ember-hover`/`--ember-soft`/`--ember-ink`/`--on-ember` are source; shadcn names (`--primary`, `--accent`, etc.) consume via `var()` | Was undocumented; `--muted` (surface) vs. this doc's "muted" (text) is a live trap (Q2) |
+| 2026-07-15 | Type-scale override table deleted, not implemented | Designed but never shipped; collided with Tailwind's default `text-xl`/`2xl`/`3xl`; real gap is a missing component layer (Q3) |
+| 2026-07-15 | `web/src/design-system.test.ts` enforces source-appears-once + bans numbered Tailwind palette outside player | Makes the token vocabulary a tested invariant, not just documentation (Q4) |
+| 2026-07-15 | `success`/`warning` "failures" identified as phantoms — no code path renders the failing pairing | Palette-level contrast checks don't reflect actual usage; re-measured against rendered pairings |
+| 2026-07-15 | `--input`/`--border` 1.23:1 contrast failure deferred to Forms phase | Real fix needs a fill distinct from the page background, not a darker border; out of scope here |
