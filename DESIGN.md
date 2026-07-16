@@ -360,6 +360,19 @@ feels like a *calm private studio* or a *surveillance console*.
 - **Language:** the app is Thai-first and `<html lang="th">` is set, so assistive tech
   uses Thai pronunciation. Keep it that way.
 
+## Iconography
+
+- **Hairline monochrome, decorative by default.** An icon may anchor or label a
+  data row (e.g. the course-home header's spec-sheet rows), but it stays a quiet
+  hairline glyph: `text-muted-foreground` (monochrome — never a colored or filled
+  icon), `aria-hidden` (the adjacent text carries the meaning; the glyph is
+  structure, not content). The icon column *is* the row's structure; it never
+  competes with the fact beside it.
+- **Icons never carry tone.** Following Security Tone, an expected-limit or
+  warning state recolors the accompanying **text** (`text-warning`), never the
+  glyph — a budget-low row keeps its monochrome `Timer` icon and warns in the
+  words. Tone lives in copy and text color, never by lighting up an icon.
+
 ## Media & Placeholders
 
 - **Course thumbnail (no custom image):** flat `surface-2` tile with the course
@@ -419,3 +432,4 @@ feels like a *calm private studio* or a *surveillance console*.
 | 2026-07-16 | The lease renders as one small `Badge` in the meta row — `success` when active, `warning` when idle, `neutral` when absent. Never ember, never red, never a headline | Follows from the pick. Idle is an expected, normal fact (Security Tone: expected states use warning, not error). Ember is rare-and-meaningful (CTA / active / progress / focus) and a status chip is none of those. The composite is guarded by a test asserting the lease never occupies a heading |
 | 2026-07-16 | `/account` dates pinned to the `en-GB` locale rather than an implicit `toLocaleDateString()` | Human pick. An implicit locale resolves to the *host's* default at render time (usually en-US), so the format would silently change with the deploy target. `th-TH` was rejected for now: it renders the Buddhist era (2568), a product decision nobody has taken. The rendered timezone is still the host's — the remaining half of this gap, deferred |
 | 2026-07-16 | `/account` + the change-password page's chrome translated to Thai; the change-password FORM left untouched | Promotion convention (same as the stat display). Q5 scoped this page to chrome only — title, copy, back-link — so the two screens don't read as different products across one click. `ChangePasswordForm`'s internals, including its still-English submit button, belong to the Forms phase |
+| 2026-07-16 | Iconography: hairline monochrome (`text-muted-foreground`), `aria-hidden`, decorative; icons never carry tone (warning recolors text, not the glyph) | Course-home header locked the icon-row language; rule 5a promoted from board to system doc |

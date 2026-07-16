@@ -1,25 +1,16 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { CourseOutline } from "@/features/course-site/course-outline";
-import { courseImageStyle } from "@/features/course-site/course-visuals";
+import { CourseHeader } from "@/features/course-site/course-home-header";
+import { CourseProgressOutline } from "@/features/course-site/course-home-outline";
+import { deriveCourseHomeView } from "@/features/course-site/course-home-view";
 import { getCourseOutline } from "@/features/course-site/get-course-outline";
-import { OutlineProgressHeader } from "@/features/course-site/outline-progress-header";
-import {
-  deriveContinueAction,
-  deriveOutlineSummary,
-  flattenLessons,
-  formatTotalDuration,
-  sumKnownDurations,
-} from "@/features/player/outline-core";
-import { buttonVariants } from "@/shared/ui/button";
 import { requireSession } from "@/features/auth/session-guard.server";
 import { isCoursePreviewer } from "@/features/admin/resolve-previewer.server";
 import { getActiveEnrollment } from "@/shared/auth/enrollment-guard";
 import { enrollmentStore } from "@/features/video-protect/stores";
 import { NoAccessCard } from "@/features/video-protect/no-access-card";
 import { WatchBudgetSummary } from "@/features/video-protect/watch-budget-summary";
-import { cn } from "@/shared/utils/cn";
 import { prisma } from "@/shared/db/client";
 
 // Lane E / T6 — gated course home. Chapter -> lesson accordion (enrolled-only),
@@ -28,6 +19,14 @@ import { prisma } from "@/shared/db/client";
 //   logged-out       -> /login (no returnTo — fully-closed app)
 //   not enrolled/etc -> the same "No access yet" card + message map
 //   enrolled (active) -> the real course-home: header + progress + outline
+//
+// Redesign Phase 5: the header + lesson outline are the LOCKED course-home
+// components (features/course-site/course-home-header · course-home-outline),
+// picked off the kit/course board (icon-row header + card-per-chapter outline).
+// They render Thai-first off the shared course-home view-model. The watch-time
+// budget + expiry block below is left as-is: its redesign (the WatchBudget
+// language) is still open and owned by the video-protect lane, so the header
+// defers its access group rather than duplicate that fact.
 
 function CourseShell({ children }: { children: React.ReactNode }) {
   return (
@@ -88,10 +87,20 @@ export default async function CourseDetailPage({
   const outline = await getCourseOutline(course.id, user.id, isPreviewer);
   if (!outline) notFound();
 
-  const summary = deriveOutlineSummary(outline);
-  const lessons = flattenLessons(outline);
-  const continueAction = deriveContinueAction(outline);
-  const courseTotal = formatTotalDuration(sumKnownDurations(lessons));
+  // One derive feeds both locked components. `expiresAt: null` keeps the
+  // header's access group off in production — expiry + the watch-time budget
+  // still render in the standalone block below (video-protect lane), so the
+  // header showing them too would duplicate the fact.
+  const view = deriveCourseHomeView(
+    {
+      outline,
+      thumbnailUrl: course.thumbnailUrl,
+      expiresAt: null,
+      watchSecondsUsed: access.enrollment.watchSecondsUsed,
+      watchCapSeconds: access.enrollment.watchCapSeconds,
+    },
+    new Date(),
+  );
 
   return (
     <CourseShell>
@@ -102,41 +111,14 @@ export default async function CourseDetailPage({
         ← All courses
       </Link>
 
-      <div
-        className={cn(
-          "mt-4 flex aspect-[3/1] items-center justify-center rounded-xl border border-border",
-          !course.thumbnailUrl && "bg-secondary",
-        )}
-        style={courseImageStyle(course.slug, course.thumbnailUrl)}
-      >
-        {!course.thumbnailUrl && (
-          <span aria-hidden className="text-5xl font-bold text-muted-foreground">
-            {course.title.charAt(0)}
-          </span>
-        )}
+      <div className="mt-4">
+        <CourseHeader header={view.header} budget={null} />
       </div>
 
-      <div className="mt-6 flex flex-wrap items-start justify-between gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight break-words min-w-0">{course.title}</h1>
-        {continueAction.lessonId && (
-          <Link
-            href={`/watch/${continueAction.lessonId}`}
-            className={cn(buttonVariants({ variant: "default" }))}
-          >
-            {continueAction.label}
-          </Link>
-        )}
-      </div>
-      {course.description && (
-        <p className="mt-3 max-w-2xl text-muted-foreground">{course.description}</p>
-      )}
-
+      {/* Access — expiry + watch-time budget. Owned by the video-protect lane;
+          its redesign (the WatchBudget language) is still open, so this stays
+          as-is and the header defers its access group until that pick lands. */}
       <div className="mt-6 space-y-2">
-        <OutlineProgressHeader
-          completedCount={summary.completedCount}
-          total={summary.total}
-          courseTotal={courseTotal}
-        />
         {access.enrollment.expiresAt !== null && (
           <p className="text-xs text-muted-foreground">
             Access until {access.enrollment.expiresAt.toLocaleDateString()}
@@ -148,15 +130,9 @@ export default async function CourseDetailPage({
         />
       </div>
 
-      <section className="mt-10">
-        <h2 className="mb-4 text-lg font-semibold tracking-tight">
-          Chapters{" "}
-          <span className="text-sm font-normal text-muted-foreground">
-            ({outline.chapters.length})
-          </span>
-        </h2>
-        <CourseOutline outline={outline} mode="detail" />
-      </section>
+      <div className="mt-10">
+        <CourseProgressOutline chapters={view.chapters} />
+      </div>
     </CourseShell>
   );
 }
