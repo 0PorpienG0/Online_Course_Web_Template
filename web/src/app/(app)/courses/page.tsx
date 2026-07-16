@@ -3,10 +3,11 @@ import type { Metadata } from "next";
 import { resolveIsStaff } from "@/features/admin/viewer-role.server";
 import { requireSession } from "@/features/auth/session-guard.server";
 import { CourseCard } from "@/features/course-site/course-card";
-import { buildCourseCardProps } from "@/features/dashboard/course-card-props";
+import { deriveDashboardCourseView } from "@/features/dashboard/dashboard-course-view";
 import { DashboardEmptyState } from "@/features/dashboard/dashboard-empty-state";
 import { sortCoursesByActivity } from "@/features/dashboard/enrolled-course";
 import { getMyCourses } from "@/features/dashboard/get-my-courses";
+import { PageTitle } from "@/shared/ui/page-title";
 
 export const metadata: Metadata = {
   title: "My Courses",
@@ -41,12 +42,12 @@ export default async function CoursesPage() {
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6">
       <div className="mb-8 space-y-1">
-        <h1 className="text-3xl font-semibold tracking-tight">My Courses</h1>
+        <PageTitle>My Courses</PageTitle>
         <p className="text-muted-foreground">Pick up where you left off.</p>
       </div>
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         {ordered.map((course) => (
-          <CourseCard key={course.outline.slug} course={buildCourseCardProps(course)} />
+          <CourseCard key={course.outline.slug} view={deriveDashboardCourseView(course)} />
         ))}
       </div>
     </main>

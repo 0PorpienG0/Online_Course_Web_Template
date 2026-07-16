@@ -240,3 +240,49 @@ describe("design system — the primary hover darkens, never fades", () => {
     ).toEqual([]);
   });
 });
+
+// ── Rule 5 — gradients stay banned system-wide ──
+//
+// DESIGN bans gradients outright: the system's richness comes from warm stone
+// surfaces, hairlines and one ember accent, and every gradient this repo has
+// grown was a workaround for putting copy on raw photography. The dashboard
+// hero is the proven case — it full-bled a course thumbnail under a
+// `bg-gradient-to-t from-black/70` scrim purely so white text would stay
+// legible on top of it, which the redesign replaced with a contained
+// thumbnail and text on a real surface.
+//
+// A text scan is the right tool for the same reason as Rules 2-4: the pattern
+// is a string. It can appear in a JSX className, a `cva` base, a plain
+// constant, or an inline `style` backgroundImage — and the numbered-palette
+// scan (Rule 2) does NOT catch it, because scrims are built from `black`/
+// `white`, which have no numbered shades.
+//
+// Both spellings are banned. Tailwind v4 renamed `bg-gradient-to-*` to
+// `bg-linear-*`, so a paste from either era (docs, an LLM, an old file in
+// this repo) reaches for a different name for the same thing.
+const GRADIENT_PATTERNS = [
+  /\bbg-gradient-to-[a-z]+\b/, // Tailwind v3 spelling, still all over the web
+  /\bbg-(?:linear|radial|conic)-/, // Tailwind v4 spelling
+  /linear-gradient\(|radial-gradient\(|conic-gradient\(/, // raw CSS in a style prop
+];
+
+describe("design system — gradients stay banned", () => {
+  it("contains no gradient utilities or raw CSS gradients in src/", () => {
+    const violations: string[] = [];
+
+    for (const filePath of collectSourceFiles()) {
+      const text = stripComments(readFileSync(filePath, "utf-8"));
+      for (const pattern of GRADIENT_PATTERNS) {
+        const match = text.match(pattern);
+        if (match) {
+          violations.push(`${toPosixRelative(filePath)}: "${match[0]}"`);
+        }
+      }
+    }
+
+    expect(
+      violations,
+      `Found ${violations.length} gradient(s) in src/. DESIGN bans gradients system-wide — use a flat surface token (bg-secondary / bg-muted) and, for a course image, CONTAIN the thumbnail instead of scrimming copy over it:\n${violations.join("\n")}`,
+    ).toEqual([]);
+  });
+});
