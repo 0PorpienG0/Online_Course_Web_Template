@@ -372,6 +372,12 @@ feels like a *calm private studio* or a *surveillance console*.
   warning state recolors the accompanying **text** (`text-warning`), never the
   glyph — a budget-low row keeps its monochrome `Timer` icon and warns in the
   words. Tone lives in copy and text color, never by lighting up an icon.
+- **The disclosure chevron.** A collapsible card's one structural icon (first
+  used on the course-home outline's chapter `<summary>`): lucide `ChevronDown`,
+  hairline `text-muted-foreground`, `aria-hidden` — the summary text carries
+  the meaning. It rotates 180° on open via `group-open:` + `transition-transform`
+  (state read straight off `<details>`, no JS). Monochrome always: open/closed
+  is structure, never tone.
 
 ## Media & Placeholders
 
@@ -433,3 +439,4 @@ feels like a *calm private studio* or a *surveillance console*.
 | 2026-07-16 | `/account` dates pinned to the `en-GB` locale rather than an implicit `toLocaleDateString()` | Human pick. An implicit locale resolves to the *host's* default at render time (usually en-US), so the format would silently change with the deploy target. `th-TH` was rejected for now: it renders the Buddhist era (2568), a product decision nobody has taken. The rendered timezone is still the host's — the remaining half of this gap, deferred |
 | 2026-07-16 | `/account` + the change-password page's chrome translated to Thai; the change-password FORM left untouched | Promotion convention (same as the stat display). Q5 scoped this page to chrome only — title, copy, back-link — so the two screens don't read as different products across one click. `ChangePasswordForm`'s internals, including its still-English submit button, belong to the Forms phase |
 | 2026-07-16 | Iconography: hairline monochrome (`text-muted-foreground`), `aria-hidden`, decorative; icons never carry tone (warning recolors text, not the glyph) | Course-home header locked the icon-row language; rule 5a promoted from board to system doc |
+| 2026-07-17 | Course-home outline interaction pass (grill picks 1a 2c 3a 4a): every hasVideo row is a full-row `next/link` to `/watch/{lessonId}` (completed rows too — rewatch is legal; coming-soon inert), each chapter card is a native `<details>` whose `<summary>` is the full header (title/rail/%/count stay visible collapsed), only the resume chapter opens, hover = quiet surface wash (`hover:bg-muted`; the resume row color-mixes one step deeper), and a rotating hairline-muted `ChevronDown` joins Iconography | The locked outline shipped presentational with zero navigation — a functional regression vs the old page. Interaction is post-pick behavior layered on the frozen visual language: the component stays a server component (no "use client", no state), access stays enforced server-side on `/watch`, lesson links never sit inside the `<summary>`, and a collapse/expand-all control is banned (it would force a client component) |

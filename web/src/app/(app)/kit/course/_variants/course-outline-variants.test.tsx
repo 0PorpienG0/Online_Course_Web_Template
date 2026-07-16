@@ -171,4 +171,157 @@ describe("courseOutlineVariants", () => {
       expect(screen.queryByText("Resume")).not.toBeInTheDocument();
     },
   );
+
+  // ── Interaction pass (Phase 5 follow-up): full-row links, resume-only
+  // open chapters, native <details>/<summary>, hover wash + chevron. ──
+
+  it.each(courseOutlineVariants)(
+    "$id links every hasVideo lesson row to /watch/{lessonId} with a real href",
+    ({ Component }) => {
+      render(<Component chapters={primaryView.chapters} />);
+
+      for (const lesson of flattenLessons(primaryView.chapters)) {
+        const row = screen.getByTestId(`outline-lesson-${lesson.id}`);
+
+        if (lesson.hasVideo) {
+          const link = within(row).getByRole("link");
+          expect(link).toHaveAttribute("href", `/watch/${lesson.id}`);
+        } else {
+          expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+        }
+      }
+    },
+  );
+
+  it.each(courseOutlineVariants)(
+    "$id links even a COMPLETED hasVideo lesson row (rewatch is legal)",
+    ({ Component }) => {
+      render(<Component chapters={primaryView.chapters} />);
+
+      const completedLesson = flattenLessons(primaryView.chapters).find(
+        (lesson) => lesson.hasVideo && lesson.progress.completed,
+      );
+      expect(completedLesson).toBeDefined();
+
+      const row = screen.getByTestId(`outline-lesson-${completedLesson!.id}`);
+      const link = within(row).getByRole("link");
+      expect(link).toHaveAttribute("href", `/watch/${completedLesson!.id}`);
+    },
+  );
+
+  it.each(courseOutlineVariants)(
+    "$id renders each chapter as a native <details>, open ONLY for the chapter holding the resume target",
+    ({ Component }) => {
+      render(<Component chapters={primaryView.chapters} />);
+
+      const resumeChapter = primaryView.chapters.find((chapter) =>
+        chapter.lessons.some((lesson) => lesson.isResumeTarget),
+      );
+      expect(resumeChapter).toBeDefined();
+
+      for (const chapter of primaryView.chapters) {
+        const details = screen.getByTestId(`outline-chapter-${chapter.id}`);
+        expect(details.tagName).toBe("DETAILS");
+
+        if (chapter.id === resumeChapter!.id) {
+          expect(details).toHaveAttribute("open");
+        } else {
+          expect(details).not.toHaveAttribute("open");
+        }
+      }
+    },
+  );
+
+  it.each(courseOutlineVariants)(
+    "$id renders every chapter collapsed when no lesson is a resume target",
+    ({ Component }) => {
+      const noResume: OutlineChapterView[] = primaryView.chapters.map((chapter) => ({
+        ...chapter,
+        lessons: chapter.lessons.map((lesson) => ({ ...lesson, isResumeTarget: false })),
+      }));
+
+      render(<Component chapters={noResume} />);
+
+      for (const chapter of noResume) {
+        const details = screen.getByTestId(`outline-chapter-${chapter.id}`);
+        expect(details).not.toHaveAttribute("open");
+      }
+    },
+  );
+
+  it.each(courseOutlineVariants)(
+    "$id keeps the chapter header (title, %, count, rail) inside a <summary> so a collapsed card still shows it",
+    ({ Component }) => {
+      render(<Component chapters={primaryView.chapters} />);
+
+      for (const chapter of primaryView.chapters) {
+        const details = screen.getByTestId(`outline-chapter-${chapter.id}`);
+        const summary = details.querySelector("summary");
+        expect(summary).not.toBeNull();
+
+        expect(within(summary as HTMLElement).getByText(chapter.title)).toBeInTheDocument();
+        expect(
+          within(summary as HTMLElement).getByText(`${chapter.percentComplete}%`),
+        ).toBeInTheDocument();
+        expect(
+          within(summary as HTMLElement).getByText(
+            `${chapter.completedCount}/${chapter.totalCount} บทเรียน`,
+          ),
+        ).toBeInTheDocument();
+
+        const rail = screen.getByTestId(`outline-chapter-rail-${chapter.id}`);
+        expect(summary!.contains(rail)).toBe(true);
+      }
+    },
+  );
+
+  it.each(courseOutlineVariants)(
+    "$id puts every lesson row OUTSIDE the <summary> (native <details> hides only these on collapse)",
+    ({ Component }) => {
+      render(<Component chapters={primaryView.chapters} />);
+
+      for (const chapter of primaryView.chapters) {
+        const details = screen.getByTestId(`outline-chapter-${chapter.id}`);
+        const summary = details.querySelector("summary") as HTMLElement;
+
+        for (const lesson of chapter.lessons) {
+          const row = screen.getByTestId(`outline-lesson-${lesson.id}`);
+          expect(summary.contains(row)).toBe(false);
+          expect(details.contains(row)).toBe(true);
+        }
+      }
+    },
+  );
+
+  it.each(courseOutlineVariants)(
+    "$id's chapter chevron is aria-hidden and monochrome (never a tone color)",
+    ({ Component }) => {
+      render(<Component chapters={primaryView.chapters} />);
+
+      const TONE_CLASSES = [
+        "text-primary",
+        "text-accent-foreground",
+        "text-ember",
+        "text-ember-ink",
+        "text-warning",
+        "text-success",
+        "text-error",
+        "text-destructive",
+      ];
+
+      for (const chapter of primaryView.chapters) {
+        const details = screen.getByTestId(`outline-chapter-${chapter.id}`);
+        const summary = details.querySelector("summary") as HTMLElement;
+        const chevron = within(summary).getByTestId(`outline-chapter-chevron-${chapter.id}`);
+
+        expect(chevron).toHaveAttribute("aria-hidden", "true");
+
+        const chevronClass = chevron.getAttribute("class") ?? "";
+        expect(chevronClass).toContain("text-muted-foreground");
+        for (const toneClass of TONE_CLASSES) {
+          expect(chevronClass).not.toContain(toneClass);
+        }
+      }
+    },
+  );
 });
