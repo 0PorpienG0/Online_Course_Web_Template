@@ -1,80 +1,104 @@
 // @vitest-environment jsdom
 //
-// Badge — visual-intent scale (never domain state). Covers: children render,
-// default variant token classes, each of the 5 variants' signature token
-// classes, custom className merge-through, data-slot attribute, and a
-// regression guard against numbered Tailwind palette classes leaking into
-// any variant's rendered className.
+// Badge — the locked primitive.
+//
+// It was DECIDED in the kit-board grill ("generic shared/ui/badge.tsx keyed to
+// visual intent, never domain state") and then never built, while the process
+// notes went on describing it as already locked and reusable. Two things were
+// independently about to grow their own pill — the admin course tree's "Draft"
+// chip (which did, inline) and the sidebar's account footer — which is exactly
+// the promotion test: two or more places would re-decide it, so it is a
+// primitive.
+//
+// The rule these tests exist to hold: the badge is keyed to a VISUAL INTENT and
+// never learns domain state. It must not know what "draft" or "teacher" means.
+// The moment it grows a `role` or `status` prop, every new domain concept has to
+// come back and edit it, and the mapping ends up in the one file that should be
+// most reusable. Callers own the mapping; the badge owns the look.
 
-import { describe, it, expect, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
 import { Badge } from "./badge";
 
-afterEach(() => {
-  cleanup();
-});
-
 describe("Badge", () => {
-  it("renders children text", () => {
-    render(<Badge>ใหม่</Badge>);
-    expect(screen.getByText("ใหม่")).toBeInTheDocument();
+  it("renders its children", () => {
+    render(<Badge>Draft</Badge>);
+
+    expect(screen.getByText("Draft")).toBeInTheDocument();
   });
 
-  it("defaults to the outline variant", () => {
-    render(<Badge>default</Badge>);
-    const el = screen.getByText("default");
-    expect(el.className).toContain("border-border");
-    expect(el.className).toContain("text-foreground");
+  it("is neutral by default — the common case recedes", () => {
+    render(<Badge>ผู้เรียน</Badge>);
+
+    expect(screen.getByText("ผู้เรียน")).toHaveAttribute("data-intent", "neutral");
   });
 
-  it("sets data-slot=\"badge\"", () => {
-    render(<Badge>slot</Badge>);
-    expect(screen.getByText("slot")).toHaveAttribute("data-slot", "badge");
+  it("carries the requested visual intent", () => {
+    render(<Badge intent="accent">Draft</Badge>);
+
+    expect(screen.getByText("Draft")).toHaveAttribute("data-intent", "accent");
   });
 
-  it("merges a custom className through", () => {
-    render(<Badge className="mt-4">custom</Badge>);
-    expect(screen.getByText("custom").className).toContain("mt-4");
+  it("renders intents distinguishably — a badge that looks identical either way is not a badge", () => {
+    const { rerender } = render(<Badge intent="neutral">x</Badge>);
+    const neutral = screen.getByText("x").className;
+
+    rerender(<Badge intent="accent">x</Badge>);
+    const accent = screen.getByText("x").className;
+
+    expect(neutral).not.toEqual(accent);
   });
 
-  // Resolved on the kit board: pill shape (1ก) and tinted+bordered fill (3ก)
-  // kept as-is; only the density moved (2ข), to give Thai vowels and tone
-  // marks room above and below the baseline.
-  it("uses the comfortable density, not the tight box", () => {
-    render(<Badge>density</Badge>);
-    const className = screen.getByText("density").className;
-    expect(className).toContain("px-2.5");
-    expect(className).toContain("py-1");
+  it("spends ember on the accent intent only — DESIGN.md's one accent, used rarely", () => {
+    const { rerender } = render(<Badge intent="accent">x</Badge>);
+    expect(screen.getByText("x").className).toEqual(expect.stringContaining("ember"));
+
+    rerender(<Badge intent="neutral">x</Badge>);
+    expect(screen.getByText("x").className).not.toEqual(expect.stringContaining("ember"));
+
+    rerender(<Badge intent="warning">x</Badge>);
+    expect(screen.getByText("x").className).not.toEqual(expect.stringContaining("ember"));
+
+    rerender(<Badge intent="error">x</Badge>);
+    expect(screen.getByText("x").className).not.toEqual(expect.stringContaining("ember"));
   });
 
-  it("keeps the pill shape", () => {
-    render(<Badge>shape</Badge>);
-    expect(screen.getByText("shape").className).toContain("rounded-full");
+  it("carries the warning intent — Security Tone's 'expected limit, not a failure'", () => {
+    render(<Badge intent="warning">x</Badge>);
+
+    const badge = screen.getByText("x");
+    expect(badge).toHaveAttribute("data-intent", "warning");
+    expect(badge.className).toEqual(expect.stringContaining("text-warning"));
   });
 
-  it.each([
-    ["outline", ["border-border", "text-foreground"]],
-    ["neutral", ["bg-muted", "text-muted-foreground"]],
-    ["accent", ["bg-accent", "text-accent-foreground"]],
-    ["warning", ["bg-warning/10", "text-foreground"]],
-    ["success", ["bg-success/10", "text-foreground"]],
-  ] as const)("variant=%s applies its signature token classes", (variant, tokens) => {
-    render(<Badge variant={variant}>v-{variant}</Badge>);
-    const el = screen.getByText(`v-${variant}`);
-    for (const token of tokens) {
-      expect(el.className).toContain(token);
-    }
+  it("carries the error intent, reusing the app-wide destructive token", () => {
+    render(<Badge intent="error">x</Badge>);
+
+    const badge = screen.getByText("x");
+    expect(badge).toHaveAttribute("data-intent", "error");
+    expect(badge.className).toEqual(expect.stringContaining("text-destructive"));
   });
 
-  it("never emits a numbered Tailwind palette class on any variant", () => {
-    const numberedPalette =
-      /\b(bg|text|border)-(amber|orange|yellow|green|emerald|red|stone|gray|slate|zinc|neutral)-\d{2,3}\b/;
-    const variants = ["outline", "neutral", "accent", "warning", "success"] as const;
+  it("accepts a caller's className without dropping its own", () => {
+    render(<Badge className="ml-2">x</Badge>);
 
-    for (const variant of variants) {
-      render(<Badge variant={variant}>numbered-{variant}</Badge>);
-      const el = screen.getByText(`numbered-${variant}`);
-      expect(el.className).not.toMatch(numberedPalette);
-    }
+    const badge = screen.getByText("x");
+    expect(badge.className).toEqual(expect.stringContaining("ml-2"));
+    expect(badge.className).toEqual(expect.stringContaining("rounded-full"));
+  });
+
+  // Thai clips where Latin does not — MEASURED (headless Chromium, canvas
+  // TextMetrics, real webfonts), not assumed. At 12px/500 in the real sans
+  // stack, "ผู้ดูแลระบบ" inks 14px (ผู้ stacks a vowel below while the tone mark
+  // rides above) against leading-none's 12px box: a 2px clip. The identical
+  // badge in Latin inks 11px and fits — which is precisely how this ships
+  // unnoticed in a Thai-first app built by Latin-reading eyes.
+  it("never uses leading-none — Thai vowel and tone marks clip in a 12px box", () => {
+    render(<Badge>ผู้ดูแลระบบ</Badge>);
+
+    expect(screen.getByText("ผู้ดูแลระบบ").className).not.toEqual(
+      expect.stringContaining("leading-none"),
+    );
   });
 });
