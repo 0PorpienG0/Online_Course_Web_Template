@@ -73,9 +73,9 @@ describe("CourseRoster", () => {
     render(<CourseRoster courseId="course-1" students={[ALICE]} />);
 
     expect(screen.getByText(ALICE.expiresAt!.toLocaleDateString())).toBeInTheDocument();
-    // 1800s used -> 30m, 7200s cap -> 2h.
-    expect(screen.getByText(/30m/)).toBeInTheDocument();
-    expect(screen.getByText(/2h/)).toBeInTheDocument();
+    // 1800s used -> 30 นาที, 7200s cap -> 2 ชม.
+    expect(screen.getByText(/30 นาที/)).toBeInTheDocument();
+    expect(screen.getByText(/2 ชม./)).toBeInTheDocument();
   });
 
   it("shows an empty-state message when there are no students", () => {

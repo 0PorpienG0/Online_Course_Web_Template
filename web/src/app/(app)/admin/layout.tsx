@@ -30,8 +30,21 @@ export default async function AdminLayout({
 
   if (decision === "deny") redirect("/courses");
 
+  // Wrapper convention (visual-only; no guard logic here) mirrors every
+  // other already-redesigned page shell in (app)/**: `mx-auto w-full
+  // max-w-{N}xl flex-1 px-4 py-12 sm:px-6` (see `/`, `/account`,
+  // `/courses/[slug]`, `kit/admin-courses`, `kit/course-editor`). max-w-6xl
+  // matches the dashboard hub and the redesigned admin-workbench kit pages —
+  // the closest Tailwind step to DESIGN.md's 1120px max content width — and
+  // is wide enough that admin/page.tsx's unwrapped AdminDashboard (this
+  // layout is its only wrapper) gets the same canvas as its wide two-column
+  // panel grid needs. Narrower admin subpages (courses, enroll, register,
+  // revoke, leases) keep their own inner max-w-{2xl..5xl} <section>, so
+  // widening this outer wrapper doesn't change their rendered width. py-8 ->
+  // py-12 aligns the vertical rhythm with every sibling shell instead of
+  // being the one outlier at py-8.
   return (
-    <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6">
+    <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-12 sm:px-6">
       {children}
     </main>
   );
