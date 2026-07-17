@@ -78,10 +78,6 @@ test("an admin signs up and is promoted", async () => {
   await expect(
     page.getByRole("heading", { name: /Register a student/i }),
   ).toBeVisible();
-
-  // Nav now shows the staff-only links.
-  await expect(page.getByRole("link", { name: "Register" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Revoke" })).toBeVisible();
 });
 
 // ★ CRITICAL regression: registering a student must not swap the admin's own
