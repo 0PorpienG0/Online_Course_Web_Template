@@ -232,7 +232,9 @@ function DataRow({
 
 // progress row — the loudest row, carries the one lifted hero figure (2a).
 function ProgressRow({ header }: { header: CourseHeaderView }) {
-  const finished = header.remainingCount === 0 || header.percentComplete === 100;
+  // remainingCount is the exact signal; percentComplete is rounded and can
+  // hit 100 while a lesson is still unfinished (e.g. 199/200 -> 99.5% -> 100).
+  const finished = header.remainingCount === 0;
 
   return (
     <DataRow icon={CircleCheck}>
