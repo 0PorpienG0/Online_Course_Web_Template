@@ -111,6 +111,18 @@ test("admin edits the new course's metadata and it persists on reload", async ()
   await expect(page.getByLabel("Price (THB)")).toHaveValue("990");
 });
 
+test("admin course editor offers a back link to the courses list", async () => {
+  expect(createdCourseId).toBeTruthy();
+  await page.goto(`/admin/courses/${createdCourseId}`);
+
+  const backLink = page.getByRole("link", { name: "คอร์สทั้งหมด" });
+  await expect(backLink).toBeVisible();
+  await backLink.click();
+
+  await expect(page).toHaveURL(/\/admin\/courses$/);
+  await expect(page.getByRole("heading", { name: "คอร์สทั้งหมด" })).toBeVisible();
+});
+
 test("teacher sees only their own course in the courses list", async () => {
   await page.context().clearCookies();
   seedAuthUser(TEACHER_A_EMAIL, TEACHER_A_NAME, TEACHER_A_PASSWORD);

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { getViewerRole } from "@/features/admin/viewer-role.server";
@@ -60,6 +61,16 @@ export default async function AdminCourseEditorPage({
 
   return (
     <section className="mx-auto w-full max-w-5xl px-4 py-12 sm:px-6">
+      <div className="mb-8">
+        <Link
+          href="/admin/courses"
+          className="flex min-w-0 items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <span aria-hidden>←</span>
+          <span className="truncate">คอร์สทั้งหมด</span>
+        </Link>
+      </div>
+
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
