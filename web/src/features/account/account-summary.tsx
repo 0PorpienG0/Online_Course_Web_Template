@@ -58,14 +58,15 @@ const LEASE_HEADLINE: Record<AccountLeaseView["status"], string> = {
   none: "ยังไม่มีการเข้าใช้งาน",
 };
 
-// Idle is an expected, normal fact (Security Tone) — warning/neutral, never
-// error-red. Ember stays off the lease entirely: it is rare-and-meaningful
-// (CTA / active / progress / focus only), and a lease chip is none of those.
-const LEASE_BADGE_VARIANT: Record<AccountLeaseView["status"], "success" | "warning" | "neutral"> = {
-  active: "success",
-  idle: "warning",
-  none: "neutral",
-};
+// Every lease status wears the neutral chip. Ember stays off the lease
+// entirely: it is rare-and-meaningful (CTA / active / progress / focus only),
+// and a lease chip is none of those — so `accent` is banned here. `neutral`
+// is the only intent used here, not Badge's only legal value (see
+// shared/ui/badge.tsx's BadgeIntent union — warning/error exist too, reserved
+// for other surfaces like the admin dashboard's needs-attention lane).
+// The headline text carries the status distinction; the chip just frames it.
+// If the rendered page proves a tone channel is genuinely needed, that is the
+// Badge lock's anticipated "day something actually needs one" — a user call.
 
 function LastSeenLine({ lease }: { lease: AccountLeaseView }) {
   if (!lease.lastSeenAt) return null;
@@ -107,7 +108,7 @@ export function AccountSummary({ view }: { view: AccountView }) {
         </div>
         <div className="min-w-0 space-y-1">
           <p className="text-muted-foreground">สถานะการใช้งาน</p>
-          <Badge variant={LEASE_BADGE_VARIANT[lease.status]}>{LEASE_HEADLINE[lease.status]}</Badge>
+          <Badge>{LEASE_HEADLINE[lease.status]}</Badge>
           <LastSeenLine lease={lease} />
         </div>
       </div>

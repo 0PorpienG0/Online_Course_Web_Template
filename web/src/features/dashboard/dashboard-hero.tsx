@@ -115,7 +115,7 @@ function ContinueCta({ view, className }: { view: DashboardCourseView; className
   if (!view.nextUp) {
     return (
       <div className={cn("flex flex-wrap items-center gap-2", className)}>
-        {view.isExpired && <Badge variant="neutral">หมดอายุ</Badge>}
+        {view.isExpired && <Badge>หมดอายุ</Badge>}
         <p className="text-sm text-muted-foreground">
           {view.isExpired ? "การเข้าถึงคอร์สนี้หมดอายุแล้ว" : "ยังไม่มีบทเรียนในคอร์สนี้"}
         </p>
