@@ -37,7 +37,7 @@
 //         still passes autoPlay: false (re-asserted alongside WS4).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, act, fireEvent } from "@testing-library/react";
+import { render, screen, cleanup, act, fireEvent, within } from "@testing-library/react";
 import React from "react";
 
 import type { CourseOutline as CourseOutlineData } from "./outline-core";
@@ -114,6 +114,7 @@ vi.mock("./switch-lesson-action", () => ({
 // ---------------------------------------------------------------------------
 
 import { WatchShell, type WatchShellProps } from "./watch-shell";
+import { WATCH_COPY } from "./watch-copy";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -330,7 +331,7 @@ describe("WatchShell — mirror warming on ok (WS3)", () => {
 
     expect(screen.getByTestId("stub-position").textContent).toBe("77");
     // Header reflects the refreshed summary.
-    expect(screen.getByText("1 / 2 lessons")).toBeInTheDocument();
+    expect(screen.getByText(`1 / 2 ${WATCH_COPY.rail.lessonsUnit}`)).toBeInTheDocument();
     expect(screen.getByText("10m")).toBeInTheDocument();
   });
 });
@@ -490,7 +491,7 @@ describe("WatchShell — failed switch alert (F15)", () => {
     await resolveSwitch(0, { ok: false, reason: "no_access" });
 
     const alert = screen.getByRole("alert");
-    expect(alert.textContent).toMatch(/couldn't load that lesson/i);
+    expect(alert.textContent).toMatch(WATCH_COPY.switchAlert.failedPrefix);
     expect(alert.textContent).toMatch(/Lesson A/);
   });
 
@@ -505,7 +506,7 @@ describe("WatchShell — failed switch alert (F15)", () => {
     await resolveSwitch(0, { ok: false, reason: "error" });
 
     const alert = screen.getByRole("alert");
-    expect(alert.textContent).toMatch(/couldn't load that lesson/i);
+    expect(alert.textContent).toMatch(WATCH_COPY.switchAlert.failedPrefix);
   });
 
   it("shows the banner after a not_found failure", async () => {
@@ -519,7 +520,7 @@ describe("WatchShell — failed switch alert (F15)", () => {
     await resolveSwitch(0, { ok: false, reason: "not_found" });
 
     const alert = screen.getByRole("alert");
-    expect(alert.textContent).toMatch(/couldn't load that lesson/i);
+    expect(alert.textContent).toMatch(WATCH_COPY.switchAlert.failedPrefix);
   });
 
   it("shows no banner on a successful select, and clears a previously-shown one", async () => {
@@ -583,9 +584,104 @@ describe("WatchShell — failed switch alert (F15)", () => {
     expect(screen.getByRole("alert")).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /dismiss/i }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.switchAlert.dismiss }));
     });
 
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+// ===========================================================================
+// Decision 5/6 — rail column height-lock (items-stretch) + overlay scrollbar
+//
+// The outer two-column container gets `lg:items-stretch` (Decision 5). That
+// alone only stretches the RAIL'S OUTER FLEX-ITEM box to match the player
+// column's height -- CSS `max-height` on the nested scrollable div doesn't
+// care about its ancestor's height at all, so the visible/scrollable rail
+// box only actually fills that stretched space if `h-full` is threaded down
+// the whole chain (flex-item wrapper -> OverlayScrollbar's viewport). These
+// tests assert that full chain, not just the outer container's class.
+//
+// Decision 6: the rail's scroll container is now OverlayScrollbar, not a
+// bare `overflow-y-auto` div -- native scrollbar hidden, custom thumb takes
+// over.
+// ===========================================================================
+
+describe("WatchShell — rail column layout (Decision 5 height-lock, Decision 6 scrollbar)", () => {
+  it("the two-column container stretches its columns cross-axis (lg:items-stretch)", () => {
+    render(<WatchShell {...baseProps()} />);
+    const columns = screen.getByTestId("watch-shell-columns");
+    expect(columns.className).toMatch(/\blg:items-stretch\b/);
+  });
+
+  it("threads lg:h-full down the rail column so the stretch reaches the actual scroll viewport", () => {
+    render(<WatchShell {...baseProps()} />);
+
+    const column = screen.getByTestId("watch-rail-column");
+    expect(column.className).toMatch(/\blg:h-full\b/);
+
+    const viewport = screen.getByTestId("overlay-scrollbar-viewport");
+    expect(viewport.className).toMatch(/\blg:h-full\b/);
+    // The viewport-capping/sticky/scroll classes the old bare div carried
+    // must still be present -- only the element rendering them changed.
+    expect(viewport.className).toContain("lg:max-h-[calc(100vh-6rem)]");
+    expect(viewport.className).toMatch(/\blg:overflow-y-auto\b/);
+    expect(viewport.className).toMatch(/\blg:sticky\b/);
+    expect(viewport.className).toMatch(/\blg:top-20\b/);
+  });
+
+  it("renders the rail content inside the overlay scrollbar's viewport, native scrollbar hidden", () => {
+    render(<WatchShell {...baseProps()} />);
+
+    const viewport = screen.getByTestId("overlay-scrollbar-viewport");
+    expect(viewport.querySelector('[data-testid="rail-outline"]')).not.toBeNull();
+    expect(viewport.className).toContain("[scrollbar-width:none]");
+    expect(viewport.className).toContain("[&::-webkit-scrollbar]:hidden");
+  });
+});
+
+// ===========================================================================
+// Rail/video top-edge alignment
+//
+// The back link (and, when present, the switch-failed alert) used to render
+// INSIDE the player column, above <CoursePlayer>. That pushed the video's own
+// top edge below the rail column's top edge (the rail has nothing above it),
+// so "Now Playing" sat higher on the page than the video -- misaligned. Fix:
+// the back link and switch-failed alert render above the whole two-column
+// row (full width, outside "watch-shell-columns"), so both columns -- and
+// therefore the video and the rail's "Now Playing" heading -- start at the
+// exact same y-position, whether or not the alert is showing.
+// ===========================================================================
+
+describe("WatchShell — rail/video top-edge alignment", () => {
+  it("renders the back link above the two-column row, not inside the player column", () => {
+    render(<WatchShell {...baseProps()} />);
+
+    const backLinkText = screen.getByText("Course X");
+    const columns = screen.getByTestId("watch-shell-columns");
+
+    expect(columns.contains(backLinkText)).toBe(false);
+    expect(
+      backLinkText.compareDocumentPosition(columns) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // Player and rail are still both inside the two-column row.
+    expect(within(columns).getByTestId("course-player-stub")).toBeInTheDocument();
+    expect(within(columns).getByTestId("watch-rail-column")).toBeInTheDocument();
+  });
+
+  it("keeps the switch-failed alert above the two-column row too, so alignment holds whether or not it's showing", async () => {
+    render(<WatchShell {...baseProps()} />);
+
+    const lessonBRow = screen.getByText("Lesson B").closest("a")!;
+    await act(async () => {
+      fireEvent.click(lessonBRow);
+    });
+    await resolveSwitch(0, { ok: false, reason: "no_access" });
+
+    const alert = screen.getByRole("alert");
+    const columns = screen.getByTestId("watch-shell-columns");
+
+    expect(columns.contains(alert)).toBe(false);
   });
 });
