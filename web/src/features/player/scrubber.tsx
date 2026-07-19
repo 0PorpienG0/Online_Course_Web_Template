@@ -45,7 +45,7 @@
 //   takes precedence). When `thumbnailFor` is absent or returns null the card
 //   shows only the timestamp (fail-soft — matches the old scrub-bubble).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type React from "react";
 import { formatTime } from "./format-time";
 import type { ThumbnailFrame } from "./thumbnail-frame";
@@ -781,7 +781,15 @@ export function Scrubber({
   // ---------------------------------------------------------------------------
 
   const displayTime = isDragging ? dragValue : currentTime;
-  displayTimeRef.current = displayTime; // keep value getter in sync
+  // Keep the `.value` getter (defined once above) in sync with the latest
+  // displayTime. This ref is only ever read later, asynchronously, by
+  // external code probing the DOM node's `.value` (e.g. testing-library's
+  // fireEvent path) — never synchronously during this render — so writing it
+  // in a layout effect (synchronously after commit, before paint) instead of
+  // during render satisfies react-hooks/refs with no behavior change.
+  useLayoutEffect(() => {
+    displayTimeRef.current = displayTime;
+  });
   const playedPct = duration > 0 ? (displayTime / duration) * 100 : 0;
   const bufferedPct = duration > 0 ? (bufferedEnd / duration) * 100 : 0;
 

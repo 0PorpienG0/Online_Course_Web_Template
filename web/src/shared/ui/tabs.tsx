@@ -117,7 +117,7 @@ function Tabs({
   );
 }
 
-export interface TabsListProps extends React.ComponentPropsWithoutRef<"div"> {}
+export type TabsListProps = React.ComponentPropsWithoutRef<"div">;
 
 function TabsList({ className, onKeyDown, children, ...props }: TabsListProps) {
   const { orientation } = useTabsContext("TabsList");

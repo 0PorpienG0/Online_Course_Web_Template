@@ -118,8 +118,17 @@ export function BottomSheet({
   // history effect below depended on it directly, an unrelated parent
   // re-render while the sheet stays open would re-run the effect and push a
   // second synthetic entry instead of one per open.
+  //
+  // The write itself lives in its own effect (runs after every render, no
+  // deps array) rather than during render: react-hooks/refs disallows ref
+  // writes during render, and this one is safe to defer — onCloseRef.current
+  // is only ever read later, asynchronously, from the popstate handler
+  // registered by the history effect below, never synchronously within the
+  // same render that wrote it.
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
 
   // -------------------------------------------------------------------------
   // Mount + slide state, adjusted DURING RENDER (React's documented "adjust

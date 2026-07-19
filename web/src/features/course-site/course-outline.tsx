@@ -211,12 +211,20 @@ export function CourseOutline({
   // alone. This is what keeps decision 8's "no forced-closing of others"
   // promise true even across a chapter-to-chapter lesson switch.
   const [chapterOpenGen, setChapterOpenGen] = useState<Record<string, number>>({});
-  const prevCurrentChapterIdRef = useRef<string | null>(currentChapterId);
-  if (mode === "watch" && currentChapterId && currentChapterId !== prevCurrentChapterIdRef.current) {
-    const chapterId = currentChapterId;
-    setChapterOpenGen((prev) => ({ ...prev, [chapterId]: (prev[chapterId] ?? 0) + 1 }));
+  // Tracks the previous `currentChapterId` in STATE, not a ref, so the
+  // comparison below stays the React-endorsed "adjusting state during
+  // render" pattern (react-hooks/refs forbids reading/writing ref.current
+  // during render, even for this shape). Update timing and render-order
+  // guarantees are unchanged: this still resolves synchronously, in the same
+  // render/commit, exactly like the ref it replaces.
+  const [prevCurrentChapterId, setPrevCurrentChapterId] = useState<string | null>(currentChapterId);
+  if (currentChapterId !== prevCurrentChapterId) {
+    if (mode === "watch" && currentChapterId) {
+      const chapterId = currentChapterId;
+      setChapterOpenGen((prev) => ({ ...prev, [chapterId]: (prev[chapterId] ?? 0) + 1 }));
+    }
+    setPrevCurrentChapterId(currentChapterId);
   }
-  prevCurrentChapterIdRef.current = currentChapterId;
 
   // T6 — follow-current: scroll the current lesson row into view whenever it
   // changes (e.g. via in-place selection or next-lesson auto-advance).

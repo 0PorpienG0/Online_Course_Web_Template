@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { Role } from "@/features/admin/types";
 
@@ -188,41 +188,102 @@ export function useMobileDisclosure() {
   return { open, setOpen, surfaceRef, toggleRef, navigateAway };
 }
 
+// ---------------------------------------------------------------------------
+// Collapse-preference store (localStorage-backed, read via useSyncExternalStore)
+//
+// The rail's persisted collapse preference is read this way rather than
+// hydrated in a mount effect, mirroring the stores in player-core.tsx and
+// ios-install-hint.tsx. Two payoffs:
+//   • SSR-safe: getServerSnapshot returns the same default the pre-hydration
+//     markup rendered (expanded), and React reconciles to the real client
+//     value after hydration WITHOUT a mismatch warning — and with no
+//     flash-then-correct tick, since the real value is available on the
+//     very first client render rather than a tick later via an effect.
+//   • Lint-clean: no synchronous setState inside an effect body
+//     (react-hooks/set-state-in-effect).
+//
+// This store is ONLY the persisted preference. The "force collapse on watch"
+// override in useRailCollapse below stays component-local state, because it
+// must never touch localStorage (watching is a RESPONSE to where you are,
+// never a stored choice).
+// ---------------------------------------------------------------------------
+
+const collapseListeners = new Set<() => void>();
+
+/** Read the persisted preference (client only). Falls back to expanded. */
+function getCollapseSnapshot(): boolean {
+  try {
+    return window.localStorage.getItem(COLLAPSE_STORAGE_KEY) === "1";
+  } catch {
+    return false; // localStorage blocked (private mode) — default to expanded.
+  }
+}
+
+/** Server render always sees the default (no localStorage on the server). */
+function getCollapseServerSnapshot(): boolean {
+  return false;
+}
+
+/** Subscribe to preference changes — our own writes plus cross-tab storage events. */
+function subscribeCollapse(onChange: () => void): () => void {
+  collapseListeners.add(onChange);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === COLLAPSE_STORAGE_KEY) onChange();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    collapseListeners.delete(onChange);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+/** Persist a new preference and notify subscribers in this tab. */
+function writeCollapsePreference(next: boolean): void {
+  try {
+    window.localStorage.setItem(COLLAPSE_STORAGE_KEY, next ? "1" : "0");
+  } catch {
+    // ignore — worst case the preference doesn't survive a reload.
+  }
+  collapseListeners.forEach((cb) => cb());
+}
+
 /**
  * The desktop rail's collapse preference. Watching is a RESPONSE to where you
  * are, never a stored choice: on /watch the rail yields, and toggling it back
  * open while watching is component-local only.
  */
 export function useRailCollapse(onWatch: boolean) {
-  // Pure pathname derivation, identical on server and client, so seeding the
-  // initial state directly is hydration-safe: a first watch render is already
-  // yielded, with no flash of the expanded rail.
-  const [collapsed, setCollapsed] = useState(onWatch);
+  // The persisted preference — a genuine external-system read, sourced via
+  // useSyncExternalStore (see store above) instead of a mount effect.
+  const storedCollapsed = useSyncExternalStore(
+    subscribeCollapse,
+    getCollapseSnapshot,
+    getCollapseServerSnapshot,
+  );
 
-  useEffect(() => {
-    if (onWatch) {
-      setCollapsed(true);
-      return;
-    }
-    try {
-      setCollapsed(window.localStorage.getItem(COLLAPSE_STORAGE_KEY) === "1");
-    } catch {
-      // localStorage blocked (private mode) — default to expanded.
-    }
-  }, [onWatch]);
+  // Forcing the collapse when entering watch mode — and letting the viewer
+  // un-yield locally while STILL watching, without ever persisting that as a
+  // preference — is pure derived state from the `onWatch` prop, so it's
+  // adjusted DURING RENDER (React's documented "adjusting state when a prop
+  // changes" pattern, comparing against a previous value held in state)
+  // rather than in an effect. Only consulted while onWatch is true below;
+  // leaving watch falls straight back to storedCollapsed, not to this value.
+  const [watchCollapsed, setWatchCollapsed] = useState(true);
+  const [prevOnWatch, setPrevOnWatch] = useState(onWatch);
+  if (onWatch !== prevOnWatch) {
+    setPrevOnWatch(onWatch);
+    if (onWatch) setWatchCollapsed(true);
+  }
+
+  const collapsed = onWatch ? watchCollapsed : storedCollapsed;
 
   function toggle() {
-    setCollapsed((prev) => {
-      const next = !prev;
-      if (!onWatch) {
-        try {
-          window.localStorage.setItem(COLLAPSE_STORAGE_KEY, next ? "1" : "0");
-        } catch {
-          // ignore — worst case the preference doesn't survive a reload.
-        }
-      }
-      return next;
-    });
+    if (onWatch) {
+      // Component-local only — never persisted.
+      setWatchCollapsed((prev) => !prev);
+      return;
+    }
+    writeCollapsePreference(!storedCollapsed);
   }
 
   return { collapsed, toggle };
