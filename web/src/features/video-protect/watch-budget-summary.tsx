@@ -13,7 +13,7 @@
 // student has no budget to report.
 
 import { remainingSeconds, watchBudgetMeterColor, type WatchBudgetMeterColor } from "./watch-budget";
-import { formatTotalDuration } from "@/features/player/outline-core";
+import { formatDurationOrZero } from "@/features/player/outline-core";
 import { cn } from "@/shared/utils/cn";
 
 /**
@@ -32,16 +32,6 @@ const METER_FILL_CLASS: Record<WatchBudgetMeterColor, string> = {
   amber: "bg-warning",
   red: "bg-warning",
 };
-
-/**
- * `formatTotalDuration` renders `null` for non-positive durations (it never
- * prints "0m" on its own, so lesson/chapter rows don't show a literal zero).
- * Here a zero IS meaningful — "fully used" is a real, expected state — so we
- * fall back to an explicit "0m" instead of letting `null` leak into the DOM.
- */
-function formatDurationOrZero(seconds: number): string {
-  return formatTotalDuration(seconds) ?? "0m";
-}
 
 export interface WatchBudgetSummaryProps {
   watchSecondsUsed: number;

@@ -223,7 +223,7 @@ describe("deriveDashboardCourseView", () => {
     expect(view.lessonCount).toBe(2);
     expect(view.completedCount).toBe(1);
     expect(view.percentComplete).toBe(50);
-    expect(view.totalDurationLabel).toBe("15m");
+    expect(view.totalDurationLabel).toBe("15 นาที");
   });
 
   it("treats a null expiresAt (lifetime access) as not expired", () => {
@@ -300,7 +300,7 @@ describe("deriveDashboardCourseView", () => {
     const view = deriveDashboardCourseView(course);
 
     // 600 + 1200 = 1800s = 30m
-    expect(view.totalDurationLabel).toBe("30m");
+    expect(view.totalDurationLabel).toBe("30 นาที");
   });
 
   it("resolves nextUp.chapterTitle correctly when the continue lesson lives in the second chapter", () => {
