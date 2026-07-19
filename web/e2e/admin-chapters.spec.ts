@@ -156,13 +156,14 @@ test("(c) moving a chapter to a new second reorders the list by time", async () 
 // ---------------------------------------------------------------------------
 test("(d) a not-ready lesson disables the tree entry and its route shows 'video not ready'", async () => {
   // In the course-tree editor: ready lesson's entry is a link, the not-ready
-  // lesson's is a disabled button.
+  // lesson's is a disabled button. V4 row anatomy — the aria-label is Thai
+  // (features/admin/ui/course-tree-row.tsx's lessonEditChaptersLabel).
   await page.goto(`/admin/courses/${CH_COURSE_ID}`);
   await expect(
-    page.getByRole("link", { name: new RegExp(`edit chapters for ${CH_READY_LESSON_TITLE}`, "i") }),
+    page.getByRole("link", { name: `แก้ไขบทในวิดีโอของ "${CH_READY_LESSON_TITLE}"` }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: new RegExp(`edit chapters for ${CH_NOT_READY_LESSON_TITLE}`, "i") }),
+    page.getByRole("button", { name: `แก้ไขบทในวิดีโอของ "${CH_NOT_READY_LESSON_TITLE}"` }),
   ).toBeDisabled();
 
   // Direct navigation to the not-ready lesson's chapters route: the not-ready
