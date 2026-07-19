@@ -68,6 +68,169 @@ describe("design system — ember tokens declared exactly once (globals.css)", (
   });
 });
 
+// ── Rule 1b — success-ink is declared exactly once (globals.css) ──
+//
+// Same "declared once, referenced everywhere via var()" invariant as the
+// ember family above, and the same regex approach, but kept as its own
+// describe block rather than folded into EMBER_TOKENS: that array and its
+// describe title are specifically scoped to the ember family.
+
+describe("design system — success-ink token declared exactly once (globals.css)", () => {
+  const cssText = readFileSync(GLOBALS_CSS_PATH, "utf-8");
+
+  const rootBlockMatch = cssText.match(/:root\s*\{([^}]*)\}/);
+  if (!rootBlockMatch) {
+    throw new Error("Could not find a :root block in globals.css — has the file structure changed?");
+  }
+  const rootBlock = rootBlockMatch[1];
+
+  it("--success-ink's literal value appears exactly once in the whole file", () => {
+    const token = "--success-ink";
+    const declRegex = new RegExp(`^\\s*${escapeRegExp(token)}:\\s*([^;]+);`, "m");
+    const declMatch = rootBlock.match(declRegex);
+
+    expect(
+      declMatch,
+      `Could not find a "${token}:" declaration inside the :root block of globals.css.`,
+    ).not.toBeNull();
+
+    const value = declMatch![1].trim();
+
+    const count = cssText.split(value).length - 1;
+
+    expect(
+      count,
+      `Expected ${token}'s value ${value} to appear exactly once in globals.css (declared once, referenced everywhere else via var(${token})), but found it ${count} time(s). Replace the extra literal copies with var(${token}).`,
+    ).toBe(1);
+  });
+});
+
+// ── success-ink passes WCAG AA as TEXT — independent contrast verification ──
+//
+// success (#3E9B6C) measures 3.44:1 against white and fails the 4.5:1 AA text
+// floor (it was a documented "phantom failure" — success only ever appeared
+// as a progress-bar fill, never as text). success-ink is the same darken-for-
+// AA fix already applied once for ember (ember/ember-ink): a text-safe
+// variant that stays on the same hue. This test does its own WCAG relative-
+// luminance math from raw sRGB — it is not a rubber stamp of a precomputed
+// number, it recomputes the ratio from the hex channels every run.
+
+function srgbChannelToLinear(channel8bit: number): number {
+  const c = channel8bit / 255;
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function relativeLuminance(hex: string): number {
+  const normalized = hex.replace("#", "");
+  const r = parseInt(normalized.slice(0, 2), 16);
+  const g = parseInt(normalized.slice(2, 4), 16);
+  const b = parseInt(normalized.slice(4, 6), 16);
+
+  const R = srgbChannelToLinear(r);
+  const G = srgbChannelToLinear(g);
+  const B = srgbChannelToLinear(b);
+
+  return 0.2126 * R + 0.7152 * G + 0.0722 * B;
+}
+
+function contrastRatio(hexA: string, hexB: string): number {
+  const lumA = relativeLuminance(hexA);
+  const lumB = relativeLuminance(hexB);
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+const SUCCESS_INK_HEX = "#2F7551";
+const SURFACE_HEX = "#FFFFFF"; // card/surface
+const PAGE_BG_HEX = "#FBFAF8"; // page background
+
+describe("design system — success-ink passes WCAG AA (4.5:1) as text", () => {
+  it("contrasts >= 4.5:1 against the surface/card background (#FFFFFF)", () => {
+    const ratio = contrastRatio(SUCCESS_INK_HEX, SURFACE_HEX);
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("contrasts >= 4.5:1 against the page background (#FBFAF8)", () => {
+    const ratio = contrastRatio(SUCCESS_INK_HEX, PAGE_BG_HEX);
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("fails to clear 4.5:1 for the un-darkened success token (#3E9B6C) — the reason success-ink exists", () => {
+    // Documents why this token was needed: plain `success` genuinely fails
+    // AA as text. If this assertion ever starts failing, `success` itself
+    // changed and this whole justification should be re-examined.
+    const ratio = contrastRatio("#3E9B6C", SURFACE_HEX);
+    expect(ratio).toBeLessThan(4.5);
+  });
+});
+
+// ── Rule 3 — the sidebar has no private token tier ──
+
+// The sidebar speaks the app's vocabulary. It once carried eight `--sidebar-*`
+// tokens with `--color-sidebar-*` Tailwind bridges, and app-sidebar.tsx used
+// NONE of them: every value was either an ember alias
+// (`--sidebar-primary: var(--ember)`) or a duplicate of an app token. A
+// component-private colour tier only earns its keep if that component
+// recolours independently of the app; this one never did.
+//
+// This rule is not redundant with Rule 1. Rule 1 counts *ember literals*, so
+// it was structurally blind to the real landmine this tier carried: the
+// `.dark` block held an unmigrated shadcn default,
+// `--sidebar-primary: oklch(0.488 0.243 264.376)` — a BLUE (hue 264) against
+// DESIGN.md's dark ember. Inert while the app is light-only, and invisible to
+// a rule that only looks for ember values.
+describe("design system — the sidebar carries no private token tier", () => {
+  const cssText = readFileSync(GLOBALS_CSS_PATH, "utf-8");
+
+  it("declares no --sidebar-* custom properties in globals.css", () => {
+    const declarations = cssText.match(/^\s*--sidebar[\w-]*\s*:/gm) ?? [];
+
+    expect(
+      declarations.map((d) => d.trim()),
+      `Found ${declarations.length} --sidebar-* declaration(s) in globals.css. The sidebar speaks the app vocabulary (--background, --muted, --ember, ...); a sidebar-private tier only earns keep if the sidebar recolours independently of the app.`,
+    ).toEqual([]);
+  });
+
+  it("exposes no --color-sidebar-* Tailwind bridges in globals.css", () => {
+    const bridges = cssText.match(/^\s*--color-sidebar[\w-]*\s*:/gm) ?? [];
+
+    expect(
+      bridges.map((b) => b.trim()),
+      `Found ${bridges.length} --color-sidebar-* @theme bridge(s) in globals.css. Without them Tailwind cannot generate bg-sidebar/text-sidebar-foreground/etc, which is the point: the tier is gone.`,
+    ).toEqual([]);
+  });
+
+  it("uses no sidebar-tier utility classes anywhere in src/", () => {
+    const sidebarUtilityRegex = new RegExp(
+      `\\b(?:${UTILITY_PREFIXES.join("|")})-sidebar(?:-[\\w-]+)?(?:\\/\\d+(?:\\.\\d+)?)?(?!\\w)`,
+      "g",
+    );
+
+    // Exclude test files, exactly as Rule 2 does — otherwise this very file
+    // matches itself: the prose and failure messages above name the banned
+    // classes in order to explain them.
+    const targetFiles = collectFiles(SRC_DIR, [".ts", ".tsx"]).filter(
+      (filePath) => !/\.(test|spec)\.tsx?$/.test(toPosixRelative(filePath)),
+    );
+
+    const violations: string[] = [];
+    for (const filePath of targetFiles) {
+      const matches = readFileSync(filePath, "utf-8").match(sidebarUtilityRegex);
+      if (matches) {
+        for (const match of matches) {
+          violations.push(`${toPosixRelative(filePath)}: "${match}"`);
+        }
+      }
+    }
+
+    expect(
+      violations,
+      `Found ${violations.length} sidebar-tier utility class(es). Use the app token instead (bg-background, text-foreground, border-border, ...):\n${violations.join("\n")}`,
+    ).toEqual([]);
+  });
+});
+
 // ── Rule 2 — no numbered Tailwind palette classes outside the player ──
 
 const UTILITY_PREFIXES = [
@@ -287,38 +450,6 @@ describe("design system — gradients stay banned", () => {
   });
 });
 
-// ── Shared WCAG contrast-ratio helpers ──
-//
-// Used below by the player-accent contrast-floor tests. Recomputes relative
-// luminance from raw sRGB channels every run — not a rubber stamp of a
-// precomputed number.
-
-function srgbChannelToLinear(channel8bit: number): number {
-  const c = channel8bit / 255;
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-}
-
-function relativeLuminance(hex: string): number {
-  const normalized = hex.replace("#", "");
-  const r = parseInt(normalized.slice(0, 2), 16);
-  const g = parseInt(normalized.slice(2, 4), 16);
-  const b = parseInt(normalized.slice(4, 6), 16);
-
-  const R = srgbChannelToLinear(r);
-  const G = srgbChannelToLinear(g);
-  const B = srgbChannelToLinear(b);
-
-  return 0.2126 * R + 0.7152 * G + 0.0722 * B;
-}
-
-function contrastRatio(hexA: string, hexB: string): number {
-  const lumA = relativeLuminance(hexA);
-  const lumB = relativeLuminance(hexB);
-  const lighter = Math.max(lumA, lumB);
-  const darker = Math.min(lumA, lumB);
-  return (lighter + 0.05) / (darker + 0.05);
-}
-
 // ── Rule 6 — the player's --player-* tokens are declared exactly once ──
 //
 // The video player is DESIGN.md's one "always-dark" exception, and its
@@ -412,7 +543,7 @@ describe("design system — the player's retired literal hexes are gone (feature
 //   - as a FILL (scrubber progress bar + knob) against the near-black player
 //     surface — SC 1.4.11 non-text contrast, >= 3:1
 //   - as a fill with WHITE TEXT on top (the watermark badge's initials) —
-//     WCAG AA text contrast, >= 4.5:1
+//     WCAG AA text contrast, >= 4.5:1, the same floor success-ink proves above
 //
 // This recomputes both ratios from raw sRGB math (own copy of the
 // relativeLuminance/contrastRatio helpers above — they are module-private,

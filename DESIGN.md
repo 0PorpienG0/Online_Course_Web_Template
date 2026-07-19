@@ -125,6 +125,7 @@ when writing `globals.css` tokens (the app uses oklch).
 | ember-ink   | `#8A4E1E` | ember AS TEXT on light/soft (active-row label, badge text) — passes AA |
 | on-ember    | `#FFFBF6` | text on ember |
 | success     | `#3E9B6C` | success states |
+| success-ink | `#2F7551` | success AS TEXT on light/surface (upload-ready status label, check icon) — passes AA |
 | warning     | `#C68A0F` | warnings (pushed yellow so it never reads as ember) |
 | error       | `#C8412F` | errors |
 
@@ -317,14 +318,26 @@ feels like a *calm private studio* or a *surveillance console*.
   kept. (Alternative tested and rejected: lightening `ember-soft` until `ember`
   passed on it pushes `ember-soft` to `#FBF6EF`, 1.03:1 against the page — no
   longer a visible tint.)
-- **Phantom failures — do not "fix" these:** `success` (#3E9B6C) reads as failing at
-  3.44:1 against a page-background estimate, but `bg-success` is used exactly once,
-  as a meter *fill* (3.29:1 against the page, passes the 3:1 UI floor), and
-  `--success-foreground` is consumed by nothing — the text-on-green pairing that
-  would fail doesn't exist in the product. Likewise `warning` (#C68A0F) reads as
-  failing at 2.98:1 in isolation, but the code always pairs it with `ink` at 4.99:1,
-  which passes. Always measure the pairing the code actually renders, not the
-  pairing the palette implies.
+- **success-ink contrast — measured against the actual oklch tokens in `globals.css`:**
+
+  | Text color | on `surface`/card #FFF | on page `bg` #FBFAF8 |
+  |---|---|---|
+  | `success` #3E9B6C | 3.44 FAIL | 3.29 FAIL |
+  | `success-ink` #2F7551 | 5.55 PASS | 5.32 PASS |
+
+- **success was a phantom failure — it no longer is; use `success-ink`:** `success`
+  (#3E9B6C) measures 3.44:1 against white and fails the 4.5:1 AA text floor. This
+  was accepted as a phantom because `bg-success` appeared only as a meter *fill*
+  (3.29:1 against the page, passes the 3:1 UI floor) and `--success-foreground` was
+  consumed by nothing — no text-on-green pairing existed in the product. That's
+  changed: the course tree-row kit (direction v4) sets a "video ready" status label
+  and its check icon in success color — a real success-as-text pairing. Use
+  `success-ink` (`#2F7551`) there: 5.55:1 on `surface`/card, 5.32:1 on page `bg`,
+  both comfortably PASS. Same relationship `ember-ink` has to `ember`.
+- **Phantom failure, still phantom — do not "fix" this:** `warning` (#C68A0F) reads
+  as failing at 2.98:1 in isolation, but the code always pairs it with `ink` at
+  4.99:1, which passes. Always measure the pairing the code actually renders, not
+  the pairing the palette implies.
 - **One real remaining failure, deferred:** `--input` = `--border`, 1.23:1 against
   the page — a genuine WCAG 1.4.11 failure on form controls. Not fixable by
   darkening the border alone (even a muddy #A79C8B only reaches 2.59:1); the real

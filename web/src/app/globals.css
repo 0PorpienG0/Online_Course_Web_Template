@@ -13,6 +13,7 @@
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
+  --color-success-ink: var(--success-ink);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-error: var(--error);
@@ -22,14 +23,6 @@
   --color-ember-soft: var(--ember-soft);
   --color-ember-ink: var(--ember-ink);
   --color-on-ember: var(--on-ember);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
   --color-chart-5: var(--chart-5);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
@@ -112,6 +105,8 @@
   --radius: 0.5rem;
   --success: oklch(0.621 0.114 158.29);
   --success-foreground: oklch(1 0 0);
+  /* success as TEXT (not fill) — same darken-for-AA pattern as ember-ink */
+  --success-ink: oklch(0.507 0.092 158.12);
   --warning: oklch(0.676 0.138 77.14);
   --warning-foreground: oklch(0.275 0.008 75.24);
   --error: oklch(0.566 0.174 30.7);
@@ -154,14 +149,6 @@
   --player-border: oklch(1 0 0 / 0.1);
   --player-scrim: oklch(0 0 0);
   --player-accent: oklch(0.560 0.186 55.48);
-  --sidebar: oklch(1 0 0);
-  --sidebar-foreground: oklch(0.275 0.008 75.24);
-  --sidebar-primary: var(--ember);
-  --sidebar-primary-foreground: var(--on-ember);
-  --sidebar-accent: var(--ember-soft);
-  --sidebar-accent-foreground: var(--ember-ink);
-  --sidebar-border: oklch(0.917 0.009 78.28);
-  --sidebar-ring: var(--ember);
 }
 
 .dark {
@@ -188,14 +175,6 @@
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
 }
 
 @layer base {

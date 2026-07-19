@@ -33,7 +33,6 @@ test("computed ember tokens resolve to the ember source in a real browser", asyn
       primaryHex: toHex(s.getPropertyValue("--primary").trim()),
       paintedPrimaryHex: toHex(paintedPrimary),
       ringHex: toHex(s.getPropertyValue("--ring").trim()),
-      sidebarPrimaryHex: toHex(s.getPropertyValue("--sidebar-primary").trim()),
       emberHoverHex: toHex(s.getPropertyValue("--ember-hover").trim()),
     };
   });
@@ -43,7 +42,6 @@ test("computed ember tokens resolve to the ember source in a real browser", asyn
   expect(resolved.primaryHex).toBe(resolved.emberHex);
   expect(resolved.paintedPrimaryHex).toBe(resolved.emberHex);
   expect(resolved.ringHex).toBe(resolved.emberHex);
-  expect(resolved.sidebarPrimaryHex).toBe(resolved.emberHex);
 
   // ...and it must be the DARKENED ember. #A85F23, not the documented #A85F24:
   // the hex -> oklch -> sRGB round trip loses one unit of blue (Chrome and an
