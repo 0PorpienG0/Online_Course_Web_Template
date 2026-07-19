@@ -4,12 +4,17 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ComponentType } from "react";
 import {
+  BookOpen,
   GraduationCap,
   House,
+  KeyRound,
   Menu,
+  MonitorX,
   PanelLeftClose,
   PanelLeftOpen,
   ShieldCheck,
+  UserMinus,
+  UserPlus,
   UserRound,
   X,
 } from "lucide-react";
@@ -17,15 +22,19 @@ import {
 import { AccountFooter } from "./account-footer";
 import type { SidebarViewer } from "./viewer";
 import { cn } from "@/shared/utils/cn";
+import { adminSurfacesForRole } from "@/features/admin/admin-surfaces";
+import { ADMIN_COPY } from "@/features/admin/dashboard/admin-copy";
 import {
   BRAND_PLACEHOLDER,
   destinationsFor,
   isNavItemActive,
+  isParentNavActive,
   isWatchRoute,
   roleLabelTh,
   useMobileDisclosure,
   useRailCollapse,
   type FooterSurface,
+  type NavDestination,
 } from "./shell";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -65,6 +74,11 @@ const ICONS: Record<string, IconType> = {
   "/courses": GraduationCap,
   "/account": UserRound,
   "/admin": ShieldCheck,
+  "/admin/courses": BookOpen,
+  "/admin/enroll": UserPlus,
+  "/admin/register": KeyRound,
+  "/admin/revoke": UserMinus,
+  "/admin/leases": MonitorX,
 };
 
 export function AppSidebar({
@@ -94,15 +108,20 @@ export function AppSidebar({
     railCollapsed,
     replace = false,
     onNavigate,
+    activeOverride,
   }: {
     href: string;
     label: string;
     railCollapsed: boolean;
     replace?: boolean;
     onNavigate?: () => void;
+    // The "ผู้ดูแล" row's own active state is not the plain prefix rule — a
+    // claimed child (e.g. /admin/courses) must un-mark it (isParentNavActive,
+    // decision #5). Defaults to the plain computed value for every other row.
+    activeOverride?: boolean;
   }) {
     const Icon = ICONS[href] ?? House;
-    const active = isNavItemActive(pathname, href);
+    const active = activeOverride ?? isNavItemActive(pathname, href);
 
     return (
       <Link
@@ -198,8 +217,28 @@ export function AppSidebar({
     );
   }
 
+  // The 5 admin sub-nav children, role-filtered via the same registry the
+  // /admin hub and header nav already use (adminSurfacesForRole) — never
+  // hand-maintained here, so a teacher naturally sees whatever subset they're
+  // authorized for. Label falls back to the surface's own English label,
+  // mirroring quick-actions-strip.tsx's own fallback pattern.
+  const adminChildren: NavDestination[] = adminSurfacesForRole(viewer.role).map(
+    (surface) => ({
+      href: surface.href,
+      label:
+        ADMIN_COPY.actions[surface.action as keyof typeof ADMIN_COPY.actions] ??
+        surface.label,
+    }),
+  );
+  const adminChildHrefs = adminChildren.map((c) => c.href);
+
   function renderNavList({ railCollapsed, replace = false }: { railCollapsed: boolean; replace?: boolean }) {
     const onNavigate = replace ? navigateAway : undefined;
+    // Always shown for staff, on every page — not route-derived. Independent
+    // of the rail's OWN collapse axis (decision #4) — railCollapsed only
+    // changes how each row (parent or child) is drawn, never whether the
+    // children render.
+    const adminExpanded = adminChildren.length > 0;
     return (
       <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2">
         {renderKicker("เมนู", railCollapsed)}
@@ -230,7 +269,23 @@ export function AppSidebar({
                 ผู้ดูแล
               </p>
             </div>
-            {staff.map((d) => renderNavRow({ ...d, railCollapsed, replace, onNavigate }))}
+            {staff.map((d) =>
+              renderNavRow({
+                ...d,
+                railCollapsed,
+                replace,
+                onNavigate,
+                // "ผู้ดูแล" still navigates to /admin on click (decision #2) but
+                // its ACTIVE state defers to the carve-out (decision #5): a
+                // claimed child un-marks it, so only the deepest match glows.
+                activeOverride: isParentNavActive(pathname, "/admin", adminChildHrefs),
+              }),
+            )}
+            {adminExpanded
+              ? adminChildren.map((child) =>
+                  renderNavRow({ ...child, railCollapsed, replace, onNavigate }),
+                )
+              : null}
           </>
         ) : null}
       </nav>

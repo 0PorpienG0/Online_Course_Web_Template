@@ -99,6 +99,22 @@ export function isNavItemActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
+// Carve-out for the admin sub-nav, not a redefinition of isNavItemActive's
+// rule: when a parent row expands into child rows (e.g. "ผู้ดูแล" over
+// /admin/courses, /admin/enroll, ...), the deepest match wins. If any child
+// already claims the route via isNavItemActive's own prefix rule, the parent
+// reverts to a plain section header rather than double-marking. Only when no
+// child claims it does the parent fall back to being the active one (e.g. the
+// /admin hub itself, or an admin-adjacent route no child covers).
+export function isParentNavActive(
+  pathname: string,
+  parentHref: string,
+  childHrefs: string[],
+): boolean {
+  if (childHrefs.some((childHref) => isNavItemActive(pathname, childHref))) return false;
+  return isNavItemActive(pathname, parentHref);
+}
+
 export function isWatchRoute(pathname: string): boolean {
   return pathname === "/watch" || pathname.startsWith("/watch/");
 }
