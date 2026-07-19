@@ -222,7 +222,7 @@ export function WatermarkOverlay({
           contract, without adding a second visible line. */}
       <div style={badgeStyle}>
         <div className="flex items-center gap-2 rounded-lg border border-white/[0.14] bg-[#0a0c10]/[0.62] px-[11px] py-[6px] text-[12px] leading-none text-[#eef0f4] backdrop-blur">
-          <span className="grid size-5 place-items-center rounded-md bg-[#ff3b30] text-[11px] font-extrabold text-white">
+          <span className="grid size-5 place-items-center rounded-md bg-player-accent text-[11px] font-extrabold text-white">
             {initials}
           </span>
           <span>{name || email}</span>
