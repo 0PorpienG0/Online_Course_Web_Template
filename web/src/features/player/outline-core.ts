@@ -48,6 +48,33 @@ export interface OutlineSummary {
 }
 
 /**
+ * The fraction (0..1) of this lesson's video already watched, or `null` when
+ * there is no honest fraction to draw: completed (a checkmark carries that
+ * instead), unknown/non-positive duration (no denominator), or never started.
+ * `null` means "render no meter" — never a 0% meter, which reads as a
+ * stalled lesson.
+ *
+ * Shared derivation (moved from `course-home-view.ts`, decision 4 of the
+ * Phase 5 redesign) so both the course-home outline and the watch-page rail
+ * draw a lesson's watched-fraction meter from the same rule, off the same
+ * `OutlineLesson` fields every caller already has (`durationSeconds`,
+ * `progress`) — no extra prop/data-fetch needed.
+ */
+export function deriveWatchedFraction(lesson: OutlineLesson): number | null {
+  const { durationSeconds, progress } = lesson;
+
+  if (progress.completed) return null;
+  if (durationSeconds === null || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+    return null;
+  }
+  if (progress.positionSeconds <= 0) return null;
+
+  // A resume position can sit slightly past the recorded duration (the two are
+  // written by different beats); clamp so no meter overflows its rail.
+  return Math.min(1, progress.positionSeconds / durationSeconds);
+}
+
+/**
  * Flattens the chapter/lesson tree in display order: chapters in array
  * order, then each chapter's lessons in array order. Callers guarantee the
  * arrays are already sorted by `order`; this function does not re-sort.
@@ -185,10 +212,17 @@ export function nextRecordedInFlattenedOrder(
   return null;
 }
 
+// Durations are Thai-unit ("12 นาที", "1 ชม. 2 นาที"), not the English "12 min"
+// / "1h 2m" these once emitted. This is the app's ~90%-Thai copy rule reaching
+// the last place that broke it: these labels sit inline in Thai sentences and in
+// Thai-density chips, where a Latin abbreviation reads as imported from another
+// product. "ชม." is the standard Thai abbreviation for hours; minutes stay the
+// full "นาที" (there is no idiomatic short form).
+
 /**
- * Formats a single lesson's duration for display. Never renders "0 min":
+ * Formats a single lesson's duration for display. Never renders "0 นาที":
  * unknown/non-positive/non-finite durations are omitted (null), and any
- * positive sub-minute duration rounds up to "1 min".
+ * positive sub-minute duration rounds up to "1 นาที".
  */
 export function formatLessonDuration(seconds: number | null): string | null {
   if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) {
@@ -196,12 +230,12 @@ export function formatLessonDuration(seconds: number | null): string | null {
   }
 
   const minutes = Math.max(1, Math.round(seconds / 60));
-  return `${minutes} min`;
+  return `${minutes} นาที`;
 }
 
 /**
- * Formats a total duration (chapter or course) for display, e.g. "45m",
- * "1h 2m", or "2h" (0-minute remainder omitted).
+ * Formats a total duration (chapter or course) for display, e.g. "45 นาที",
+ * "1 ชม. 2 นาที", or "2 ชม." (0-minute remainder omitted).
  */
 export function formatTotalDuration(seconds: number | null): string | null {
   if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) {
@@ -210,14 +244,30 @@ export function formatTotalDuration(seconds: number | null): string | null {
 
   if (seconds < 3600) {
     const minutes = Math.max(1, Math.round(seconds / 60));
-    return `${minutes}m`;
+    return `${minutes} นาที`;
   }
 
   const totalMinutes = Math.round(seconds / 60);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
 
-  return minutes === 0 ? `${hours}h` : `${hours}h ${minutes}m`;
+  return minutes === 0 ? `${hours} ชม.` : `${hours} ชม. ${minutes} นาที`;
+}
+
+/**
+ * Like `formatTotalDuration`, but renders an explicit zero instead of `null`.
+ *
+ * `formatTotalDuration` hides non-positive durations so lesson and chapter rows
+ * never print a meaningless "0 นาที". Budget and roster surfaces need the
+ * opposite: there, zero is a real, expected state ("hasn't watched anything",
+ * "budget fully used") and must appear rather than leak `null` into the DOM.
+ *
+ * This lives here, beside the formatter, because three call sites had each
+ * hand-rolled `formatTotalDuration(s) ?? "0m"` — which meant the zero label was
+ * the one duration string that never got translated with the rest.
+ */
+export function formatDurationOrZero(seconds: number): string {
+  return formatTotalDuration(seconds) ?? "0 นาที";
 }
 
 /**

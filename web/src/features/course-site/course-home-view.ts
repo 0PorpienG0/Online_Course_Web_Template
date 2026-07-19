@@ -16,6 +16,7 @@
 import {
   deriveContinueAction,
   deriveOutlineSummary,
+  deriveWatchedFraction,
   flattenLessons,
   formatDurationOrZero,
   formatTotalDuration,
@@ -148,24 +149,6 @@ export function formatLastWatched(date: Date, now: Date): string {
   if (elapsedDays < 28) return `${Math.floor(elapsedDays / 7)} สัปดาห์ก่อน`;
 
   return `${Math.floor(elapsedDays / 28)} เดือนก่อน`;
-}
-
-/**
- * The fraction of this lesson's video already watched, or null when no honest
- * meter can be drawn. See `OutlineLessonView.watchedFraction`.
- */
-function deriveWatchedFraction(lesson: OutlineLesson): number | null {
-  const { durationSeconds, progress } = lesson;
-
-  if (progress.completed) return null;
-  if (durationSeconds === null || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
-    return null;
-  }
-  if (progress.positionSeconds <= 0) return null;
-
-  // A resume position can sit slightly past the recorded duration (the two are
-  // written by different beats); clamp so no meter overflows its rail.
-  return Math.min(1, progress.positionSeconds / durationSeconds);
 }
 
 /** The most recent `updatedAt` across every lesson, or null if none was started. */

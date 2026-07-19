@@ -2,6 +2,7 @@ import { Check, ChevronDown } from "lucide-react";
 import Link from "next/link";
 
 import { Badge } from "@/shared/ui/badge";
+import { LessonRing } from "@/shared/ui/lesson-ring";
 import { cn } from "@/shared/utils/cn";
 import { formatLessonDuration } from "@/features/player/outline-core";
 
@@ -63,35 +64,6 @@ function progressBarProps(value: number, label?: string) {
     "aria-valuemax": 100,
     ...(label ? { "aria-label": label } : {}),
   };
-}
-
-function LessonRing({ value }: { value: number }) {
-  const radius = 9;
-  const circumference = 2 * Math.PI * radius;
-  const offset = circumference * (1 - value / 100);
-
-  return (
-    <svg
-      {...progressBarProps(value)}
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      className="-rotate-90 shrink-0"
-    >
-      <circle cx="12" cy="12" r={radius} className="stroke-muted" strokeWidth="3" fill="none" />
-      <circle
-        cx="12"
-        cy="12"
-        r={radius}
-        className="stroke-primary"
-        strokeWidth="3"
-        fill="none"
-        strokeDasharray={circumference}
-        strokeDashoffset={offset}
-        strokeLinecap="round"
-      />
-    </svg>
-  );
 }
 
 function CardLessonRow({ lesson }: { lesson: OutlineLessonView }) {

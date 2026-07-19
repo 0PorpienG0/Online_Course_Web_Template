@@ -6,6 +6,7 @@ import {
   deriveContinueAction,
   deriveOutlineSummary,
   flattenLessons,
+  formatDurationOrZero,
   formatLessonDuration,
   formatTotalDuration,
   nextInFlattenedOrder,
@@ -364,16 +365,20 @@ describe("formatLessonDuration", () => {
     expect(formatLessonDuration(Number.POSITIVE_INFINITY)).toBeNull();
   });
 
-  it("formats 720 seconds as '12 min'", () => {
-    expect(formatLessonDuration(720)).toBe("12 min");
+  it("formats 720 seconds as '12 นาที'", () => {
+    expect(formatLessonDuration(720)).toBe("12 นาที");
   });
 
-  it("formats a positive sub-minute value as '1 min' (never 0 min)", () => {
-    expect(formatLessonDuration(30)).toBe("1 min");
+  it("formats a positive sub-minute value as '1 นาที' (never 0 นาที)", () => {
+    expect(formatLessonDuration(30)).toBe("1 นาที");
   });
 
-  it("rounds 90 seconds to '2 min'", () => {
-    expect(formatLessonDuration(90)).toBe("2 min");
+  it("rounds 90 seconds to '2 นาที'", () => {
+    expect(formatLessonDuration(90)).toBe("2 นาที");
+  });
+
+  it("uses Thai units, never a Latin abbreviation", () => {
+    expect(formatLessonDuration(720)).not.toMatch(/min|[a-z]/i);
   });
 });
 
@@ -395,24 +400,47 @@ describe("formatTotalDuration", () => {
     expect(formatTotalDuration(Number.POSITIVE_INFINITY)).toBeNull();
   });
 
-  it("formats 2700 seconds as '45m'", () => {
-    expect(formatTotalDuration(2700)).toBe("45m");
+  it("formats 2700 seconds as '45 นาที'", () => {
+    expect(formatTotalDuration(2700)).toBe("45 นาที");
   });
 
-  it("formats a positive sub-minute value as '1m'", () => {
-    expect(formatTotalDuration(30)).toBe("1m");
+  it("formats a positive sub-minute value as '1 นาที'", () => {
+    expect(formatTotalDuration(30)).toBe("1 นาที");
   });
 
-  it("formats 3720 seconds as '1h 2m'", () => {
-    expect(formatTotalDuration(3720)).toBe("1h 2m");
+  it("formats 3720 seconds as '1 ชม. 2 นาที'", () => {
+    expect(formatTotalDuration(3720)).toBe("1 ชม. 2 นาที");
   });
 
-  it("formats 7200 seconds as '2h' (omits 0m)", () => {
-    expect(formatTotalDuration(7200)).toBe("2h");
+  it("formats 7200 seconds as '2 ชม.' (omits a 0-minute remainder)", () => {
+    expect(formatTotalDuration(7200)).toBe("2 ชม.");
   });
 
-  it("formats 3600 seconds as '1h'", () => {
-    expect(formatTotalDuration(3600)).toBe("1h");
+  it("formats 3600 seconds as '1 ชม.'", () => {
+    expect(formatTotalDuration(3600)).toBe("1 ชม.");
+  });
+
+  it("uses Thai units, never a Latin abbreviation", () => {
+    expect(formatTotalDuration(3720)).not.toMatch(/[a-z]/i);
+  });
+});
+
+describe("formatDurationOrZero", () => {
+  it("renders an explicit zero where formatTotalDuration would hide it", () => {
+    expect(formatTotalDuration(0)).toBeNull();
+    expect(formatDurationOrZero(0)).toBe("0 นาที");
+  });
+
+  it("translates the zero label too, rather than leaving an English '0m'", () => {
+    expect(formatDurationOrZero(0)).not.toMatch(/[a-z]/i);
+  });
+
+  it("defers to formatTotalDuration for any positive duration", () => {
+    expect(formatDurationOrZero(3720)).toBe("1 ชม. 2 นาที");
+  });
+
+  it("treats a negative duration as zero rather than leaking null", () => {
+    expect(formatDurationOrZero(-5)).toBe("0 นาที");
   });
 });
 
