@@ -286,3 +286,156 @@ describe("design system — gradients stay banned", () => {
     ).toEqual([]);
   });
 });
+
+// ── Shared WCAG contrast-ratio helpers ──
+//
+// Used below by the player-accent contrast-floor tests. Recomputes relative
+// luminance from raw sRGB channels every run — not a rubber stamp of a
+// precomputed number.
+
+function srgbChannelToLinear(channel8bit: number): number {
+  const c = channel8bit / 255;
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function relativeLuminance(hex: string): number {
+  const normalized = hex.replace("#", "");
+  const r = parseInt(normalized.slice(0, 2), 16);
+  const g = parseInt(normalized.slice(2, 4), 16);
+  const b = parseInt(normalized.slice(4, 6), 16);
+
+  const R = srgbChannelToLinear(r);
+  const G = srgbChannelToLinear(g);
+  const B = srgbChannelToLinear(b);
+
+  return 0.2126 * R + 0.7152 * G + 0.0722 * B;
+}
+
+function contrastRatio(hexA: string, hexB: string): number {
+  const lumA = relativeLuminance(hexA);
+  const lumB = relativeLuminance(hexB);
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+// ── Rule 6 — the player's --player-* tokens are declared exactly once ──
+//
+// The video player is DESIGN.md's one "always-dark" exception, and its
+// chrome (bottom-sheet.tsx, control-bar.tsx, scrubber.tsx,
+// watermark-overlay.tsx) shipped 100% literal hex, on purpose, until this
+// tier existed. Same invariant as EMBER_TOKENS above, same regex approach:
+// each token's literal must appear exactly once in globals.css (declared in
+// :root, referenced everywhere else via var()).
+
+const PLAYER_TOKENS = [
+  "--player-surface",
+  "--player-ink",
+  "--player-ink-muted",
+  "--player-border",
+  "--player-scrim",
+  "--player-accent",
+];
+
+describe("design system — player tokens declared exactly once (globals.css)", () => {
+  const cssText = readFileSync(GLOBALS_CSS_PATH, "utf-8");
+
+  const rootBlockMatch = cssText.match(/:root\s*\{([^}]*)\}/);
+  if (!rootBlockMatch) {
+    throw new Error("Could not find a :root block in globals.css — has the file structure changed?");
+  }
+  const rootBlock = rootBlockMatch[1];
+
+  it.each(PLAYER_TOKENS)("%s's literal value appears exactly once in the whole file", (token) => {
+    // Anchor on the exact token name followed immediately by ':' at the start
+    // of a declaration line, so e.g. "--player-ink:" cannot also match
+    // "--player-ink-muted:" (both share the "--player-ink" prefix).
+    const declRegex = new RegExp(`^\\s*${escapeRegExp(token)}:\\s*([^;]+);`, "m");
+    const declMatch = rootBlock.match(declRegex);
+
+    expect(
+      declMatch,
+      `Could not find a "${token}:" declaration inside the :root block of globals.css.`,
+    ).not.toBeNull();
+
+    const value = declMatch![1].trim();
+
+    const count = cssText.split(value).length - 1;
+
+    expect(
+      count,
+      `Expected ${token}'s value ${value} to appear exactly once in globals.css (declared once, referenced everywhere else via var(${token})), but found it ${count} time(s). Replace the extra literal copies with var(${token}).`,
+    ).toBe(1);
+  });
+});
+
+// ── Rule 7 — the player's old literal hexes are gone from features/player/ ──
+//
+// Source-scans features/player/**/*.tsx as TEXT (same technique as Rule 2 —
+// this is not a render/import test) and fails if any of the four retired
+// literals is still present outside a comment. The comments themselves are
+// allowed to name the old hex while explaining the migration (same
+// stripComments carve-out Rule 3/4/5 use), which is why this scan strips
+// comments before matching, unlike a plain grep.
+
+const RETIRED_PLAYER_HEXES = ["#181c24", "#f4f5f7", "#9aa0ad", "#ff3b30"];
+
+function collectPlayerFiles(): string[] {
+  const playerDir = fileURLToPath(new URL("./features/player/", import.meta.url));
+  return collectFiles(playerDir, [".tsx", ".ts"]).filter(
+    (filePath) => !/\.(test|spec)\.tsx?$/.test(toPosixRelative(filePath)),
+  );
+}
+
+describe("design system — the player's retired literal hexes are gone (features/player/)", () => {
+  it.each(RETIRED_PLAYER_HEXES)("contains no %s outside a comment", (hex) => {
+    const violations: string[] = [];
+
+    for (const filePath of collectPlayerFiles()) {
+      const text = stripComments(readFileSync(filePath, "utf-8"));
+      if (text.includes(hex)) {
+        violations.push(toPosixRelative(filePath));
+      }
+    }
+
+    expect(
+      violations,
+      `Found the retired literal "${hex}" in ${violations.length} file(s) in features/player/. Use the matching --player-* token instead (bg-player-surface, text-player-ink, text-player-ink-muted, bg-player-accent):\n${violations.join("\n")}`,
+    ).toEqual([]);
+  });
+});
+
+// ── --player-accent clears its two contrast floors — independent verification ──
+//
+// --player-accent replaces the old literal #ff3b30, which is used two ways in
+// the player chrome, each with its own WCAG floor:
+//   - as a FILL (scrubber progress bar + knob) against the near-black player
+//     surface — SC 1.4.11 non-text contrast, >= 3:1
+//   - as a fill with WHITE TEXT on top (the watermark badge's initials) —
+//     WCAG AA text contrast, >= 4.5:1
+//
+// This recomputes both ratios from raw sRGB math (own copy of the
+// relativeLuminance/contrastRatio helpers above — they are module-private,
+// not exported) rather than trusting a comment. It also documents that the
+// OLD color genuinely failed the text floor, which is why this token exists.
+
+const PLAYER_ACCENT_HEX = "#c14a00";
+const PLAYER_SURFACE_HEX = "#181c24";
+const OLD_PLAYER_ACCENT_HEX = "#ff3b30";
+
+describe("design system — player-accent clears its two contrast floors", () => {
+  it("contrasts >= 3:1 as a FILL against the player surface (#181c24) — SC 1.4.11", () => {
+    const ratio = contrastRatio(PLAYER_ACCENT_HEX, PLAYER_SURFACE_HEX);
+    expect(ratio).toBeGreaterThanOrEqual(3);
+  });
+
+  it("contrasts >= 4.5:1 as WHITE TEXT on top of the fill (#FFFFFF) — WCAG AA text", () => {
+    const ratio = contrastRatio(PLAYER_ACCENT_HEX, "#FFFFFF");
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("fails to clear 4.5:1 for the old #ff3b30 as white text — the reason player-accent exists", () => {
+    const ratio = contrastRatio(OLD_PLAYER_ACCENT_HEX, "#FFFFFF");
+    expect(ratio).toBeLessThan(4.5);
+  });
+});

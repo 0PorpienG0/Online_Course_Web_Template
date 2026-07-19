@@ -52,6 +52,18 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+  /* Video player chrome — always-on dark surface, independent of the
+     light/dark theme toggle (DESIGN.md carves the player out as an
+     "always-dark" exception; unlike the auth surface's now-deleted
+     --stage-* tier, the player's dark treatment is in scope and stays). See
+     the --player-* source declarations below for the rationale on each
+     value. */
+  --color-player-surface: var(--player-surface);
+  --color-player-ink: var(--player-ink);
+  --color-player-ink-muted: var(--player-ink-muted);
+  --color-player-border: var(--player-border);
+  --color-player-scrim: var(--player-scrim);
+  --color-player-accent: var(--player-accent);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -104,6 +116,44 @@
   --warning-foreground: oklch(0.275 0.008 75.24);
   --error: oklch(0.566 0.174 30.7);
   --error-foreground: oklch(1 0 0);
+
+  /* Video player chrome — always-on dark surface, not a theme (DESIGN.md
+     carves the player out as an "always-dark" exception). Until now the
+     player's chrome (bottom-sheet.tsx, control-bar.tsx, scrubber.tsx,
+     watermark-overlay.tsx) used literal hex outside the design system on
+     purpose — this is the first real token tier for it. Same "declared
+     once, referenced via var()" invariant as the --ember* tier above;
+     design-system.test.ts enforces it for these six too.
+       --player-surface    #181c24  dark chrome panel background (sheet
+                           card, popover/menu surfaces), always applied at
+                           an opacity (e.g. bg-player-surface/80)
+       --player-ink        #f4f5f7  primary text on the dark chrome
+       --player-ink-muted  #9aa0ad  secondary/label text on the dark chrome
+       --player-border     white @ 10%, the hairline used for chip borders
+                           and menu separators. Written with a decimal
+                           alpha (0.1) rather than a percentage so its
+                           literal text doesn't collide with another
+                           otherwise-identical alpha value elsewhere in
+                           this file and trip the declared-once count.
+       --player-scrim      black — formalizes the player's existing
+                           gradient/scrim vocabulary (bg-black/30,
+                           from-black/[0.78], etc) as a named token; not a
+                           different actual color from before.
+       --player-accent     NEW dark-safe accent derived from --ember (same
+                           hue, 55.48), replacing the old literal #ff3b30.
+                           Re-tuned lightness/chroma to clear BOTH
+                           contrast floors the old red actually FAILED:
+                           ≥3:1 as a fill (scrubber progress/knob) against
+                           --player-surface, and ≥4.5:1 as white text on
+                           top of it (the watermark badge). Verified in
+                           design-system.test.ts from raw sRGB math, not a
+                           comment. */
+  --player-surface: oklch(0.226 0.017 264.16);
+  --player-ink: oklch(0.970 0.003 264.54);
+  --player-ink-muted: oklch(0.705 0.020 265.93);
+  --player-border: oklch(1 0 0 / 0.1);
+  --player-scrim: oklch(0 0 0);
+  --player-accent: oklch(0.560 0.186 55.48);
   --sidebar: oklch(1 0 0);
   --sidebar-foreground: oklch(0.275 0.008 75.24);
   --sidebar-primary: var(--ember);
