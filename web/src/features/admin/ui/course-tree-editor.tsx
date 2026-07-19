@@ -8,7 +8,7 @@
 // enroll-form.tsx): call the action, surface `{ok:false}` reasons via
 // authzReasonCopy, and on success call router.refresh() so the server-loaded
 // tree (course-tree.ts, read by the page) is re-fetched with the new data —
-// same refresh-after-mutation idiom as nav-auth.tsx/sign-out-button.tsx.
+// same refresh-after-mutation idiom as account-footer.tsx/sign-out-button.tsx.
 //
 // Delete uses a light inline confirm (D13: sections/lessons delete freely —
 // this is NOT the heavy type-to-confirm reserved for whole-course delete in

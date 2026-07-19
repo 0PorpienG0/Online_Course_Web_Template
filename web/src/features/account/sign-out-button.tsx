@@ -8,7 +8,7 @@ import { buttonVariants } from "@/shared/ui/button";
 import { cn } from "@/shared/utils/cn";
 
 // T8 — standalone sign-out affordance for /account. Mirrors the handleSignOut
-// idiom in nav-auth.tsx (sign out, then router.refresh so the layout's server
+// idiom in account-footer.tsx (sign out, then router.refresh so the layout's server
 // session guard re-runs and bounces to /login).
 //
 // Copy is Thai: the button is part of /account's locked action row, and the
