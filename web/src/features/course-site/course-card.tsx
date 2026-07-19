@@ -63,7 +63,7 @@ export function CourseCard({ view }: { view: DashboardCourseView }) {
 
         {isExpired && (
           <div className="absolute right-2.5 top-2.5">
-            <Badge variant="neutral">หมดอายุ</Badge>
+            <Badge>หมดอายุ</Badge>
           </div>
         )}
       </div>
