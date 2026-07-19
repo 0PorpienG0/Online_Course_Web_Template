@@ -35,8 +35,11 @@ import React from "react";
 // ---------------------------------------------------------------------------
 
 const mockRouterPush = vi.fn();
+// PlayerCore calls useSearchParams() unconditionally (still needed for the
+// ?chipVariant= composite), like the isIOS/hls mocks noted above.
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockRouterPush }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 // ---------------------------------------------------------------------------
@@ -155,6 +158,7 @@ function setupMatchMedia() {
 import { AuthoringCoursePlayer } from "./authoring-course-player";
 import type { PlayheadHandle } from "./playback-session";
 import { savePosition as mockSavePosition } from "@/features/player/save-position";
+import { WATCH_COPY } from "./watch-copy";
 
 const MINT_URL = "/api/admin/chapters/mint";
 
@@ -272,7 +276,7 @@ describe("AuthoringCoursePlayer — Add Chapter button", () => {
 
     // Opening the Speed menu anchors a popover to the same bottom-right corner;
     // the button must step aside so it isn't covered.
-    const speed = screen.getByRole("button", { name: /speed/i });
+    const speed = screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label });
     await act(async () => {
       fireEvent.click(speed);
     });
@@ -294,7 +298,7 @@ describe("AuthoringCoursePlayer — Add Chapter button", () => {
     expect(button.className).toContain("opacity-100");
 
     // Map clientX 1:1 to seconds so the drag is well-formed.
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({
       left: 0, width: 120, top: 0, right: 120, bottom: 4, height: 4,
       x: 0, y: 0, toJSON: () => ({}),

@@ -17,8 +17,13 @@ import { render, screen, cleanup, act, waitFor, fireEvent } from "@testing-libra
 import React from "react";
 
 const mockRouterPush = vi.fn();
+// Chip composite (Phase 5) reads ?chipVariant= via useSearchParams; tests
+// that care set this before rendering, everything else gets an empty param
+// bag (→ resolves to the default variant).
+let mockSearchParams = new URLSearchParams();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockRouterPush }),
+  useSearchParams: () => mockSearchParams,
 }));
 
 let _latestStatusCallback: ((s: string) => void) | undefined;
@@ -124,6 +129,7 @@ function setupMatchMedia() {
 import { PlayerCore, type PlayerCoreProps } from "./player-core";
 import { createWatchSession } from "./watch-session";
 import { savePosition } from "@/features/player/save-position";
+import { WATCH_COPY } from "./watch-copy";
 
 const mockSavePosition = vi.mocked(savePosition);
 
@@ -163,6 +169,7 @@ function mintOkResponse() {
 beforeEach(() => {
   setupMatchMedia();
   mockRouterPush.mockClear();
+  mockSearchParams = new URLSearchParams();
   mockControllerAttach.mockClear();
   mockControllerAttach.mockReturnValue(vi.fn());
   mockHlsLoadSource.mockClear();
@@ -217,7 +224,7 @@ describe("PlayerCore — onRequestNext (PC1)", () => {
     });
 
     const continueBtn = screen.getByRole("button", {
-      name: "Continue to next lesson",
+      name: WATCH_COPY.endCard.continueNext,
     });
     await act(async () => {
       fireEvent.click(continueBtn);
@@ -236,7 +243,7 @@ describe("PlayerCore — onRequestNext (PC1)", () => {
     });
 
     const continueBtn = screen.getByRole("button", {
-      name: "Continue to next lesson",
+      name: WATCH_COPY.endCard.continueNext,
     });
     await act(async () => {
       fireEvent.click(continueBtn);

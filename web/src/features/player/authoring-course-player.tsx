@@ -43,10 +43,6 @@ export interface AuthoringCoursePlayerProps {
    */
   chapters?: Chapter[];
   /**
-   * Lesson title shown as the top-of-frame overlay (same as watch). Optional.
-   */
-  title?: string;
-  /**
    * Called when the teacher captures a chapter — via the Add Chapter button
    * or the `C` hotkey — with the floored playhead second. The host (T6's
    * authoring panel) wires this to createChapterAction and owns the
@@ -68,7 +64,6 @@ export interface AuthoringCoursePlayerProps {
 export function AuthoringCoursePlayer({
   lessonId,
   chapters,
-  title,
   onCapture,
   onPlayheadReady,
 }: AuthoringCoursePlayerProps) {
@@ -88,7 +83,6 @@ export function AuthoringCoursePlayer({
       capture={capture}
       onPlayheadReady={onPlayheadReady}
       chapters={chapters}
-      title={title}
       // No watermark / progress / endCard / autoPlay — authoring gets none
       // of the watch-only capabilities (grilled Q5/Q7/Q8). Since no `name` /
       // `email` / `maskedId` / `seed` / `initialPositionSeconds` are passed
