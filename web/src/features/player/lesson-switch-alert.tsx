@@ -10,6 +10,8 @@
 // batch can absorb it wholesale — all it needs is a title and a dismiss
 // callback.
 
+import { WATCH_COPY } from "./watch-copy";
+
 export interface LessonSwitchAlertProps {
   /** Title of the lesson we stayed on. Null → generic wording. */
   currentTitle: string | null;
@@ -25,17 +27,17 @@ export function LessonSwitchAlert({ currentTitle, onDismiss }: LessonSwitchAlert
       <p>
         {currentTitle ? (
           <>
-            Couldn&apos;t load that lesson — staying on{" "}
-            <span className="font-medium">&ldquo;{currentTitle}&rdquo;</span>.
+            {WATCH_COPY.switchAlert.failedPrefix}{" "}
+            <span className="font-medium">&ldquo;{currentTitle}&rdquo;</span>
           </>
         ) : (
-          <>Couldn&apos;t load that lesson — staying on your current lesson.</>
+          <>{WATCH_COPY.switchAlert.failedGeneric}</>
         )}
       </p>
       <button
         type="button"
         onClick={onDismiss}
-        aria-label="Dismiss"
+        aria-label={WATCH_COPY.switchAlert.dismiss}
         className="shrink-0 text-destructive/70 transition-colors hover:text-destructive"
       >
         ×

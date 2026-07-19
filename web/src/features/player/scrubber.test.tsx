@@ -33,6 +33,7 @@ import React from "react";
 import { Scrubber, previewCardLeft } from "./scrubber";
 import type { ThumbnailFrame } from "./thumbnail-frame";
 import type { NormalizedChapter } from "./chapters";
+import { WATCH_COPY } from "./watch-copy";
 
 // ---------------------------------------------------------------------------
 // FakeImage — controllable stand-in for window.Image used in SC10 tests.
@@ -190,7 +191,7 @@ describe("Scrubber — mounting (SC1)", () => {
   it("renders a range input with aria-label='Seek'", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
-    expect(screen.getByRole("slider", { name: "Seek" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel })).toBeInTheDocument();
   });
 });
 
@@ -210,7 +211,7 @@ describe("Scrubber — event-driven updates (SC2)", () => {
     });
 
     // The hand-rolled div exposes its value via aria-valuenow (no input .value).
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     expect(slider).toHaveAttribute("aria-valuenow", "30");
   });
 
@@ -228,7 +229,7 @@ describe("Scrubber — event-driven updates (SC2)", () => {
     });
 
     // Range max maps to aria-valuemax on the div.
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     expect(slider).toHaveAttribute("aria-valuemax", "120");
   });
 
@@ -244,7 +245,7 @@ describe("Scrubber — event-driven updates (SC2)", () => {
       ref.current!.dispatchEvent(new Event("durationchange"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     expect(slider).toHaveAttribute("aria-valuemax", "65");
   });
 });
@@ -306,7 +307,7 @@ describe("Scrubber — commit-on-release onSeek (SC4)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     // Drag to 45 — onSeek must not fire mid-drag, only on release.
     dragStart(slider, 45, 120);
     expect(onSeek).not.toHaveBeenCalled();
@@ -328,7 +329,7 @@ describe("Scrubber — commit-on-release onSeek (SC4)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragTo(slider, 67.5, 120);
 
     expect(onSeek).toHaveBeenCalledWith(67.5);
@@ -355,7 +356,7 @@ describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     // Several drag steps — none should seek (no release).
     dragStart(slider, 20, 120);
     fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
@@ -381,7 +382,7 @@ describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
     // Mount emits the initial inactive state; ignore anything before the drag.
     onPreviewActiveChange.mockClear();
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     await act(async () => {
       dragStart(slider, 90, 120);
     });
@@ -404,7 +405,7 @@ describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
     // No bubble before a drag starts.
     expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
 
     const bubble = document.querySelector("[data-testid='scrub-bubble']");
@@ -421,7 +422,7 @@ describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
 
     // 90/120 = 75% — reflects the drag target, not the live currentTime (10).
@@ -444,7 +445,7 @@ describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
     expect(document.querySelector("[data-testid='scrub-bubble']")).not.toBeNull();
 
@@ -461,7 +462,7 @@ describe("Scrubber — drag preview + timestamp bubble (SC8)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
     expect(document.querySelector("[data-testid='scrub-bubble']")).not.toBeNull();
 
@@ -494,7 +495,7 @@ describe("Scrubber — no jump-back on release (SC9)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     // Drag to 90 and release. onSeek is a stub (does not write currentTime), and
     // NO timeupdate is dispatched — so the only thing that can hold the fill at
     // the released spot is commitSeek's optimistic local update.
@@ -513,7 +514,7 @@ describe("Scrubber — no jump-back on release (SC9)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragTo(slider, 90, 120);
 
     // The element lands slightly off the request (keyframe snap) at 84.
@@ -595,7 +596,7 @@ describe("Scrubber — pause while dragging (SC13)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
 
     // Pointer drag begins → pause once; not resumed yet.
     dragStart(slider, 90, 120);
@@ -626,7 +627,7 @@ describe("Scrubber — pause while dragging (SC13)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragTo(slider, 90, 120);
 
     expect(onSeek).toHaveBeenCalledWith(90);
@@ -657,7 +658,7 @@ describe("Scrubber — pause while dragging (SC13)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
     dragCancel(slider);
 
@@ -683,7 +684,7 @@ describe("Scrubber — pause while dragging (SC13)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 20, 120);
     fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
     fireEvent.pointerMove(slider, { clientX: 60, pointerId: 1 });
@@ -702,7 +703,7 @@ describe("Scrubber — pause while dragging (SC13)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     expect(() => {
       dragTo(slider, 90, 120);
     }).not.toThrow();
@@ -743,7 +744,7 @@ describe("Scrubber — bar readout preview (SC14)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 20, 120);
     fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
 
@@ -767,7 +768,7 @@ describe("Scrubber — bar readout preview (SC14)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragTo(slider, 90, 120);
 
     // Release must NOT clear the preview — the last emitted value is the
@@ -796,7 +797,7 @@ describe("Scrubber — bar readout preview (SC14)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragTo(slider, 90, 120);
 
     onScrubPreview.mockClear();
@@ -825,7 +826,7 @@ describe("Scrubber — bar readout preview (SC14)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
     dragCancel(slider);
 
@@ -845,7 +846,7 @@ describe("Scrubber — bar readout preview (SC14)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
     dragCancel(slider);
 
@@ -869,7 +870,7 @@ describe("Scrubber — bar readout preview (SC14)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     expect(() => {
       dragTo(slider, 90, 120);
       ref.current!.dispatchEvent(new Event("seeked"));
@@ -886,7 +887,7 @@ describe("Scrubber — disabled state (SC5)", () => {
   it("disables the range input when disabled=true", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} disabled={true} />);
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     expect(slider).toHaveAttribute("aria-disabled", "true");
     expect(slider).toHaveAttribute("tabindex", "-1");
   });
@@ -894,7 +895,7 @@ describe("Scrubber — disabled state (SC5)", () => {
   it("does not disable the range input when disabled is omitted", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     expect(slider).not.toHaveAttribute("aria-disabled");
     expect(slider).toHaveAttribute("tabindex", "0");
   });
@@ -902,7 +903,7 @@ describe("Scrubber — disabled state (SC5)", () => {
   it("does not disable the range input when disabled=false", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} disabled={false} />);
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     expect(slider).not.toHaveAttribute("aria-disabled");
     expect(slider).toHaveAttribute("tabindex", "0");
   });
@@ -941,7 +942,7 @@ describe("Scrubber — touch hit-area gate (SC7)", () => {
   it("adds the enlarged hit-area class on any touch device (isTouch=true)", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} isTouch={true} />);
-    const cls = screen.getByRole("slider", { name: "Seek" }).className;
+    const cls = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel }).className;
     expect(cls).toContain(HIT);
     // The slim desktop target is replaced, not stacked alongside (avoids the
     // h-3/h-5 same-specificity ordering ambiguity).
@@ -954,7 +955,7 @@ describe("Scrubber — touch hit-area gate (SC7)", () => {
   it("uses the slim forgiving hit-area target when isTouch is false/omitted", () => {
     const ref = buildVideoRef({});
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
-    const cls = screen.getByRole("slider", { name: "Seek" }).className;
+    const cls = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel }).className;
     expect(cls).toContain(SLIM);
     expect(cls).not.toContain(HIT);
     // The 12px band overflows symmetrically so the visible bar stays put.
@@ -1179,7 +1180,7 @@ describe("Scrubber — seek preview thumbnails (SC10)", () => {
 
     // Leave the SLIDER → card must disappear. onPointerLeave lives on the outer
     // slider (the element that owns onPointerMove), not the inner rail — see SC10-F.
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     await act(async () => {
       fireEvent.pointerLeave(slider);
     });
@@ -1215,7 +1216,7 @@ describe("Scrubber — seek preview thumbnails (SC10)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     // Drag without releasing — card is up (drag path).
     await act(async () => {
       dragStart(slider, 90, 120);
@@ -1254,7 +1255,7 @@ describe("Scrubber — seek preview thumbnails (SC10)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     await act(async () => {
       dragTo(slider, 90, 120); // full drag + pointerUp → commitSeek
     });
@@ -1285,7 +1286,7 @@ describe("Scrubber — seek preview thumbnails (SC10)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
 
     // Drag to 90s (simulates touch drag — no pointerMove on track needed).
     await act(async () => {
@@ -1671,7 +1672,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
 
     expect(onScrubbingChange).toHaveBeenCalledWith(true);
@@ -1692,7 +1693,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
 
     expect(onScrubbingChange).toHaveBeenCalledWith(true);
@@ -1713,7 +1714,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     // Keyboard seek: change + keyUp, NO pointerdown.
     fireEvent.change(slider, { target: { value: "30" } });
     fireEvent.keyUp(slider, { key: "ArrowRight" });
@@ -1736,7 +1737,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
     onScrubbingChange.mockClear();
 
@@ -1760,7 +1761,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
     onScrubbingChange.mockClear();
 
@@ -1791,7 +1792,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragTo(slider, 90, 120);
     onScrubbingChange.mockClear();
 
@@ -1816,7 +1817,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragTo(slider, 90, 120);
 
     await act(async () => {
@@ -1846,7 +1847,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
     onScrubbingChange.mockClear();
 
@@ -1876,7 +1877,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
     onScrubbingChange.mockClear();
 
@@ -1893,7 +1894,7 @@ describe("Scrubber — scrubbing signal (SC15)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     expect(() => {
       dragTo(slider, 90, 120);
       ref.current!.dispatchEvent(new Event("play"));
@@ -1923,7 +1924,7 @@ describe("Scrubber — pointer drag mechanics (SC16)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({
       left: 0, width: 120, top: 0, right: 120, bottom: 4, height: 4,
       x: 0, y: 0, toJSON: () => ({}),
@@ -1949,7 +1950,7 @@ describe("Scrubber — pointer drag mechanics (SC16)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragTo(slider, 45, 120);
 
     expect(onSeek).toHaveBeenCalledTimes(1);
@@ -1964,7 +1965,7 @@ describe("Scrubber — pointer drag mechanics (SC16)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     const cap = vi.fn();
     (slider as HTMLElement & { setPointerCapture: (id: number) => void }).setPointerCapture = cap;
 
@@ -1980,7 +1981,7 @@ describe("Scrubber — pointer drag mechanics (SC16)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     // jsdom has no setPointerCapture — confirm the guard keeps pointerdown safe.
     expect(
       (slider as HTMLElement & { setPointerCapture?: unknown }).setPointerCapture,
@@ -1999,7 +2000,7 @@ describe("Scrubber — pointer drag mechanics (SC16)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 120);
     dragCancel(slider);
 
@@ -2027,13 +2028,13 @@ describe("Scrubber — ARIA slider semantics (SC17)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     expect(slider).toHaveAttribute("aria-valuemin", "0");
     expect(slider).toHaveAttribute("aria-valuemax", "120");
     expect(slider).toHaveAttribute("aria-valuenow", "30");
   });
 
-  it("valuetext reads human time as 'M:SS of M:SS'", async () => {
+  it("valuetext reads human time as 'M:SS จาก M:SS'", async () => {
     const ref = buildVideoRef({ duration: 120, currentTime: 30 });
 
     render(<Scrubber videoRef={ref} onSeek={vi.fn()} />);
@@ -2041,8 +2042,10 @@ describe("Scrubber — ARIA slider semantics (SC17)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
-    expect(slider.getAttribute("aria-valuetext")).toBe("0:30 of 2:00");
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
+    expect(slider.getAttribute("aria-valuetext")).toBe(
+      `0:30 ${WATCH_COPY.scrubber.ofSeparator} 2:00`,
+    );
   });
 
   it("aria-valuenow follows the drag", async () => {
@@ -2053,7 +2056,7 @@ describe("Scrubber — ARIA slider semantics (SC17)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 60, 120);
     expect(slider).toHaveAttribute("aria-valuenow", "60");
   });
@@ -2076,7 +2079,7 @@ describe("Scrubber — disabled pointer guard (SC18)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 50, 120);
 
     expect(onSeek).not.toHaveBeenCalled();
@@ -2130,7 +2133,7 @@ describe("Scrubber — preview card freeze after release (SC19)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragTo(slider, 90, 120);
     // Card is gone right after release (SC8).
     expect(document.querySelector("[data-testid='scrub-bubble']")).toBeNull();
@@ -2149,7 +2152,7 @@ describe("Scrubber — preview card freeze after release (SC19)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragTo(slider, 90, 120);
 
     // Synthetic no-move first (suppressed) ...
@@ -2175,7 +2178,7 @@ describe("Scrubber — preview card freeze after release (SC19)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragTo(slider, 90, 120);
 
     // Leave the track — lifts suppression even without a position change.
@@ -2314,7 +2317,7 @@ describe("Scrubber — chapter segmentation (SC20)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     // Drag to 90s — rect mocked 1:1 so clientX=90 → time=90s (chapter 1 "Main Content").
     dragStart(slider, 90, 180);
 
@@ -2335,7 +2338,7 @@ describe("Scrubber — chapter segmentation (SC20)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 180);
 
     expect(
@@ -2396,7 +2399,7 @@ describe("Scrubber — chapter segmentation (SC20)", () => {
       ref.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     dragStart(slider, 90, 180); // 90s → "Main Content"
 
     const bubble = document.querySelector("[data-testid='scrub-bubble']")!;

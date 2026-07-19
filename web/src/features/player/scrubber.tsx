@@ -54,6 +54,7 @@ import { shouldPrefetchThumbnails } from "./should-prefetch-thumbnails";
 import { readConnection } from "./read-connection";
 import type { NormalizedChapter } from "./chapters";
 import { chapterIndexAt } from "./chapters";
+import { WATCH_COPY } from "./watch-copy";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -901,11 +902,11 @@ export function Scrubber({
     <div
       ref={sliderRef}
       role="slider"
-      aria-label="Seek"
+      aria-label={WATCH_COPY.scrubber.seekAriaLabel}
       aria-valuemin={0}
       aria-valuemax={duration || 0}
       aria-valuenow={displayTime}
-      aria-valuetext={`${formatTime(displayTime)} of ${formatTime(duration)}`}
+      aria-valuetext={`${formatTime(displayTime)} ${WATCH_COPY.scrubber.ofSeparator} ${formatTime(duration)}`}
       aria-disabled={disabled || undefined}
       tabIndex={disabled ? -1 : 0}
       onPointerDown={handlePointerDown}
@@ -960,10 +961,10 @@ export function Scrubber({
             style={{ width: `${bufferedPct}%` }}
           />
 
-          {/* Played progress layer — brand red (#ff3b30) */}
+          {/* Played progress layer — --player-accent (dark-safe ember) */}
           <div
             data-testid="played-bar"
-            className="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-[#ff3b30]"
+            className="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-player-accent"
             style={{ width: `${playedPct}%` }}
           />
         </div>
@@ -985,14 +986,14 @@ export function Scrubber({
           ))
         }
 
-        {/* Playhead knob — brand red, 13px round, sits at the played edge.
+        {/* Playhead knob — --player-accent, 13px round, sits at the played edge.
             Grows to 17px on scrubber hover (mirrors the track's hover growth)
             so the grab target reads bigger when the user reaches for it. On a
             phone player (no hover) it renders at that 17px size by default —
             same isTouch + container-query gate as the track and hit area. */}
         <div
           data-testid="scrub-knob"
-          className={`pointer-events-none absolute top-1/2 h-[13px] w-[13px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ff3b30] transition-[height,width] duration-150 group-hover/scrub:h-[17px] group-hover/scrub:w-[17px] ${
+          className={`pointer-events-none absolute top-1/2 h-[13px] w-[13px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-player-accent transition-[height,width] duration-150 group-hover/scrub:h-[17px] group-hover/scrub:w-[17px] ${
             isTouch
               ? " @max-[480px]/player:h-[17px] @max-[480px]/player:w-[17px]"
               : ""

@@ -10,8 +10,9 @@
 //
 // Volume is a three-state icon (mute / level 1 / level 2) — the shared VolumeGlyph.
 //
-// Brand accent is #ff3b30 (the player is a dark surface over video, so colours
-// are literal here rather than theme tokens).
+// Brand accent is --player-accent, the dark-safe ember-derived token (the
+// player is a dark surface over video, so it speaks the --player-* tier
+// rather than the light-theme app tokens).
 //
 // What it does NOT own (belongs to the parent CoursePlayer or a later agent):
 //   • auto-hide logic
@@ -21,7 +22,14 @@
 //   • pseudo-fullscreen exit overlay
 //
 // Speed control (decision D-UI-3; "mono" panel, flat translucent dark surface
-// approved 2026-06-23 — superseding the earlier frosted "hairline glass"):
+// approved 2026-06-23 — superseding the earlier frosted "hairline glass").
+// That specific recipe is now variant "v1" of the Phase 5 panel-surface
+// exploration (`?sheetVariant=v1|v2|v3` on /watch/[lessonId]; see
+// panel-surface.ts) — v2 deliberately relitigates the frosted-glass option
+// this decision once rejected, v3 is a third "elevated card" take. Content/
+// behaviour is unchanged across all three; only the container/row surface
+// (radius, fill, border, blur, shadow, divider strategy, active-row
+// treatment) varies.
 //   A single pill button (aria-label "Speed") shows the active rate. Clicking
 //   opens an anchored panel (monochrome black & white, no accent):
 //     - One-line header: "Speed" label (+ " · Normal" only at 1.0×) on the left,
@@ -55,16 +63,24 @@
 //   Closes (and resets to root) on outside click / Escape.
 
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import type { PlayerControlsState, PlayerControls } from "./use-player-controls";
 import type { UseFullscreenResult } from "./use-fullscreen";
 import { Scrubber } from "./scrubber";
 import { TimeReadout } from "./time-readout";
 import { VolumeGlyph } from "./volume-glyph";
 import { BottomSheet } from "./bottom-sheet";
+import {
+  panelDividerClassName,
+  panelRowClassName,
+  panelSurfaceClassName,
+  resolveSheetVariant,
+} from "./panel-surface";
 import type { ThumbnailFrame } from "./thumbnail-frame";
 import type { NormalizedChapter } from "./chapters";
 import { formatTime } from "./format-time";
 import { isIOS } from "@/shared/utils/is-ios";
+import { WATCH_COPY } from "./watch-copy";
 
 // ---------------------------------------------------------------------------
 // Icons — inline SVGs traced 1:1 from the approved mockup
@@ -372,13 +388,13 @@ function SpeedPanelContent({
     <div className="px-[18px] py-4">
       {/* ---- Header: label (+ "· Normal" at 1.0×) · gradient readout ---- */}
       <div className="mb-[13px] flex items-baseline justify-between">
-        <span className="text-[12px] tracking-[0.02em] text-[#9aa0ad]">
-          Speed
+        <span className="text-[12px] tracking-[0.02em] text-player-ink-muted">
+          {WATCH_COPY.controlBar.speed.label}
           {/* "Normal" kept in its own node so it stays addressable by text. */}
           {playbackRate === 1.0 && (
             <>
               <span aria-hidden> · </span>
-              <span>Normal</span>
+              <span>{WATCH_COPY.controlBar.speed.normal}</span>
             </>
           )}
         </span>
@@ -403,7 +419,7 @@ function SpeedPanelContent({
         />
         <input
           type="range"
-          aria-label="Playback speed"
+          aria-label={WATCH_COPY.controlBar.speed.playbackAriaLabel}
           aria-valuetext={formatRate(playbackRate)}
           min={SPEED_MIN}
           max={SPEED_MAX}
@@ -422,7 +438,7 @@ function SpeedPanelContent({
             <button
               key={preset}
               type="button"
-              aria-label={`Set speed to ${preset}`}
+              aria-label={`${WATCH_COPY.controlBar.speed.setToPrefix} ${preset}`}
               aria-pressed={isActive}
               onClick={() => {
                 onPlaybackRateChange(preset);
@@ -431,7 +447,7 @@ function SpeedPanelContent({
               className={`cursor-pointer px-[3px] py-[5px] text-[12px] leading-none transition-colors ${
                 isActive
                   ? "font-bold text-white"
-                  : "font-medium text-[#9aa0ad] hover:text-white"
+                  : "font-medium text-player-ink-muted hover:text-white"
               }`}
             >
               {preset === 1.0 ? "1×" : `${preset}×`}
@@ -481,6 +497,14 @@ export function ControlBar({
   onPrevChapter,
   onNextChapter,
 }: ControlBarProps): React.JSX.Element {
+  // Variant switch for the panel surface (chapters/speed/settings), driven by
+  // `?sheetVariant=v1|v2|v3` on the real /watch/[lessonId] route — read here
+  // directly rather than threaded down from WatchShell/CoursePlayer/PlayerCore,
+  // so the design exploration stays scoped to this file (and bottom-sheet.tsx,
+  // which receives it as a plain prop below). Defaults to "v1" for absent or
+  // invalid values. See panel-surface.ts for what each variant looks like.
+  const sheetVariant = resolveSheetVariant(useSearchParams().get("sheetVariant"));
+
   // Readout-follows-the-drag: the Scrubber lifts its live drag value here so the
   // TimeReadout's left value tracks the drag (the floating bubble alone would
   // disagree with the stale bar readout and read as a bug). null = no scrub in
@@ -504,13 +528,19 @@ export function ControlBar({
   // Keyboard shortcuts reference shown in the gear's shortcut panel. The skip
   // rows reflect the live interval so the card never drifts from real behaviour.
   const shortcuts: ReadonlyArray<{ keys: string; action: string }> = [
-    { keys: "Space / K", action: "Play / pause" },
-    { keys: "← / →", action: `Skip ${skipSeconds}s back / forward` },
-    { keys: "Shift + ← / →", action: "Previous / next chapter" },
-    { keys: "J / L", action: `Skip ${skipSeconds}s back / forward` },
-    { keys: "↑ / ↓", action: "Volume up / down" },
-    { keys: "M", action: "Mute / unmute" },
-    { keys: "F", action: "Fullscreen" },
+    { keys: "Space / K", action: WATCH_COPY.controlBar.shortcuts.playPause },
+    {
+      keys: "← / →",
+      action: `${WATCH_COPY.controlBar.shortcuts.skipBackForwardPrefix} ${skipSeconds} ${WATCH_COPY.controlBar.secondsUnit}`,
+    },
+    { keys: "Shift + ← / →", action: WATCH_COPY.controlBar.shortcuts.prevNextChapter },
+    {
+      keys: "J / L",
+      action: `${WATCH_COPY.controlBar.shortcuts.skipBackForwardPrefix} ${skipSeconds} ${WATCH_COPY.controlBar.secondsUnit}`,
+    },
+    { keys: "↑ / ↓", action: WATCH_COPY.controlBar.shortcuts.volumeUpDown },
+    { keys: "M", action: WATCH_COPY.controlBar.shortcuts.muteUnmute },
+    { keys: "F", action: WATCH_COPY.controlBar.shortcuts.fullscreen },
   ];
 
   const settingsWrapRef = useRef<HTMLDivElement>(null);
@@ -535,7 +565,9 @@ export function ControlBar({
   // (or whenever the active height is unknown).
   const activeHeight = qualityLevels.find((l) => l.index === activeQuality)?.height;
   const autoLabel =
-    currentQuality === -1 && activeHeight ? `Auto (${activeHeight}p)` : "Auto";
+    currentQuality === -1 && activeHeight
+      ? `${WATCH_COPY.controlBar.settings.auto} (${activeHeight}p)`
+      : WATCH_COPY.controlBar.settings.auto;
   const currentQualityLabel =
     currentQuality === -1
       ? autoLabel
@@ -695,14 +727,16 @@ export function ControlBar({
   const txtBtn =
     "cursor-pointer rounded px-[9px] py-[7px] text-[13px] leading-none text-white transition-colors hover:bg-white/[0.12]";
 
-  // Shared menu/panel surface — flat translucent dark, no glass/blur (approved
-  // 2026-06-23, superseding the frosted "hairline glass" surface). A plain ~80%
-  // opacity fill replaces the backdrop-blur + saturate. Used by the speed
-  // popover/sheet AND the settings gear menus so the whole chrome stays
-  // consistent. At 0.80 with no blur, text stays legible on typical frames; the
-  // drop shadow (no border) keeps the panel edge defined over bright video.
-  const menuPanel =
-    "rounded-[14px] bg-[#181c24]/80 text-[#f4f5f7] shadow-[0_16px_50px_rgba(0,0,0,0.5)] select-none [-webkit-touch-callout:none]";
+  // Shared menu/panel surface — the container recipe for chapters/speed/
+  // settings, resolved from the active `sheetVariant`. Single source of truth
+  // in panel-surface.ts, shared with bottom-sheet.tsx's card className so the
+  // popover and sheet paths can never drift apart again (they used to each
+  // carry their own copy of this string).
+  const menuPanel = panelSurfaceClassName(sheetVariant);
+  // Structural single-divider element (root/shortcuts boundary, back-button/
+  // list boundary). null on variants that express row separation another way
+  // (v2's per-row hairline, v3's spacing-only) — callers render nothing then.
+  const menuDivider = panelDividerClassName(sheetVariant);
 
   // ---------------------------------------------------------------------------
   // Render
@@ -719,7 +753,7 @@ export function ControlBar({
         {/* ---- Play / Pause ---- */}
         <button
           type="button"
-          aria-label={state.isPlaying ? "Pause" : "Play"}
+          aria-label={state.isPlaying ? WATCH_COPY.controlBar.pause : WATCH_COPY.controlBar.play}
           disabled={!canPlay}
           onClick={controls.togglePlay}
           className={`${iconBtn}${phoneHide}`}
@@ -730,7 +764,7 @@ export function ControlBar({
         {/* ---- Back (configured interval) ---- */}
         <button
           type="button"
-          aria-label={`Back ${skipSeconds} seconds`}
+          aria-label={`${WATCH_COPY.controlBar.backPrefix} ${skipSeconds} ${WATCH_COPY.controlBar.secondsUnit}`}
           disabled={!canPlay}
           onClick={() => onSkip(-skipSeconds)}
           className={`${iconBtn}${phoneHide}`}
@@ -741,7 +775,7 @@ export function ControlBar({
         {/* ---- Forward (configured interval) ---- */}
         <button
           type="button"
-          aria-label={`Forward ${skipSeconds} seconds`}
+          aria-label={`${WATCH_COPY.controlBar.forwardPrefix} ${skipSeconds} ${WATCH_COPY.controlBar.secondsUnit}`}
           disabled={!canPlay}
           onClick={() => onSkip(skipSeconds)}
           className={`${iconBtn}${phoneHide}`}
@@ -767,7 +801,7 @@ export function ControlBar({
         <div className={`group/vol flex shrink-0 items-center${phoneHide}`}>
           <button
             type="button"
-            aria-label={isMuted ? "Unmute" : "Mute"}
+            aria-label={isMuted ? WATCH_COPY.controlBar.unmute : WATCH_COPY.controlBar.mute}
             onClick={controls.toggleMute}
             className={iconBtn}
           >
@@ -776,7 +810,7 @@ export function ControlBar({
           {!isIOS() && (
             <input
               type="range"
-              aria-label="Volume"
+              aria-label={WATCH_COPY.controlBar.volume}
               min={0}
               max={1}
               step={0.05}
@@ -797,27 +831,24 @@ export function ControlBar({
 
         {/* ---- Chapter widget: active chapter name + nav chevrons + list ----
             Hidden when chapters.length < 2 (including the default []).
-            Adaptive: desktop renders ‹ title › chevrons; touch shows only the
-            title button (no chevrons — Q7). Like speed/settings, the wrapper is
-            intentionally NOT `relative`: the list popover anchors to the
-            full-width control-bar wrap. */}
+            The ‹ title › chevrons render identically on desktop and touch.
+            Like speed/settings, the wrapper is intentionally NOT `relative`:
+            the list popover anchors to the full-width control-bar wrap. */}
         {chapters.length >= 2 && (
           <div className="shrink-0" ref={chaptersWrapRef}>
-            {/* Desktop only: previous-chapter chevron (never disabled — Q7) */}
-            {!isTouch && (
-              <button
-                type="button"
-                aria-label="Previous chapter"
-                onClick={onPrevChapter}
-                className={txtBtn}
-              >
-                ‹
-              </button>
-            )}
+            {/* Previous-chapter chevron (never disabled — Q7) */}
+            <button
+              type="button"
+              aria-label={WATCH_COPY.controlBar.chapters.previous}
+              onClick={onPrevChapter}
+              className={txtBtn}
+            >
+              ‹
+            </button>
             {/* Title button — desktop and touch */}
             <button
               type="button"
-              aria-label="Chapters"
+              aria-label={WATCH_COPY.controlBar.chapters.triggerAriaLabel}
               aria-haspopup="true"
               aria-expanded={chaptersOpen}
               onClick={() => setChaptersOpen((prev) => !prev)}
@@ -825,18 +856,16 @@ export function ControlBar({
             >
               {activeChapterTitle}
             </button>
-            {/* Desktop only: next-chapter chevron — disabled on the last chapter */}
-            {!isTouch && (
-              <button
-                type="button"
-                aria-label="Next chapter"
-                onClick={onNextChapter}
-                disabled={activeChapterIdx >= chapters.length - 1}
-                className={`${txtBtn} disabled:cursor-not-allowed disabled:opacity-40`}
-              >
-                ›
-              </button>
-            )}
+            {/* Next-chapter chevron — disabled on the last chapter */}
+            <button
+              type="button"
+              aria-label={WATCH_COPY.controlBar.chapters.next}
+              onClick={onNextChapter}
+              disabled={activeChapterIdx >= chapters.length - 1}
+              className={`${txtBtn} disabled:cursor-not-allowed disabled:opacity-40`}
+            >
+              ›
+            </button>
             {/* Chapter list: BottomSheet on touch+windowed, anchored popover otherwise.
                 Mirrors the speed/settings dual path. */}
             {(() => {
@@ -846,17 +875,15 @@ export function ControlBar({
                   type="button"
                   role="menuitemradio"
                   aria-checked={i === activeChapterIdx}
-                  aria-label={`Go to chapter: ${ch.title}`}
+                  aria-label={`${WATCH_COPY.controlBar.chapters.goToPrefix}: ${ch.title}`}
                   onClick={() => {
                     onSeekToChapter?.(ch.start);
                     setChaptersOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px] ${
-                    i === activeChapterIdx ? "text-white" : ""
-                  }`}
+                  className={panelRowClassName(sheetVariant, i === activeChapterIdx)}
                 >
                   <span>{ch.title}</span>
-                  <span className="text-[#9aa0ad]">{formatTime(ch.start)}</span>
+                  <span className="text-player-ink-muted">{formatTime(ch.start)}</span>
                 </button>
               ));
 
@@ -864,7 +891,8 @@ export function ControlBar({
                 <BottomSheet
                   open={chaptersOpen}
                   onClose={() => setChaptersOpen(false)}
-                  title="Chapters"
+                  title={WATCH_COPY.controlBar.chapters.triggerAriaLabel}
+                  variant={sheetVariant}
                 >
                   <div role="menu" className="p-1.5">
                     {chapterRows}
@@ -901,7 +929,7 @@ export function ControlBar({
           {/* Pill button — always visible, same on desktop and mobile. */}
           <button
             type="button"
-            aria-label="Speed"
+            aria-label={WATCH_COPY.controlBar.speed.label}
             aria-haspopup="true"
             aria-expanded={speedOpen}
             onClick={() => setSpeedOpen((prev) => !prev)}
@@ -923,7 +951,8 @@ export function ControlBar({
               <BottomSheet
                 open={speedOpen}
                 onClose={() => setSpeedOpen(false)}
-                title="Playback speed"
+                title={WATCH_COPY.controlBar.speed.playbackAriaLabel}
+                variant={sheetVariant}
               >
                 {speedInner}
               </BottomSheet>
@@ -961,7 +990,7 @@ export function ControlBar({
         <div className="shrink-0" ref={settingsWrapRef}>
           <button
             type="button"
-            aria-label="Settings"
+            aria-label={WATCH_COPY.controlBar.settings.ariaLabel}
             aria-haspopup="true"
             aria-expanded={settingsOpen}
             onClick={() => {
@@ -976,8 +1005,8 @@ export function ControlBar({
           {(() => {
             // --------------- shared sub-panel content -------------------------
 
-            // Root panel rows (shared between sheet and popover).
-            // On the sheet path, the "Keyboard shortcuts" row is dropped.
+            // Root panel rows (shared between sheet AND popover — both need
+            // every root row; see shortcutsRow below for the bug this fixes).
             const rootPanelRows = (
               <>
                 {hasQuality && (
@@ -985,10 +1014,10 @@ export function ControlBar({
                     type="button"
                     role="menuitem"
                     onClick={() => setPanel("quality")}
-                    className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px]"
+                    className={panelRowClassName(sheetVariant, false)}
                   >
-                    <span>Quality</span>
-                    <span className="text-[#9aa0ad]">{currentQualityLabel} ›</span>
+                    <span>{WATCH_COPY.controlBar.settings.quality}</span>
+                    <span className="text-player-ink-muted">{currentQualityLabel} ›</span>
                   </button>
                 )}
                 {/* Skip interval — always available (no manifest dependency). */}
@@ -996,27 +1025,33 @@ export function ControlBar({
                   type="button"
                   role="menuitem"
                   onClick={() => setPanel("skip")}
-                  className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px]"
+                  className={panelRowClassName(sheetVariant, false)}
                 >
-                  <span>Skip</span>
-                  <span className="text-[#9aa0ad]">{skipSeconds}s ›</span>
+                  <span>{WATCH_COPY.controlBar.settings.skip}</span>
+                  <span className="text-player-ink-muted">
+                    {skipSeconds} {WATCH_COPY.controlBar.secondsUnit} ›
+                  </span>
                 </button>
               </>
             );
 
-            // The separator + "Keyboard shortcuts" row only appear on the popover path.
+            // The separator + "Keyboard shortcuts" row. Previously this only
+            // ever got appended on the popover branch below, so a touch user
+            // on a narrow viewport (the BottomSheet path) had no way to reach
+            // the shortcuts reference card at all — an accidental viewport-
+            // driven feature loss, not an intentional cut. Now rendered in
+            // BOTH the sheet's root panel and the popover's root panel.
             const shortcutsRow = (
               <>
-                {/* Separator between the choosers and the reference card. */}
-                <div className="mx-1.5 my-[5px] h-px bg-white/10" />
+                {menuDivider && <div className={menuDivider} />}
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => setPanel("shortcuts")}
-                  className="flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px]"
+                  className={panelRowClassName(sheetVariant, false)}
                 >
-                  <span>Keyboard shortcuts</span>
-                  <span className="text-[#9aa0ad]">?</span>
+                  <span>{WATCH_COPY.controlBar.settings.keyboardShortcuts}</span>
+                  <span className="text-player-ink-muted">?</span>
                 </button>
               </>
             );
@@ -1032,23 +1067,21 @@ export function ControlBar({
                   <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden>
                     <path d="M15 6l-6 6 6 6" />
                   </svg>
-                  <span>Quality</span>
+                  <span>{WATCH_COPY.controlBar.settings.quality}</span>
                 </button>
-                <div className="mx-1.5 mb-1 h-px bg-white/10" />
+                {menuDivider && <div className={menuDivider} />}
                 {qualitySorted.map((level) => (
                   <button
                     key={level.index}
                     type="button"
                     role="menuitemradio"
                     aria-checked={level.index === currentQuality}
-                    aria-label={`Set quality to ${level.height}p`}
+                    aria-label={`${WATCH_COPY.controlBar.settings.setToPrefix} ${level.height}p`}
                     onClick={() => {
                       onQualityChange(level.index);
                       closeSettings();
                     }}
-                    className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px] ${
-                      level.index === currentQuality ? "text-white" : ""
-                    }`}
+                    className={panelRowClassName(sheetVariant, level.index === currentQuality)}
                   >
                     <span>{level.height}p</span>
                     {level.index === currentQuality && <span aria-hidden>✓</span>}
@@ -1058,14 +1091,12 @@ export function ControlBar({
                   type="button"
                   role="menuitemradio"
                   aria-checked={currentQuality === -1}
-                  aria-label="Set quality to Auto"
+                  aria-label={WATCH_COPY.controlBar.settings.setToAuto}
                   onClick={() => {
                     onQualityChange(-1);
                     closeSettings();
                   }}
-                  className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px] ${
-                    currentQuality === -1 ? "text-white" : ""
-                  }`}
+                  className={panelRowClassName(sheetVariant, currentQuality === -1)}
                 >
                   <span>{autoLabel}</span>
                   {currentQuality === -1 && <span aria-hidden>✓</span>}
@@ -1084,32 +1115,33 @@ export function ControlBar({
                   <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden>
                     <path d="M15 6l-6 6 6 6" />
                   </svg>
-                  <span>Skip</span>
+                  <span>{WATCH_COPY.controlBar.settings.skip}</span>
                 </button>
-                <div className="mx-1.5 mb-1 h-px bg-white/10" />
+                {menuDivider && <div className={menuDivider} />}
                 {SKIP_SECONDS_OPTIONS.map((seconds) => (
                   <button
                     key={seconds}
                     type="button"
                     role="menuitemradio"
                     aria-checked={seconds === skipSeconds}
-                    aria-label={`Set skip interval to ${seconds} seconds`}
+                    aria-label={`${WATCH_COPY.controlBar.settings.setSkipToPrefix} ${seconds} ${WATCH_COPY.controlBar.secondsUnit}`}
                     onClick={() => {
                       onSkipSecondsChange(seconds);
                       closeSettings();
                     }}
-                    className={`flex w-full items-center justify-between rounded-[7px] px-[11px] py-[9px] text-left text-[13px] cursor-pointer transition-colors hover:bg-white/[0.07] min-h-[44px] ${
-                      seconds === skipSeconds ? "text-white" : ""
-                    }`}
+                    className={panelRowClassName(sheetVariant, seconds === skipSeconds)}
                   >
-                    <span>{seconds}s</span>
+                    <span>
+                      {seconds} {WATCH_COPY.controlBar.secondsUnit}
+                    </span>
                     {seconds === skipSeconds && <span aria-hidden>✓</span>}
                   </button>
                 ))}
               </>
             );
 
-            // Keyboard-shortcuts sub-panel inner content (popover path only).
+            // Keyboard-shortcuts sub-panel inner content — reachable from
+            // BOTH the sheet and popover root panels now (see shortcutsRow).
             const shortcutsPanelInner = (
               <>
                 <button
@@ -1127,17 +1159,17 @@ export function ControlBar({
                   >
                     <path d="M15 6l-6 6 6 6" />
                   </svg>
-                  <span>Keyboard shortcuts</span>
+                  <span>{WATCH_COPY.controlBar.settings.keyboardShortcuts}</span>
                 </button>
-                <div className="mx-1.5 mb-1 h-px bg-white/10" />
+                {menuDivider && <div className={menuDivider} />}
                 <dl className="px-1 py-1">
                   {shortcuts.map((s) => (
                     <div
                       key={s.keys}
                       className="flex items-center justify-between px-2 py-1 text-[13px]"
                     >
-                      <dt className="text-[#9aa0ad]">{s.action}</dt>
-                      <dd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-xs text-[#f4f5f7]">
+                      <dt className="text-player-ink-muted">{s.action}</dt>
+                      <dd className="rounded bg-player-border px-1.5 py-0.5 font-mono text-xs text-player-ink">
                         {s.keys}
                       </dd>
                     </div>
@@ -1151,21 +1183,28 @@ export function ControlBar({
             if (useSheet) {
               // On touch + windowed: all settings sub-panels go into ONE BottomSheet.
               // The sheet's children swap based on which `panel` is active.
+              // Root now includes shortcutsRow — it used to be popover-only,
+              // silently dropping the "Keyboard shortcuts" row for mobile.
               const settingsInner =
                 panel === "quality" ? (
                   <div role="menu" className="p-1.5">{qualityPanelInner}</div>
                 ) : panel === "skip" ? (
                   <div role="menu" className="p-1.5">{skipPanelInner}</div>
+                ) : panel === "shortcuts" ? (
+                  <div role="menu" className="p-1.5">{shortcutsPanelInner}</div>
                 ) : (
-                  // root (shortcuts row dropped on touch)
-                  <div role="menu" className="p-1.5">{rootPanelRows}</div>
+                  <div role="menu" className="p-1.5">
+                    {rootPanelRows}
+                    {shortcutsRow}
+                  </div>
                 );
 
               return (
                 <BottomSheet
                   open={settingsOpen}
                   onClose={closeSettings}
-                  title="Settings"
+                  title={WATCH_COPY.controlBar.settings.ariaLabel}
+                  variant={sheetVariant}
                 >
                   {settingsInner}
                 </BottomSheet>
@@ -1221,7 +1260,9 @@ export function ControlBar({
         <button
           type="button"
           aria-label={
-            fullscreen.isFullscreen ? "Exit fullscreen" : "Enter fullscreen"
+            fullscreen.isFullscreen
+              ? WATCH_COPY.controlBar.exitFullscreen
+              : WATCH_COPY.controlBar.enterFullscreen
           }
           onClick={fullscreen.toggle}
           className={`${iconBtn}${phoneBig}`}
