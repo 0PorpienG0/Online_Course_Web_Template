@@ -15,36 +15,42 @@
 // button, which is pinned top-right (size-9, ~0.75rem inset) in that mode.
 // This frees the top-left top-3 slot, now reclaimed by the F21 save-failure
 // chip in player-core.tsx.
+//
+// Phase 5 — this is now a thin wrapper around the shared `PlayerChip`
+// primitive (shared/ui/player-chip.tsx). Q6 of the player/watch redesign
+// grill: this was one of 3 independent copies of the same "quiet chip"
+// recipe, promoted to a single component. `variant` is the
+// ?chipVariant=v1|v2|v3 design exploration, read once in player-core.tsx and
+// threaded down here — this file still has no knowledge of the URL itself.
+// role/aria-live/pointer-events/z-order/position are unchanged from before
+// this promotion.
 
-import { cn } from "@/shared/utils/cn";
+import { Clock } from "lucide-react";
+import { PlayerChip, type PlayerChipVariant } from "@/shared/ui/player-chip";
 import { watchWarningText } from "./watch-budget";
 
 export interface WatchBudgetChipProps {
   remaining: number | null;
   isPseudoFullscreen?: boolean;
+  variant?: PlayerChipVariant;
 }
 
 export function WatchBudgetChip({
   remaining,
   isPseudoFullscreen,
+  variant,
 }: WatchBudgetChipProps) {
   const text = watchWarningText(remaining);
   if (text === null) return null;
 
   return (
-    <div
+    <PlayerChip
       data-testid="watch-budget-chip"
-      // role=status + aria-live=polite so the time-sensitive low-budget
-      // warning is announced to screen-reader users as it steps down, not
-      // just shown visually. Chip is pointer-events-none / display-only.
-      role="status"
-      aria-live="polite"
-      className={cn(
-        "pointer-events-none absolute z-[5] rounded-md border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] font-medium text-white/70 backdrop-blur",
-        isPseudoFullscreen ? "right-3 top-14" : "right-3 top-3",
-      )}
+      variant={variant}
+      icon={<Clock className="size-3" />}
+      className={isPseudoFullscreen ? "absolute right-3 top-14" : "absolute right-3 top-3"}
     >
       {text}
-    </div>
+    </PlayerChip>
   );
 }

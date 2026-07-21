@@ -2,7 +2,7 @@ import { courseStore } from "@/features/admin/stores";
 import { getViewerRole } from "@/features/admin/viewer-role.server";
 import { requireSession } from "@/features/auth/session-guard.server";
 import { CourseCard } from "@/features/course-site/course-card";
-import { buildCourseCardProps } from "@/features/dashboard/course-card-props";
+import { deriveDashboardCourseView } from "@/features/dashboard/dashboard-course-view";
 import { DashboardEmptyState } from "@/features/dashboard/dashboard-empty-state";
 import { DashboardHero } from "@/features/dashboard/dashboard-hero";
 import { aggregateDashboardStats, pickMostRecentCourse, sortCoursesByActivity } from "@/features/dashboard/enrolled-course";
@@ -10,7 +10,8 @@ import { isEnrollmentExpired } from "@/features/dashboard/enrollment-expiry";
 import { getMyCourses } from "@/features/dashboard/get-my-courses";
 import { StatStrip } from "@/features/dashboard/stat-strip";
 import { TaughtCoursesSection } from "@/features/dashboard/taught-courses-section";
-import { deriveContinueAction, deriveOutlineSummary } from "@/features/player/outline-core";
+import { deriveOutlineSummary } from "@/features/player/outline-core";
+import { SectionHeading } from "@/shared/ui/section-heading";
 
 // T5 — the gated `/` route as the learner dashboard: a continue-learning
 // hero for the most-recently-active course, an activity-ordered grid of
@@ -56,30 +57,22 @@ export default async function Home() {
   );
   const heroCourse =
     pickMostRecentCourse(activeOrdered) ?? activeOrdered[0] ?? ordered[0];
-  const heroSummary =
-    withSummary.find((entry) => entry.course === heroCourse)?.summary ??
-    deriveOutlineSummary(heroCourse.outline);
+  // The redesigned hero/card/stat components all consume one premium
+  // view-model (next-up lesson + its chapter, percent, duration, expiry)
+  // rather than the raw outline, so derive it once per course here and thread
+  // it through all three.
+  const courseViews = ordered.map((course) => deriveDashboardCourseView(course));
+  const heroView = deriveDashboardCourseView(heroCourse);
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6">
-      <DashboardHero
-        course={{
-          title: heroCourse.outline.title,
-          slug: heroCourse.outline.slug,
-          thumbnailUrl: heroCourse.thumbnailUrl,
-        }}
-        summary={heroSummary}
-        action={deriveContinueAction(heroCourse.outline)}
-      />
+      <DashboardHero view={heroView} />
 
       <section className="mt-10">
-        <h2 className="mb-6 text-2xl font-semibold tracking-tight">Your courses</h2>
+        <SectionHeading className="mb-6">คอร์สของคุณ</SectionHeading>
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {withSummary.map(({ course, summary }) => (
-            <CourseCard
-              key={course.outline.slug}
-              course={buildCourseCardProps(course, summary)}
-            />
+          {courseViews.map((view) => (
+            <CourseCard key={view.slug} view={view} />
           ))}
         </div>
       </section>
@@ -87,7 +80,10 @@ export default async function Home() {
       <TaughtCoursesSection courses={taught} />
 
       <div className="mt-10">
-        <StatStrip {...aggregateDashboardStats(withSummary.map((entry) => entry.summary))} />
+        <StatStrip
+          stats={aggregateDashboardStats(withSummary.map((entry) => entry.summary))}
+          courses={courseViews}
+        />
       </div>
     </main>
   );

@@ -39,8 +39,12 @@ import React from "react";
 
 const mockRouterPush = vi.fn();
 
+// PlayerCore's chip composite (Phase 5) reads ?chipVariant= via
+// useSearchParams — an empty param bag resolves it to the default variant,
+// which is all this suite exercises.
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockRouterPush }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 // ---------------------------------------------------------------------------
@@ -269,6 +273,7 @@ function setupMatchMediaMatching(matches: (query: string) => boolean) {
 // Import the component AFTER mocks are declared (hoisted by vitest).
 // ---------------------------------------------------------------------------
 import { CoursePlayer, type CoursePlayerProps } from "./course-player";
+import { WATCH_COPY } from "./watch-copy";
 import { useThumbnailTrack } from "./use-thumbnail-track";
 import { savePosition } from "@/features/player/save-position";
 import { isIOS } from "@/shared/utils/is-ios";
@@ -391,7 +396,7 @@ describe("CoursePlayer — canPlay composition (CP1)", () => {
       await Promise.resolve();
     });
 
-    const playBtn = screen.getByRole("button", { name: /play/i });
+    const playBtn = screen.getByRole("button", { name: WATCH_COPY.controlBar.play });
     expect(playBtn).toBeDisabled();
   });
 
@@ -400,7 +405,7 @@ describe("CoursePlayer — canPlay composition (CP1)", () => {
     // But no status callback fires → status stays "idle" → canPlay = false.
     await renderAndWaitForBootstrap();
 
-    const playBtn = screen.getByRole("button", { name: /play/i });
+    const playBtn = screen.getByRole("button", { name: WATCH_COPY.controlBar.play });
     expect(playBtn).toBeDisabled();
   });
 
@@ -415,7 +420,7 @@ describe("CoursePlayer — canPlay composition (CP1)", () => {
     // With the gate open and the video paused there are now TWO play controls:
     // the control-bar button and the center click-layer button. Both should be
     // enabled.
-    const playButtons = screen.getAllByRole("button", { name: /play/i });
+    const playButtons = screen.getAllByRole("button", { name: WATCH_COPY.controlBar.play });
     expect(playButtons.length).toBeGreaterThan(0);
     for (const btn of playButtons) expect(btn).not.toBeDisabled();
   });
@@ -446,14 +451,14 @@ describe("CoursePlayer — fail-closed layers (CP2)", () => {
       _latestStatusCallback?.("ok");
     });
 
-    const playBtn = screen.getByRole("button", { name: /play/i });
+    const playBtn = screen.getByRole("button", { name: WATCH_COPY.controlBar.play });
     expect(playBtn).toBeDisabled();
   });
 
   it("layer 3: play button disabled by default (before any overlay signal)", () => {
     // Synchronous render — effects haven't run yet.
     render(<CoursePlayer {...VALID_PROPS} />);
-    const playBtn = screen.getByRole("button", { name: /play/i });
+    const playBtn = screen.getByRole("button", { name: WATCH_COPY.controlBar.play });
     expect(playBtn).toBeDisabled();
   });
 });
@@ -538,10 +543,10 @@ describe("CoursePlayer — bootstrap failure (CP4)", () => {
     await renderAndWaitForBootstrap(VALID_PROPS, false);
 
     await waitFor(() => {
-      expect(screen.getByText(/video unavailable/i)).toBeInTheDocument();
+      expect(screen.getByText(WATCH_COPY.bootstrap.misconfigured)).toBeInTheDocument();
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.terminal.backToCourse }));
     });
     expect(mockRouterPush).toHaveBeenCalledWith("/courses");
   });
@@ -566,10 +571,10 @@ describe("CoursePlayer — bootstrap failure (CP4)", () => {
     await renderAndWaitForBootstrap(VALID_PROPS, false);
 
     await waitFor(() => {
-      expect(screen.getByText(/logged out/i)).toBeInTheDocument();
+      expect(screen.getByText(WATCH_COPY.terminal.loggedOut)).toBeInTheDocument();
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.terminal.signInAgain }));
     });
     expect(mockRouterPush).toHaveBeenCalledWith("/login");
   });
@@ -582,10 +587,10 @@ describe("CoursePlayer — bootstrap failure (CP4)", () => {
     await renderAndWaitForBootstrap(VALID_PROPS, false);
 
     await waitFor(() => {
-      expect(screen.getByText(/watch time/i)).toBeInTheDocument();
+      expect(screen.getByText(WATCH_COPY.terminal.capped)).toBeInTheDocument();
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.terminal.backToCourse }));
     });
     expect(mockRouterPush).toHaveBeenCalledWith("/courses");
   });
@@ -598,10 +603,10 @@ describe("CoursePlayer — bootstrap failure (CP4)", () => {
     await renderAndWaitForBootstrap(VALID_PROPS, false);
 
     await waitFor(() => {
-      expect(screen.getByText(/expired/i)).toBeInTheDocument();
+      expect(screen.getByText(WATCH_COPY.bootstrap.expired)).toBeInTheDocument();
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.terminal.backToCourse }));
     });
     expect(mockRouterPush).toHaveBeenCalledWith("/courses");
   });
@@ -614,10 +619,10 @@ describe("CoursePlayer — bootstrap failure (CP4)", () => {
     await renderAndWaitForBootstrap(VALID_PROPS, false);
 
     await waitFor(() => {
-      expect(screen.getByText(/no access/i)).toBeInTheDocument();
+      expect(screen.getByText(WATCH_COPY.bootstrap.none)).toBeInTheDocument();
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.terminal.backToCourse }));
     });
     expect(mockRouterPush).toHaveBeenCalledWith("/courses");
   });
@@ -661,7 +666,7 @@ describe("CoursePlayer — status UI (CP5)", () => {
       _latestStatusCallback?.("reconnecting");
     });
 
-    expect(screen.getByText(/reconnecting/i)).toBeInTheDocument();
+    expect(screen.getByText(WATCH_COPY.reconnecting)).toBeInTheDocument();
   });
 
   it("loggedout → shows terminal message", async () => {
@@ -671,7 +676,7 @@ describe("CoursePlayer — status UI (CP5)", () => {
       _latestStatusCallback?.("loggedout");
     });
 
-    expect(screen.getByText(/logged out/i)).toBeInTheDocument();
+    expect(screen.getByText(WATCH_COPY.terminal.loggedOut)).toBeInTheDocument();
   });
 
   it("capped → shows terminal message + honest help copy + still has 'Back to course' (Q5 — display + copy only, no extend lever)", async () => {
@@ -681,12 +686,12 @@ describe("CoursePlayer — status UI (CP5)", () => {
       _latestStatusCallback?.("capped");
     });
 
-    expect(screen.getByText(/watch time/i)).toBeInTheDocument();
+    expect(screen.getByText(WATCH_COPY.terminal.capped)).toBeInTheDocument();
     expect(
-      screen.getByText("Contact your tutor if you need more time.", { exact: false }),
+      screen.getByText("กรุณาติดต่อผู้สอนของคุณ", { exact: false }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Back to course" }),
+      screen.getByRole("button", { name: WATCH_COPY.terminal.backToCourse }),
     ).toBeInTheDocument();
   });
 
@@ -697,7 +702,9 @@ describe("CoursePlayer — status UI (CP5)", () => {
       _latestStatusCallback?.("ended");
     });
 
-    expect(screen.getByText(/ended|expired/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(new RegExp(`${WATCH_COPY.terminal.ended}|${WATCH_COPY.bootstrap.expired}`)),
+    ).toBeInTheDocument();
   });
 });
 
@@ -712,7 +719,7 @@ describe("CoursePlayer — speed controls (CP6)", () => {
     });
 
     // The pill button has aria-label="Speed" and shows the rate in its text.
-    const pill = screen.getByRole("button", { name: "Speed" });
+    const pill = screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label });
     expect(pill).toBeInTheDocument();
     expect(pill.textContent).toContain("1×");
   });
@@ -723,7 +730,7 @@ describe("CoursePlayer — speed controls (CP6)", () => {
     });
 
     expect(
-      screen.queryAllByRole("slider", { name: "Playback speed" }),
+      screen.queryAllByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel }),
     ).toHaveLength(0);
   });
 
@@ -733,21 +740,21 @@ describe("CoursePlayer — speed controls (CP6)", () => {
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Speed" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
     });
 
     // The panel renders in two responsive containers (popover + mobile sheet),
     // so each control appears more than once — assert at least one of each.
     expect(
-      screen.getAllByRole("slider", { name: "Playback speed" }).length,
+      screen.getAllByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel }).length,
     ).toBeGreaterThanOrEqual(1);
     for (const rate of ["1", "1.25", "1.5", "2", "3"]) {
       expect(
-        screen.getAllByRole("button", { name: `Set speed to ${rate}` }).length,
+        screen.getAllByRole("button", { name: `${WATCH_COPY.controlBar.speed.setToPrefix} ${rate}` }).length,
       ).toBeGreaterThanOrEqual(1);
     }
     // The old 0.5 option no longer exists.
-    expect(screen.queryByRole("button", { name: "Set speed to 0.5" })).toBeNull();
+    expect(screen.queryByRole("button", { name: `${WATCH_COPY.controlBar.speed.setToPrefix} 0.5` })).toBeNull();
   });
 
   it("hydrates the initial rate from localStorage", async () => {
@@ -759,7 +766,7 @@ describe("CoursePlayer — speed controls (CP6)", () => {
 
     // The pill reflects the stored rate after the post-mount hydrate effect.
     expect(
-      screen.getByRole("button", { name: "Speed" }).textContent,
+      screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }).textContent,
     ).toContain("1.5×");
   });
 
@@ -771,7 +778,7 @@ describe("CoursePlayer — speed controls (CP6)", () => {
     });
 
     expect(
-      screen.getByRole("button", { name: "Speed" }).textContent,
+      screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }).textContent,
     ).toContain("1×");
   });
 
@@ -781,11 +788,11 @@ describe("CoursePlayer — speed controls (CP6)", () => {
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Speed" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
     });
     await act(async () => {
       fireEvent.click(
-        screen.getAllByRole("button", { name: "Set speed to 1.5" })[0],
+        screen.getAllByRole("button", { name: `${WATCH_COPY.controlBar.speed.setToPrefix} 1.5` })[0],
       );
     });
 
@@ -809,7 +816,7 @@ describe("CoursePlayer — play/pause label toggle (CP7)", () => {
     // Confirm play controls are present and enabled (tests CP1/CP2 gate). With
     // the gate open and paused, both the control-bar and center play buttons
     // exist; assert all are enabled.
-    const playButtons = screen.getAllByRole("button", { name: /play/i });
+    const playButtons = screen.getAllByRole("button", { name: WATCH_COPY.controlBar.play });
     expect(playButtons.length).toBeGreaterThan(0);
     for (const btn of playButtons) expect(btn).not.toBeDisabled();
 
@@ -822,7 +829,7 @@ describe("CoursePlayer — play/pause label toggle (CP7)", () => {
     });
 
     // The button should now be labelled "Pause".
-    expect(screen.getByRole("button", { name: /pause/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.pause })).toBeInTheDocument();
   });
 });
 
@@ -968,7 +975,7 @@ describe("CoursePlayer — control bar auto-hide (CP9)", () => {
       "data-visible",
       "false",
     );
-    expect(screen.getAllByRole("button", { name: /play/i }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: WATCH_COPY.controlBar.play }).length).toBeGreaterThan(0);
   });
 });
 
@@ -1046,9 +1053,7 @@ describe("CoursePlayer — unsupported-browser guard (CP12)", () => {
 
     // An honest "update your browser / use desktop" style message appears.
     await waitFor(() => {
-      expect(
-        screen.getByText(/update|browser|desktop|device|supported/i),
-      ).toBeInTheDocument();
+      expect(screen.getByText(WATCH_COPY.bootstrap.unsupported)).toBeInTheDocument();
     });
 
     // It must NOT have tried to play through hls.js.
@@ -1092,14 +1097,14 @@ describe("CoursePlayer — fatal-error recovery ladder (CP13)", () => {
 
     expect(mockHlsStartLoad).not.toHaveBeenCalled();
     expect(mockHlsDestroy).not.toHaveBeenCalled();
-    expect(screen.queryByText(/reconnecting/i)).toBeNull();
+    expect(screen.queryByText(WATCH_COPY.reconnecting)).toBeNull();
   });
 
   it("fatal NETWORK error → startLoad() retry + reconnecting banner", async () => {
     await bootThenError({ type: "networkError", details: "fragLoadError", fatal: true });
 
     expect(mockHlsStartLoad).toHaveBeenCalled();
-    expect(screen.getByText(/reconnecting/i)).toBeInTheDocument();
+    expect(screen.getByText(WATCH_COPY.reconnecting)).toBeInTheDocument();
   });
 
   it("fatal MEDIA error → recoverMediaError()", async () => {
@@ -1113,7 +1118,7 @@ describe("CoursePlayer — fatal-error recovery ladder (CP13)", () => {
 
     expect(mockHlsDestroy).toHaveBeenCalled();
     await waitFor(() => {
-      expect(screen.getByText(/video unavailable/i)).toBeInTheDocument();
+      expect(screen.getByText(WATCH_COPY.bootstrap.misconfigured)).toBeInTheDocument();
     });
   });
 
@@ -1130,7 +1135,7 @@ describe("CoursePlayer — fatal-error recovery ladder (CP13)", () => {
     // After exhausting the bound it must stop looping and surface a terminal
     // failure rather than retrying forever.
     await waitFor(() => {
-      expect(screen.getByText(/video unavailable/i)).toBeInTheDocument();
+      expect(screen.getByText(WATCH_COPY.bootstrap.misconfigured)).toBeInTheDocument();
     });
   });
 
@@ -1149,7 +1154,7 @@ describe("CoursePlayer — fatal-error recovery ladder (CP13)", () => {
     expect(mockHlsSwapAudioCodec).toHaveBeenCalled();
     expect(mockHlsDestroy).toHaveBeenCalled();
     await waitFor(() => {
-      expect(screen.getByText(/video unavailable/i)).toBeInTheDocument();
+      expect(screen.getByText(WATCH_COPY.bootstrap.misconfigured)).toBeInTheDocument();
     });
   });
 });
@@ -1180,10 +1185,14 @@ describe("CoursePlayer — quality switch strategy (CP14)", () => {
 
   async function openQualityPanel() {
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("menuitem", { name: /Quality/i }));
+      fireEvent.click(
+        screen.getByRole("menuitem", {
+          name: new RegExp(WATCH_COPY.controlBar.settings.quality),
+        }),
+      );
     });
   }
 
@@ -1192,7 +1201,7 @@ describe("CoursePlayer — quality switch strategy (CP14)", () => {
     await openQualityPanel();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("menuitemradio", { name: "Set quality to 720p" }));
+      fireEvent.click(screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.settings.setToPrefix} 720p` }));
     });
 
     // 720p is index 0 in the ascending ladder.
@@ -1205,7 +1214,7 @@ describe("CoursePlayer — quality switch strategy (CP14)", () => {
     await openQualityPanel();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("menuitemradio", { name: "Set quality to Auto" }));
+      fireEvent.click(screen.getByRole("menuitemradio", { name: WATCH_COPY.controlBar.settings.setToAuto }));
     });
 
     expect(mockSetCurrentLevel).toHaveBeenCalledWith(-1);
@@ -1302,7 +1311,7 @@ describe("CoursePlayer — Settings viewport gate: popover vs sheet (CP17)", () 
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     });
 
     // Wide touch must use the anchored popover, not the bottom sheet.
@@ -1322,7 +1331,7 @@ describe("CoursePlayer — Settings viewport gate: popover vs sheet (CP17)", () 
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     });
 
     // Narrow touch must use the BottomSheet (role="dialog").
@@ -1354,7 +1363,7 @@ describe("CoursePlayer — open Settings popover pins control bar visible (CP18)
 
     // Open Settings (popover on wide touch after fix).
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     });
 
     // Mouse leaves the frame while the panel is open.
@@ -1421,7 +1430,7 @@ describe("CoursePlayer — auto-hide timer bugs (C1/C2)", () => {
 
     vi.useFakeTimers();
     try {
-      const slider = screen.getByRole("slider", { name: "Seek" });
+      const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
 
       // pointerdown bubbles to the container (arms the 2.5s hide timer via
       // handleContainerPointerDown) AND flips `scrubbing` true via ControlBar's
@@ -1459,7 +1468,7 @@ describe("CoursePlayer — auto-hide timer bugs (C1/C2)", () => {
       fireEvent.pointerMove(container, { pointerType: "mouse" });
 
       // Open Settings — menuOpen now masks barVisible regardless of the timer.
-      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
 
       // Let the underlying hide timer fire while the menu is open (masked —
       // the bar must still read visible here, menuOpen forces it).
@@ -1472,7 +1481,7 @@ describe("CoursePlayer — auto-hide timer bugs (C1/C2)", () => {
       );
 
       // Close the menu (toggle the gear again) — no further time advance.
-      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
 
       // Bug: controlsHiddenByTimer was already true and nothing re-arms it, so
       // the bar vanishes instantly instead of getting a fresh 2.5s grace window.
@@ -1541,7 +1550,7 @@ describe("CoursePlayer — touch reveal tap is swallowed (CP19)", () => {
     // this click (it was part of the reveal gesture). Today (no fix) the click
     // goes through and the menu opens, so this assertion is the RED signal.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     });
 
     // The Settings surface must NOT have opened — the reveal click was swallowed.
@@ -1560,7 +1569,7 @@ describe("CoursePlayer — touch reveal tap is swallowed (CP19)", () => {
 
     // Bar is visible (no pointerLeave). A normal tap on Settings must work.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     });
 
     // Wide touch → popover (role="menu"). Swallow must NOT apply here.
@@ -1640,7 +1649,7 @@ describe("CoursePlayer — touch reveal tap on the center button is swallowed (C
     const centerLayer = screen.getByTestId("center-controls");
     await act(async () => {
       fireEvent.click(
-        within(centerLayer).getByRole("button", { name: "Pause" }),
+        within(centerLayer).getByRole("button", { name: WATCH_COPY.controlBar.pause }),
       );
     });
 
@@ -1680,7 +1689,7 @@ describe("CoursePlayer — touch reveal tap on the center button is swallowed (C
     const centerLayer = screen.getByTestId("center-controls");
     await act(async () => {
       fireEvent.click(
-        within(centerLayer).getByRole("button", { name: "Pause" }),
+        within(centerLayer).getByRole("button", { name: WATCH_COPY.controlBar.pause }),
       );
     });
 
@@ -1718,7 +1727,7 @@ describe("CoursePlayer — narrow-viewport breakpoint is 640px (CP20)", () => {
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     });
 
     // Narrow touch (640px breakpoint active) → bottom sheet (role="dialog").
@@ -1889,7 +1898,7 @@ describe("CoursePlayer — desktop seek-flash accumulation (CP22)", () => {
 
   it("repeated Forward-button clicks make the flash total CLIMB (10 → 20 → 30)", async () => {
     await renderOpenGate();
-    const forward = screen.getByRole("button", { name: "Forward 10 seconds" });
+    const forward = screen.getByRole("button", { name: `${WATCH_COPY.controlBar.forwardPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}` });
 
     await act(async () => {
       fireEvent.click(forward);
@@ -1932,7 +1941,7 @@ describe("CoursePlayer — desktop seek-flash accumulation (CP22)", () => {
 
   it("buttons and keyboard share ONE running total (button then key keeps climbing)", async () => {
     const container = await renderOpenGate();
-    const forward = screen.getByRole("button", { name: "Forward 10 seconds" });
+    const forward = screen.getByRole("button", { name: `${WATCH_COPY.controlBar.forwardPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}` });
 
     await act(async () => {
       fireEvent.click(forward); // 10 (button)
@@ -1947,7 +1956,7 @@ describe("CoursePlayer — desktop seek-flash accumulation (CP22)", () => {
 
   it("an opposite-direction press resets the total to a single step in the new direction", async () => {
     const container = await renderOpenGate();
-    const forward = screen.getByRole("button", { name: "Forward 10 seconds" });
+    const forward = screen.getByRole("button", { name: `${WATCH_COPY.controlBar.forwardPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}` });
 
     await act(async () => {
       fireEvent.click(forward); // 10 forward
@@ -1972,7 +1981,7 @@ describe("CoursePlayer — desktop seek-flash accumulation (CP22)", () => {
 
   it("the total resets to a single step once the flash fades (>500ms)", async () => {
     const container = await renderOpenGate();
-    const forward = screen.getByRole("button", { name: "Forward 10 seconds" });
+    const forward = screen.getByRole("button", { name: `${WATCH_COPY.controlBar.forwardPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}` });
 
     await act(async () => {
       fireEvent.click(forward); // 10
@@ -2127,12 +2136,12 @@ describe("CoursePlayer — chapter system (CP24)", () => {
 
   it("no chapters prop → chapter widget not rendered", async () => {
     await renderAndWaitForBootstrap();
-    expect(screen.queryByRole("button", { name: "Chapters" })).toBeNull();
+    expect(screen.queryByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel })).toBeNull();
   });
 
   it("chapters with 2+ entries → chapter widget rendered", async () => {
     await renderWithChapters();
-    expect(screen.getByRole("button", { name: "Chapters" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel })).toBeInTheDocument();
   });
 
   it("currentChapterIndex updates as timeupdate crosses a chapter boundary", async () => {
@@ -2146,7 +2155,7 @@ describe("CoursePlayer — chapter system (CP24)", () => {
 
     // The Chapters button text reflects the active chapter title.
     expect(
-      screen.getByRole("button", { name: "Chapters" }).textContent,
+      screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }).textContent,
     ).toContain("Main Content");
   });
 
@@ -2292,10 +2301,10 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
     });
 
     expect(
-      screen.getByText(/taken over on another device/i),
+      screen.getByText(WATCH_COPY.terminal.takenOver),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Back to course" }),
+      screen.getByRole("button", { name: WATCH_COPY.terminal.backToCourse }),
     ).toBeInTheDocument();
   });
 
@@ -2310,7 +2319,7 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
       _latestStatusCallback?.("capped");
     });
 
-    expect(screen.getByText(/watch time/i)).toBeInTheDocument();
+    expect(screen.getByText(WATCH_COPY.terminal.capped)).toBeInTheDocument();
     // F12: the video must not keep playing (audio) behind ANY terminal overlay,
     // not just takenover.
     expect(pauseSpy).toHaveBeenCalled();
@@ -2322,7 +2331,7 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
     expect(overlay.classList.contains("bg-background/80")).toBe(false);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.terminal.backToCourse }));
     });
 
     expect(mockRouterPush).toHaveBeenCalledWith("/courses");
@@ -2335,9 +2344,9 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
       _latestStatusCallback?.("ended");
     });
 
-    expect(screen.getByText(/access has ended/i)).toBeInTheDocument();
+    expect(screen.getByText(WATCH_COPY.terminal.ended)).toBeInTheDocument();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.terminal.backToCourse }));
     });
     expect(mockRouterPush).toHaveBeenCalledWith("/courses");
   });
@@ -2349,8 +2358,8 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
       _latestStatusCallback?.("loggedout");
     });
 
-    expect(screen.getByText(/logged out/i)).toBeInTheDocument();
-    const button = screen.getByRole("button", { name: "Sign in again" });
+    expect(screen.getByText(WATCH_COPY.terminal.loggedOut)).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: WATCH_COPY.terminal.signInAgain });
     expect(button).toBeInTheDocument();
 
     await act(async () => {
@@ -2367,7 +2376,7 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.terminal.backToCourse }));
     });
 
     expect(mockRouterPush).toHaveBeenCalledWith("/courses");
@@ -2384,7 +2393,7 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.terminal.backToCourse }));
     });
 
     expect(mockRouterPush).toHaveBeenCalledWith("/courses/some-slug");
@@ -2417,7 +2426,7 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
       _latestStatusCallback?.("takenover");
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.terminal.backToCourse }));
     });
 
     // No additional fetch calls (no logout endpoint hit) — session stays valid.
@@ -2432,7 +2441,7 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
 
     // Enter pseudo-fullscreen via the control bar's fullscreen toggle.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.enterFullscreen }));
     });
     expect(document.body.style.overflow).toBe("hidden");
 
@@ -2441,7 +2450,7 @@ describe("CoursePlayer — takenover terminal dialog (A4)", () => {
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to course" }));
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.terminal.backToCourse }));
     });
 
     // exit() restores body overflow — an observable proof exitFullscreen ran
@@ -2482,9 +2491,9 @@ describe("CoursePlayer — end-of-video card (CP-END)", () => {
 
     const card = screen.getByTestId("lesson-complete-card");
     expect(card).toBeInTheDocument();
-    expect(card.textContent).toMatch(/lesson complete/i);
+    expect(card.textContent).toMatch(WATCH_COPY.endCard.lessonComplete);
     expect(
-      screen.getByRole("button", { name: /continue to next lesson/i }),
+      screen.getByRole("button", { name: WATCH_COPY.endCard.continueNext }),
     ).toBeInTheDocument();
   });
 
@@ -2503,7 +2512,7 @@ describe("CoursePlayer — end-of-video card (CP-END)", () => {
 
     await act(async () => {
       fireEvent.click(
-        screen.getByRole("button", { name: /continue to next lesson/i }),
+        screen.getByRole("button", { name: WATCH_COPY.endCard.continueNext }),
       );
     });
 
@@ -2521,9 +2530,9 @@ describe("CoursePlayer — end-of-video card (CP-END)", () => {
     });
 
     const card = screen.getByTestId("lesson-complete-card");
-    expect(card.textContent).toMatch(/course complete/i);
+    expect(card.textContent).toMatch(WATCH_COPY.endCard.courseComplete);
     expect(
-      screen.queryByRole("button", { name: /continue to next lesson/i }),
+      screen.queryByRole("button", { name: WATCH_COPY.endCard.continueNext }),
     ).toBeNull();
   });
 
@@ -2617,76 +2626,8 @@ describe("CoursePlayer — end-of-video card (CP-END)", () => {
       fireEvent.ended(video);
     });
 
-    expect(screen.queryByText(/your access has ended/i)).toBeNull();
+    expect(screen.queryByText(WATCH_COPY.terminal.ended)).toBeNull();
     expect(screen.getByTestId("lesson-complete-card")).toBeInTheDocument();
-  });
-});
-
-// ===========================================================================
-// CP-title — Lesson-title overlay (YouTube-style, top-of-frame, auto-hides
-// with the chrome).
-//
-// Contract:
-//   - New optional prop `title?: string`.
-//   - Non-empty title → an overlay `data-testid="lesson-title-overlay"`
-//     renders containing the title text.
-//   - The overlay's `data-visible` attribute mirrors the SAME `barVisible`
-//     signal that `data-testid="control-bar-wrap"` already exposes (see CP9).
-//   - Omitted/empty title → no overlay element at all.
-// ===========================================================================
-
-describe("CoursePlayer — lesson-title overlay (CP-title)", () => {
-  it("renders the lesson title when a title prop is given", async () => {
-    await renderAndWaitForBootstrap({
-      ...VALID_PROPS,
-      title: "Intro to Derivatives",
-    });
-
-    const overlay = screen.getByTestId("lesson-title-overlay");
-    expect(overlay).toBeInTheDocument();
-    expect(overlay.textContent).toContain("Intro to Derivatives");
-  });
-
-  it("does not render the overlay when no title is given", async () => {
-    await renderAndWaitForBootstrap(VALID_PROPS);
-
-    expect(screen.queryByTestId("lesson-title-overlay")).toBeNull();
-  });
-
-  it("the title overlay hides with the chrome", async () => {
-    await renderAndWaitForBootstrap({
-      ...VALID_PROPS,
-      title: "Intro to Derivatives",
-    });
-
-    await act(async () => {
-      _latestStatusCallback?.("ok");
-    });
-
-    // Gate open, paused — the chrome (and therefore the title overlay) is
-    // visible, mirroring control-bar-wrap's own data-visible="true".
-    expect(screen.getByTestId("lesson-title-overlay")).toHaveAttribute(
-      "data-visible",
-      "true",
-    );
-
-    const video = document.querySelector("video")!;
-    const container = video.parentElement as HTMLElement;
-
-    await act(async () => {
-      fireEvent.pointerLeave(container, { pointerType: "mouse" });
-    });
-
-    // The bar hides via the same barVisible signal — the title overlay must
-    // hide with it.
-    expect(screen.getByTestId("control-bar-wrap")).toHaveAttribute(
-      "data-visible",
-      "false",
-    );
-    expect(screen.getByTestId("lesson-title-overlay")).toHaveAttribute(
-      "data-visible",
-      "false",
-    );
   });
 });
 
@@ -2792,7 +2733,7 @@ describe("CoursePlayer — safe-area insets (M4)", () => {
   // excluding whatever lives inside control-bar-wrap.
   function getPseudoFullscreenExitButton(): HTMLElement {
     const wrap = screen.getByTestId("control-bar-wrap");
-    const candidates = screen.getAllByRole("button", { name: "Exit fullscreen" });
+    const candidates = screen.getAllByRole("button", { name: WATCH_COPY.controlBar.exitFullscreen });
     const standalone = candidates.find((el) => !wrap.contains(el));
     if (!standalone) throw new Error("pseudo-fullscreen exit button not found");
     return standalone;
@@ -2801,7 +2742,7 @@ describe("CoursePlayer — safe-area insets (M4)", () => {
   it("the pseudo-fullscreen exit button applies env(safe-area-inset-top/right) via inline style", async () => {
     render(<CoursePlayer {...VALID_PROPS} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.enterFullscreen }));
 
     const exitBtn = getPseudoFullscreenExitButton();
     const style = exitBtn.getAttribute("style") ?? "";
@@ -2812,7 +2753,7 @@ describe("CoursePlayer — safe-area insets (M4)", () => {
   it("control-bar-wrap gets bottom safe-area padding while in pseudo-fullscreen", async () => {
     render(<CoursePlayer {...VALID_PROPS} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.enterFullscreen }));
     // Confirm pseudo-fullscreen actually engaged (exit button present) before
     // asserting on the wrap, so a failure here can't be confused with M4.
     getPseudoFullscreenExitButton();
@@ -2869,7 +2810,7 @@ describe("CoursePlayer — frame/core split (T1)", () => {
   it("the FRAME element identity survives a lessonId change while the CORE underneath it remounts", async () => {
     const { rerender } = render(<CoursePlayer {...VALID_PROPS} />);
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Enter fullscreen" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.enterFullscreen })).toBeInTheDocument();
     });
 
     const video = document.querySelector("video");
@@ -2881,7 +2822,7 @@ describe("CoursePlayer — frame/core split (T1)", () => {
     rerender(<CoursePlayer {...VALID_PROPS} lessonId="lesson-2" />);
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Enter fullscreen" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.enterFullscreen })).toBeInTheDocument();
     });
 
     const newVideo = document.querySelector("video");
@@ -2979,7 +2920,7 @@ describe("CoursePlayer — in-place lesson switching regressions (T7)", () => {
       const { rerender } = render(<CoursePlayer {...VALID_PROPS} />);
       await waitFor(() => {
         expect(
-          screen.getByRole("button", { name: "Enter fullscreen" }),
+          screen.getByRole("button", { name: WATCH_COPY.controlBar.enterFullscreen }),
         ).toBeInTheDocument();
       });
 
@@ -2991,14 +2932,14 @@ describe("CoursePlayer — in-place lesson switching regressions (T7)", () => {
       // Enter native fullscreen on the FRAME (mirrors the browser: request →
       // fullscreenElement is set → fullscreenchange fires).
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+        fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.enterFullscreen }));
         currentFsEl = frame;
         document.dispatchEvent(new Event("fullscreenchange"));
       });
 
       await waitFor(() => {
         expect(
-          screen.getByRole("button", { name: "Exit fullscreen" }),
+          screen.getByRole("button", { name: WATCH_COPY.controlBar.exitFullscreen }),
         ).toBeInTheDocument();
       });
       expect(document.fullscreenElement).toBe(frame);
@@ -3011,7 +2952,7 @@ describe("CoursePlayer — in-place lesson switching regressions (T7)", () => {
       rerender(<CoursePlayer {...VALID_PROPS} lessonId="lesson-2" />);
       await waitFor(() => {
         expect(
-          screen.getByRole("button", { name: /fullscreen/i }),
+          screen.getByRole("button", { name: new RegExp("เต็มจอ") }),
         ).toBeInTheDocument();
       });
 
@@ -3030,7 +2971,7 @@ describe("CoursePlayer — in-place lesson switching regressions (T7)", () => {
       expect(document.fullscreenElement).toBe(frame);
       expect(exitFullscreenMock).not.toHaveBeenCalled();
       expect(
-        screen.getByRole("button", { name: "Exit fullscreen" }),
+        screen.getByRole("button", { name: WATCH_COPY.controlBar.exitFullscreen }),
       ).toBeInTheDocument();
 
       // (c) useFullscreen's fullscreenchange listener effect did not tear
@@ -3062,7 +3003,7 @@ describe("CoursePlayer — in-place lesson switching regressions (T7)", () => {
       const { rerender } = render(<CoursePlayer {...VALID_PROPS} />);
       await waitFor(() => {
         expect(
-          screen.getByRole("button", { name: "Enter fullscreen" }),
+          screen.getByRole("button", { name: WATCH_COPY.controlBar.enterFullscreen }),
         ).toBeInTheDocument();
       });
 
@@ -3073,7 +3014,7 @@ describe("CoursePlayer — in-place lesson switching regressions (T7)", () => {
 
       // Enter pseudo-fullscreen.
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+        fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.enterFullscreen }));
       });
       expect(document.body.style.overflow).toBe("hidden");
 
@@ -3084,7 +3025,7 @@ describe("CoursePlayer — in-place lesson switching regressions (T7)", () => {
       rerender(<CoursePlayer {...VALID_PROPS} lessonId="lesson-2" />);
       await waitFor(() => {
         expect(
-          screen.getAllByRole("button", { name: /fullscreen/i }).length,
+          screen.getAllByRole("button", { name: new RegExp("เต็มจอ") }).length,
         ).toBeGreaterThan(0);
       });
 
@@ -3109,7 +3050,7 @@ describe("CoursePlayer — in-place lesson switching regressions (T7)", () => {
       expect(document.body.style.overflow).not.toBe("hidden");
       await waitFor(() => {
         expect(
-          screen.getByRole("button", { name: "Enter fullscreen" }),
+          screen.getByRole("button", { name: WATCH_COPY.controlBar.enterFullscreen }),
         ).toBeInTheDocument();
       });
     });
@@ -3224,7 +3165,7 @@ describe("CoursePlayer — in-place lesson switching regressions (T7)", () => {
 
       // Enter pseudo-fullscreen (jsdom default — no native Fullscreen API).
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+        fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.enterFullscreen }));
       });
 
       expect(frame.className).toContain("fixed inset-0");

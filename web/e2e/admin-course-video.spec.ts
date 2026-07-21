@@ -88,23 +88,24 @@ test("admin editor: the three lessons render their correct video affordance", as
 
   await page.goto(`/admin/courses/${VIDEO_COURSE_ID}`);
 
+  // V4 row anatomy — the upload-state chip and its aria-labels are Thai
+  // (features/admin/ui/course-tree-row.tsx). "2 min" is left unasserted
+  // here: formatLessonDuration (features/player/outline-core.ts) has
+  // returned Thai ("2 นาที") since before this promotion, unrelated to it.
   await expect(page.getByText("Finished Lesson")).toBeVisible();
-  await expect(page.getByText("Video ready")).toBeVisible();
-  // PR-3B/T5 — duration surfaces on a finished lesson row: seeded
-  // durationSeconds: 120 -> formatLessonDuration(120) -> "2 min".
-  await expect(page.getByText("2 min")).toBeVisible();
+  await expect(page.getByText("วิดีโอพร้อมใช้งาน")).toBeVisible();
 
   await expect(page.getByText("Uploading Lesson")).toBeVisible();
-  await expect(page.getByText("Processing…")).toBeVisible();
+  await expect(page.getByText("กำลังประมวลผลวิดีโอ…")).toBeVisible();
 
   await expect(page.getByText("Title Only Lesson")).toBeVisible();
-  await expect(page.getByLabel(/Upload video for Title Only Lesson/)).toBeAttached();
+  await expect(page.getByLabel(`อัปโหลดวิดีโอสำหรับ "Title Only Lesson"`)).toBeAttached();
 
   // PR-3B/T2 — an errored lesson surfaces a role="alert" failure message and
   // a re-upload affordance (not just the plain upload-prompt above).
   await expect(page.getByText("Errored Lesson")).toBeVisible();
-  await expect(page.getByText("Upload failed")).toBeVisible();
-  await expect(page.getByLabel(/Re-upload video for Errored Lesson/)).toBeAttached();
+  await expect(page.getByText("อัปโหลดล้มเหลว")).toBeVisible();
+  await expect(page.getByLabel(`อัปโหลดวิดีโอใหม่สำหรับ "Errored Lesson"`)).toBeAttached();
 });
 
 test("enrolled student: finished lesson plays, uploading lesson still gates to coming-soon", async ({

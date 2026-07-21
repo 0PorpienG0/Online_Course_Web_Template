@@ -10,6 +10,12 @@
 // (buildInviteText, copy-able), Regenerate password (resetStudentPasswordAction
 // swaps the displayed password in place), and inline enroll
 // (enrollStudentsAction against the passed-in `courses` list).
+//
+// Redesign: assertions now go through ADMIN_COPY (the frozen Thai glossary)
+// instead of hardcoded English strings, so the test and the component can't
+// silently drift apart. buildInviteText itself is unchanged/out of scope for
+// this redesign (no Thai template was supplied for it), so the invite-text
+// assertions still match its English output.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
@@ -27,11 +33,17 @@ vi.mock("@/features/admin/enroll", () => ({
 import { registerStudentAction } from "@/features/admin/register";
 import { resetStudentPasswordAction } from "@/features/admin/reset-password";
 import { enrollStudentsAction } from "@/features/admin/enroll";
+import { ADMIN_COPY } from "@/features/admin/dashboard/admin-copy";
+import { authzReasonCopy } from "./authz-reason-copy";
 import { RegisterForm } from "./register-form";
 
 const mockRegister = vi.mocked(registerStudentAction);
 const mockReset = vi.mocked(resetStudentPasswordAction);
 const mockEnroll = vi.mocked(enrollStudentsAction);
+
+const COPY = ADMIN_COPY.pages.register;
+const COMMON = ADMIN_COPY.common;
+const COURSE_LABEL = ADMIN_COPY.pages.enroll.courseLabel;
 
 const COURSES = [
   { id: "c1", title: "Web Bootcamp" },
@@ -49,10 +61,10 @@ afterEach(() => {
 });
 
 function fillForm(name: string, email: string) {
-  fireEvent.change(screen.getByLabelText(/name/i), {
+  fireEvent.change(screen.getByLabelText(COPY.nameLabel), {
     target: { value: name },
   });
-  fireEvent.change(screen.getByLabelText(/email/i), {
+  fireEvent.change(screen.getByLabelText(COPY.emailLabel), {
     target: { value: email },
   });
 }
@@ -64,15 +76,15 @@ async function registerAlice() {
     tempPassword: "Temp-Pass-1234",
   });
   fillForm("Alice", "alice@example.com");
-  fireEvent.click(screen.getByRole("button", { name: /register/i }));
+  fireEvent.click(screen.getByRole("button", { name: COPY.submitLabel }));
   await waitFor(() => expect(screen.getByRole("status")).toBeInTheDocument());
 }
 
 describe("RegisterForm", () => {
   it("renders the name and email fields", () => {
     render(<RegisterForm courses={[]} />);
-    expect(screen.getByLabelText(/name/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(COPY.nameLabel)).toBeInTheDocument();
+    expect(screen.getByLabelText(COPY.emailLabel)).toBeInTheDocument();
   });
 
   it("submits with the entered name and email", async () => {
@@ -84,7 +96,7 @@ describe("RegisterForm", () => {
     render(<RegisterForm courses={[]} />);
 
     fillForm("Alice", "alice@example.com");
-    fireEvent.click(screen.getByRole("button", { name: /register/i }));
+    fireEvent.click(screen.getByRole("button", { name: COPY.submitLabel }));
 
     await waitFor(() => expect(mockRegister).toHaveBeenCalled());
     expect(mockRegister).toHaveBeenCalledWith({
@@ -100,7 +112,7 @@ describe("RegisterForm", () => {
     await registerAlice();
     expect(screen.getByText("Temp-Pass-1234")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /copy password/i }));
+    fireEvent.click(screen.getByRole("button", { name: COMMON.copyPasswordAria }));
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("Temp-Pass-1234");
   });
 
@@ -109,23 +121,23 @@ describe("RegisterForm", () => {
     render(<RegisterForm courses={[]} />);
 
     fillForm("Alice", "alice@example.com");
-    fireEvent.click(screen.getByRole("button", { name: /register/i }));
+    fireEvent.click(screen.getByRole("button", { name: COPY.submitLabel }));
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
-    expect(screen.getByRole("alert")).toHaveTextContent(/already registered/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(COPY.reasons.email_in_use);
   });
 
   it("disables the submit button when name or email is empty", () => {
     render(<RegisterForm courses={[]} />);
-    const submit = screen.getByRole("button", { name: /register/i });
+    const submit = screen.getByRole("button", { name: COPY.submitLabel });
     expect(submit).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText(/name/i), {
+    fireEvent.change(screen.getByLabelText(COPY.nameLabel), {
       target: { value: "Alice" },
     });
     expect(submit).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText(/email/i), {
+    fireEvent.change(screen.getByLabelText(COPY.emailLabel), {
       target: { value: "alice@example.com" },
     });
     expect(submit).not.toBeDisabled();
@@ -148,7 +160,7 @@ describe("RegisterForm", () => {
 
     await registerAlice();
 
-    fireEvent.click(screen.getByRole("button", { name: /copy invite/i }));
+    fireEvent.click(screen.getByRole("button", { name: COMMON.copyInviteLabel }));
     await waitFor(() =>
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
         expect.stringContaining("Temp-Pass-1234"),
@@ -164,7 +176,7 @@ describe("RegisterForm", () => {
     await registerAlice();
     expect(screen.getByText("Temp-Pass-1234")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /regenerate password/i }));
+    fireEvent.click(screen.getByRole("button", { name: COMMON.resetPasswordLabel }));
 
     await waitFor(() => expect(mockReset).toHaveBeenCalledWith({ targetUserId: "u1" }));
     await waitFor(() => expect(screen.getByText("New-Pass-9999")).toBeInTheDocument());
@@ -176,10 +188,10 @@ describe("RegisterForm", () => {
     render(<RegisterForm courses={[]} />);
 
     await registerAlice();
-    fireEvent.click(screen.getByRole("button", { name: /regenerate password/i }));
+    fireEvent.click(screen.getByRole("button", { name: COMMON.resetPasswordLabel }));
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
-    expect(screen.getByRole("alert")).toHaveTextContent(/admin only/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(authzReasonCopy.admin_only);
   });
 
   it("enrolls the new student into a selected course", async () => {
@@ -193,10 +205,10 @@ describe("RegisterForm", () => {
 
     await registerAlice();
 
-    fireEvent.change(screen.getByLabelText(/course/i), {
+    fireEvent.change(screen.getByLabelText(COURSE_LABEL), {
       target: { value: "c2" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /^enroll$/i }));
+    fireEvent.click(screen.getByRole("button", { name: COMMON.enrollButton }));
 
     await waitFor(() =>
       expect(mockEnroll).toHaveBeenCalledWith({
@@ -204,16 +216,16 @@ describe("RegisterForm", () => {
         studentUserIds: ["u1"],
       }),
     );
-    await waitFor(() => expect(screen.getByText(/^enrolled\.$/i)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText(COMMON.enrolledMessage)).toBeInTheDocument(),
+    );
   });
 
   it("shows a hint instead of a course picker when no courses are available", async () => {
     render(<RegisterForm courses={[]} />);
     await registerAlice();
 
-    expect(
-      screen.getByText(/no courses available to enroll into/i),
-    ).toBeInTheDocument();
-    expect(screen.queryByLabelText(/course/i)).not.toBeInTheDocument();
+    expect(screen.getByText(COMMON.noCoursesToEnroll)).toBeInTheDocument();
+    expect(screen.queryByLabelText(COURSE_LABEL)).not.toBeInTheDocument();
   });
 });

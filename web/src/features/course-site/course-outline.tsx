@@ -10,11 +10,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, ChevronDown } from "lucide-react";
+import { Check } from "lucide-react";
 
 import type { CourseOutline as CourseOutlineData, OutlineLesson } from "@/features/player/outline-core";
-import { formatLessonDuration, formatTotalDuration, sumKnownDurations } from "@/features/player/outline-core";
+import {
+  deriveWatchedFraction,
+  formatLessonDuration,
+  formatTotalDuration,
+  sumKnownDurations,
+} from "@/features/player/outline-core";
+import { LessonRing } from "@/shared/ui/lesson-ring";
+import { SectionCollapse } from "@/shared/ui/section-collapse";
 import { cn } from "@/shared/utils/cn";
+import { WATCH_COPY } from "@/features/player/watch-copy";
 
 export interface CourseOutlineProps {
   outline: CourseOutlineData;
@@ -41,10 +49,12 @@ function findChapterIdForLesson(
   return chapter?.id ?? null;
 }
 
-function actionLabel(lesson: OutlineLesson): "Rewatch" | "Resume" | "Start" {
-  if (lesson.progress.completed) return "Rewatch";
-  if (lesson.progress.positionSeconds > 0 && !lesson.progress.completed) return "Resume";
-  return "Start";
+function actionLabel(lesson: OutlineLesson): string {
+  if (lesson.progress.completed) return WATCH_COPY.outline.actionLabels.rewatch;
+  if (lesson.progress.positionSeconds > 0 && !lesson.progress.completed) {
+    return WATCH_COPY.outline.actionLabels.resume;
+  }
+  return WATCH_COPY.outline.actionLabels.start;
 }
 
 function LessonRow({
@@ -64,13 +74,24 @@ function LessonRow({
   const label = actionLabel(lesson);
   const completed = lesson.progress.completed;
   const inProgress = !completed && lesson.progress.positionSeconds > 0;
+  // Decision 4 (Phase 5 redesign round 2) — per-lesson watched-progress ring.
+  // `deriveWatchedFraction` returns null for a completed lesson (the
+  // checkmark badge above already carries that) or a never-started one
+  // (nothing to draw); only a genuinely in-progress lesson with a known
+  // duration gets a ring, same "null means render nothing" rule
+  // `course-home-outline.tsx` already uses for its own copy of this ring.
+  const watchedFraction = deriveWatchedFraction(lesson);
+  const ringValue = watchedFraction === null ? null : Math.round(watchedFraction * 100);
   // T6 — a title-only lesson (no bunnyVideoId yet) has nothing to play, so
   // suppress the Start/Resume/Rewatch CTA in favor of a muted "not ready" hint.
   const notReady = !lesson.hasVideo;
 
   const href = `/watch/${lesson.id}`;
+  // Sidebar redesign (Phase 5) — LOCKED to the "v2" treatment: denser rows
+  // (p-3), since the "Now Playing" header (OutlineProgressHeader) carries the
+  // emphasis now, so the list itself can recede.
   const className = cn(
-    "flex items-center justify-between gap-4 border-l-2 border-transparent p-4 transition-colors hover:bg-muted",
+    "flex items-center justify-between gap-4 border-l-2 border-transparent p-3 transition-colors hover:bg-muted",
     isCurrent && "border-primary bg-primary/10",
   );
   const ariaCurrent = isCurrent ? ("page" as const) : undefined;
@@ -100,21 +121,26 @@ function LessonRow({
         </span>
         {lesson.isPreview && (
           <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
-            Preview
+            {WATCH_COPY.outline.badges.preview}
           </span>
         )}
         {notReady && (
           <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
-            Coming soon
+            {WATCH_COPY.outline.badges.comingSoon}
           </span>
         )}
       </div>
       <div className="flex shrink-0 items-center gap-3">
+        {ringValue !== null && <LessonRing value={ringValue} />}
         {duration && <span className="text-xs text-muted-foreground">{duration}</span>}
         {notReady ? (
-          <span className="text-xs text-muted-foreground">Not recorded yet</span>
+          <span className="text-xs text-muted-foreground">
+            {WATCH_COPY.outline.notRecordedYet}
+          </span>
         ) : isCurrent ? (
-          <span className="flex items-center gap-1 text-xs font-medium text-primary">Now playing</span>
+          <span className="flex items-center gap-1 text-xs font-medium text-primary">
+            {WATCH_COPY.rail.nowPlaying}
+          </span>
         ) : (
           <span className="flex items-center gap-1 text-xs font-medium text-primary">
             {completed && <Check className="size-3.5" />}
@@ -160,26 +186,44 @@ export function CourseOutline({
   currentLessonId = null,
   onSelectLesson,
 }: CourseOutlineProps): React.JSX.Element {
-  const initialOpenChapterId =
-    (mode === "watch" && findChapterIdForLesson(outline, currentLessonId)) ||
-    outline.chapters[0]?.id ||
-    null;
+  const currentChapterId = mode === "watch" ? findChapterIdForLesson(outline, currentLessonId) : null;
 
-  const [openChapterId, setOpenChapterId] = useState<string | null>(initialOpenChapterId);
-
-  // T6 — follow-current: re-seed the open chapter when `currentLessonId`
-  // changes to a lesson living in a different chapter. This is the React
-  // "adjust state during render in response to a prop change" pattern (see
-  // https://react.dev/reference/react/useState#storing-information-from-previous-renders) —
-  // deliberately not an effect, so the new chapter is open on the very same
-  // render that shows the new current lesson (no flash of the old chapter).
-  const [prevCurrentLessonId, setPrevCurrentLessonId] = useState<string | null>(currentLessonId);
-  if (mode === "watch" && currentLessonId !== prevCurrentLessonId) {
-    setPrevCurrentLessonId(currentLessonId);
-    const chapterId = findChapterIdForLesson(outline, currentLessonId);
-    if (chapterId) {
-      setOpenChapterId(chapterId);
+  // Decision 8 (Phase 5 redesign round 2) — every chapter is now its own
+  // independent `SectionCollapse` (uncontrolled: it owns its own open/closed
+  // boolean internally). Opening/closing one must never touch another, so
+  // this component holds NO shared "which chapter is open" state anymore.
+  //
+  // The one thing that still needs external help is "follow current lesson"
+  // in watch mode: `WatchShell` never remounts `CourseOutline` when the
+  // learner switches lessons (that's the whole point of its in-place-switch
+  // design — see watch-shell.tsx), so a chapter that starts closed and later
+  // becomes the CURRENT one would otherwise never auto-open (an uncontrolled
+  // child only reads its `defaultOpen` once, at mount). `SectionCollapse`
+  // exposes no controlled-open prop or imperative handle, so the only way to
+  // force it open from here is to remount that ONE instance via `key`.
+  //
+  // `chapterOpenGen` is a per-chapter-id "generation" counter, bumped ONLY
+  // for the chapter the current lesson just moved INTO (never for the one it
+  // left, and never on every render). A chapter's key therefore only changes
+  // — and only remounts — at the exact moment it becomes the current
+  // chapter; every other chapter's key (and internal open/closed state,
+  // including whatever the learner manually toggled) is left completely
+  // alone. This is what keeps decision 8's "no forced-closing of others"
+  // promise true even across a chapter-to-chapter lesson switch.
+  const [chapterOpenGen, setChapterOpenGen] = useState<Record<string, number>>({});
+  // Tracks the previous `currentChapterId` in STATE, not a ref, so the
+  // comparison below stays the React-endorsed "adjusting state during
+  // render" pattern (react-hooks/refs forbids reading/writing ref.current
+  // during render, even for this shape). Update timing and render-order
+  // guarantees are unchanged: this still resolves synchronously, in the same
+  // render/commit, exactly like the ref it replaces.
+  const [prevCurrentChapterId, setPrevCurrentChapterId] = useState<string | null>(currentChapterId);
+  if (currentChapterId !== prevCurrentChapterId) {
+    if (mode === "watch" && currentChapterId) {
+      const chapterId = currentChapterId;
+      setChapterOpenGen((prev) => ({ ...prev, [chapterId]: (prev[chapterId] ?? 0) + 1 }));
     }
+    setPrevCurrentChapterId(currentChapterId);
   }
 
   // T6 — follow-current: scroll the current lesson row into view whenever it
@@ -194,52 +238,54 @@ export function CourseOutline({
 
   return (
     <div className="divide-y divide-border rounded-xl border border-border">
-      {outline.chapters.map((chapter) => {
-        const isOpen = chapter.id === openChapterId;
+      {outline.chapters.map((chapter, chapterIndex) => {
         const completedCount = chapter.lessons.filter((l) => l.progress.completed).length;
         const totalCount = chapter.lessons.length;
         const allDone = totalCount > 0 && completedCount === totalCount;
         const chapterDuration = formatTotalDuration(sumKnownDurations(chapter.lessons));
 
+        // Default open state: in watch mode, only the chapter holding the
+        // current lesson (falling back to the first chapter when there is no
+        // current lesson, or it isn't found); in detail mode, just the first
+        // chapter. Every other chapter defaults closed.
+        const defaultOpen =
+          mode === "watch"
+            ? currentChapterId
+              ? chapter.id === currentChapterId
+              : chapterIndex === 0
+            : chapterIndex === 0;
+
         return (
-          <section
-            key={chapter.id}
-            data-testid={`chapter-${chapter.id}`}
-            data-open={isOpen}
-          >
-            <button
-              type="button"
-              data-testid={`chapter-toggle-${chapter.id}`}
-              onClick={() => setOpenChapterId(isOpen ? null : chapter.id)}
-              aria-expanded={isOpen}
-              className="flex w-full items-center justify-between gap-4 p-4 text-left"
+          <section key={chapter.id} data-testid={`chapter-${chapter.id}`}>
+            <SectionCollapse
+              key={`${chapter.id}:${chapterOpenGen[chapter.id] ?? 0}`}
+              triggerLabel={`${WATCH_COPY.outline.toggleChapterPrefix} "${chapter.title}"`}
+              defaultOpen={defaultOpen}
+              header={
+                <div className="flex min-w-0 flex-1 items-center justify-between gap-4 py-3 pr-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    {allDone && (
+                      <span
+                        data-testid={`chapter-done-${chapter.id}`}
+                        aria-hidden
+                        className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
+                      >
+                        <Check className="size-3" />
+                      </span>
+                    )}
+                    <span title={chapter.title} className="truncate text-sm font-semibold">
+                      {chapter.title}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+                    <span>
+                      {completedCount}/{totalCount} {WATCH_COPY.rail.lessonsUnit}
+                    </span>
+                    {chapterDuration && <span>{chapterDuration}</span>}
+                  </div>
+                </div>
+              }
             >
-              <div className="flex min-w-0 items-center gap-2">
-                {allDone && (
-                  <span
-                    data-testid={`chapter-done-${chapter.id}`}
-                    aria-hidden
-                    className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
-                  >
-                    <Check className="size-3" />
-                  </span>
-                )}
-                <span title={chapter.title} className="truncate text-sm font-semibold">
-                  {chapter.title}
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
-                <span>
-                  {completedCount}/{totalCount} lessons
-                </span>
-                {chapterDuration && <span>{chapterDuration}</span>}
-                <ChevronDown
-                  aria-hidden
-                  className={cn("size-4 transition-transform", isOpen && "rotate-180")}
-                />
-              </div>
-            </button>
-            {isOpen && (
               <div className="divide-y divide-border border-t border-border">
                 {chapter.lessons.map((lesson, index) => (
                   <LessonRow
@@ -252,7 +298,7 @@ export function CourseOutline({
                   />
                 ))}
               </div>
-            )}
+            </SectionCollapse>
           </section>
         );
       })}

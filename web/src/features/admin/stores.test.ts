@@ -162,6 +162,129 @@ describe("courseStore.listForSelect", () => {
   });
 });
 
+const ADMIN_LIST_SELECT = {
+  id: true,
+  title: true,
+  slug: true,
+  thumbnailUrl: true,
+  published: true,
+  teacher: { select: { name: true } },
+  _count: { select: { enrollments: true } },
+  contentNodes: { where: { type: "lesson" }, select: { id: true } },
+} as const;
+
+function makeAdminListPrismaRow(
+  overrides: Partial<{
+    id: string;
+    title: string;
+    slug: string;
+    thumbnailUrl: string | null;
+    published: boolean;
+    teacher: { name: string };
+    _count: { enrollments: number };
+    contentNodes: { id: string }[];
+  }> = {},
+) {
+  return {
+    id: "course-1",
+    title: "Intro to React",
+    slug: "intro-to-react",
+    thumbnailUrl: null,
+    published: true,
+    teacher: { name: "ครูมานี" },
+    _count: { enrollments: 12 },
+    contentNodes: [{ id: "n1" }, { id: "n2" }],
+    ...overrides,
+  };
+}
+
+describe("courseStore.listForAdminList", () => {
+  beforeEach(() => {
+    (prisma as unknown as { course: unknown }).course = {
+      findMany: vi.fn(),
+    };
+  });
+
+  it("issues a single findMany over ALL courses (no where), ordered by title asc", async () => {
+    const { course } = prisma as unknown as {
+      course: { findMany: ReturnType<typeof vi.fn> };
+    };
+    course.findMany.mockResolvedValueOnce([makeAdminListPrismaRow()]);
+
+    const rows = await courseStore.listForAdminList();
+
+    expect(course.findMany).toHaveBeenCalledTimes(1);
+    expect(course.findMany).toHaveBeenCalledWith({
+      select: ADMIN_LIST_SELECT,
+      orderBy: { title: "asc" },
+    });
+    // Reshaped through toAdminCourseListRow, not the raw Prisma row: teacher
+    // name lifted, _count unwrapped, contentNodes counted by length.
+    expect(rows).toEqual([
+      {
+        id: "course-1",
+        title: "Intro to React",
+        slug: "intro-to-react",
+        thumbnailUrl: null,
+        published: true,
+        teacherName: "ครูมานี",
+        lessonCount: 2,
+        enrollmentCount: 12,
+      },
+    ]);
+  });
+
+  it("passes through zero lessons/enrollments unchanged", async () => {
+    const { course } = prisma as unknown as {
+      course: { findMany: ReturnType<typeof vi.fn> };
+    };
+    course.findMany.mockResolvedValueOnce([
+      makeAdminListPrismaRow({ contentNodes: [], _count: { enrollments: 0 } }),
+    ]);
+
+    const rows = await courseStore.listForAdminList();
+
+    expect(rows[0]).toMatchObject({ lessonCount: 0, enrollmentCount: 0 });
+  });
+});
+
+describe("courseStore.listOwnedForAdminList", () => {
+  beforeEach(() => {
+    (prisma as unknown as { course: unknown }).course = {
+      findMany: vi.fn(),
+    };
+  });
+
+  it("scopes findMany to the given teacherId, same select/order as the admin list", async () => {
+    const { course } = prisma as unknown as {
+      course: { findMany: ReturnType<typeof vi.fn> };
+    };
+    course.findMany.mockResolvedValueOnce([makeAdminListPrismaRow({ id: "course-2" })]);
+
+    const rows = await courseStore.listOwnedForAdminList("teacher-1");
+
+    expect(course.findMany).toHaveBeenCalledTimes(1);
+    expect(course.findMany).toHaveBeenCalledWith({
+      where: { teacherId: "teacher-1" },
+      select: ADMIN_LIST_SELECT,
+      orderBy: { title: "asc" },
+    });
+    expect(rows[0]).toMatchObject({ id: "course-2" });
+  });
+
+  it("does not scope the ALL-courses variant by teacherId (admin vs teacher must stay distinguishable)", async () => {
+    const { course } = prisma as unknown as {
+      course: { findMany: ReturnType<typeof vi.fn> };
+    };
+    course.findMany.mockResolvedValueOnce([]);
+
+    await courseStore.listForAdminList();
+
+    const call = course.findMany.mock.calls[0][0];
+    expect(call).not.toHaveProperty("where");
+  });
+});
+
 describe("courseStore.createCourse", () => {
   beforeEach(() => {
     (prisma as unknown as { course: unknown }).course = {

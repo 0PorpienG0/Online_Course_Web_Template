@@ -13,28 +13,43 @@
 // name/email fields then clear so the admin can register another student
 // while the success block stays visible — the created userId/email/password
 // are snapshotted into their own state so they survive that clear.
+//
+// Redesign: the success block is DESIGN.md's "loudest" element on this
+// screen once a student exists (screen-hierarchy rule) — it now lives in the
+// shared `Card` primitive instead of a bare div, and the temp-password chip
+// reads as a first-class secret (larger, mono, generous padding) rather than
+// an afterthought. The register form above it stays a plain form flow, per
+// the pilot: form controls are secondary to the result they produce. Thai
+// copy comes from the frozen `ADMIN_COPY` glossary — no ad-hoc strings.
 
 import { useState } from "react";
+import { CheckCircle2 } from "lucide-react";
 
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { CopyButton } from "@/shared/ui/copy-button";
+import { Card, CardContent } from "@/shared/ui/card";
 import { registerStudentAction } from "@/features/admin/register";
 import type { RegisterResult } from "@/features/admin/register-core";
 import { resetStudentPasswordAction } from "@/features/admin/reset-password";
 import { enrollStudentsAction } from "@/features/admin/enroll";
 import { buildInviteText } from "@/features/admin/invite-text";
 import type { CourseOption } from "@/features/admin/types";
+import { ADMIN_COPY } from "@/features/admin/dashboard/admin-copy";
 import { authzReasonCopy } from "./authz-reason-copy";
+
+const COPY = ADMIN_COPY.pages.register;
+const COMMON = ADMIN_COPY.common;
 
 const REASON_COPY: Record<string, string> = {
   ...authzReasonCopy,
-  not_staff: "You don’t have permission to register students.",
-  not_owner: "Admin only.",
-  email_in_use: "That email is already registered.",
-  invalid_input: "Enter a name and a valid email address.",
-  course_not_found: "That course no longer exists.",
-  invalid_override: "Watch-time cap and duration must be zero or greater.",
+  ...COPY.reasons,
+  // enrollStudentsAction (the inline "enroll after register" step below) can
+  // also refuse with not_owner — registerStudentAction itself never produces
+  // it (register is unconditionally ok for teachers, see capabilities.ts).
+  // Reuse the enroll page's own approved copy for that one case rather than
+  // inventing new text or falling back to the generic message.
+  not_owner: ADMIN_COPY.pages.enroll.reasons.not_owner,
 };
 
 export function RegisterForm({ courses }: { courses: CourseOption[] }) {
@@ -103,9 +118,9 @@ export function RegisterForm({ courses }: { courses: CourseOption[] }) {
       return;
     }
     if (res.enrolled.length > 0) {
-      setEnrollMessage("Enrolled.");
+      setEnrollMessage(COMMON.enrolledMessage);
     } else if (res.alreadyEnrolled.length > 0) {
-      setEnrollMessage("Already enrolled.");
+      setEnrollMessage(COMMON.alreadyEnrolledMessage);
     } else {
       setEnrollError("Something went wrong.");
     }
@@ -121,7 +136,7 @@ export function RegisterForm({ courses }: { courses: CourseOption[] }) {
       <form onSubmit={handleRegister} className="space-y-6">
         <div className="space-y-1.5">
           <label htmlFor="name" className="text-sm font-medium">
-            Name
+            {COPY.nameLabel}
           </label>
           <Input
             id="name"
@@ -132,7 +147,7 @@ export function RegisterForm({ courses }: { courses: CourseOption[] }) {
 
         <div className="space-y-1.5">
           <label htmlFor="email" className="text-sm font-medium">
-            Email
+            {COPY.emailLabel}
           </label>
           <Input
             id="email"
@@ -143,7 +158,7 @@ export function RegisterForm({ courses }: { courses: CourseOption[] }) {
         </div>
 
         <Button type="submit" disabled={disabled}>
-          {busy ? "Registering…" : "Register student"}
+          {busy ? COPY.submitting : COPY.submitLabel}
         </Button>
       </form>
 
@@ -154,80 +169,90 @@ export function RegisterForm({ courses }: { courses: CourseOption[] }) {
       )}
 
       {result && result.ok && (
-        <div role="status" className="space-y-6 text-sm">
-          <div className="space-y-2">
-            <p>
-              Account created — share this temporary password now, it won’t
-              be shown again.
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <code className="rounded-lg border border-border bg-muted px-3 py-1.5 text-sm">
-                {tempPassword}
-              </code>
-              <CopyButton value={tempPassword} label="Copy" aria-label="Copy password" />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void handleRegenerate()}
-                disabled={regenBusy}
-              >
-                {regenBusy ? "Regenerating…" : "Regenerate password"}
-              </Button>
+        <Card role="status">
+          <CardContent className="space-y-6 pt-6 text-sm">
+            <div className="flex items-start gap-3">
+              <CheckCircle2
+                aria-hidden
+                className="mt-0.5 size-5 shrink-0 text-success-ink"
+              />
+              <p className="font-medium text-foreground">{COPY.successIntro}</p>
             </div>
-            {regenError && (
-              <p role="alert" className="text-sm text-destructive">
-                {regenError}
-              </p>
-            )}
-          </div>
 
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Invite message</p>
-            <p className="rounded-lg border border-border bg-muted px-3 py-2 text-muted-foreground">
-              {inviteText}
-            </p>
-            <CopyButton value={inviteText} label="Copy invite" aria-label="Copy invite" />
-          </div>
-
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Enroll into a course</p>
-            {courses.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No courses available to enroll into.
-              </p>
-            ) : (
-              <div className="flex items-center gap-2">
-                <select
-                  aria-label="Course"
-                  value={courseId}
-                  onChange={(e) => setCourseId(e.target.value)}
-                  className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-base sm:text-sm shadow-sm focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-                >
-                  {courses.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.title}
-                    </option>
-                  ))}
-                </select>
+            <div className="space-y-2 border-t border-border pt-6">
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="rounded-lg border border-border bg-muted px-4 py-2.5 font-mono text-base tracking-wide select-all">
+                  {tempPassword}
+                </code>
+                <CopyButton
+                  value={tempPassword}
+                  label={COMMON.copyLabel}
+                  aria-label={COMMON.copyPasswordAria}
+                />
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => void handleEnroll()}
-                  disabled={enrollBusy || courseId === ""}
+                  size="sm"
+                  onClick={() => void handleRegenerate()}
+                  disabled={regenBusy}
                 >
-                  {enrollBusy ? "Enrolling…" : "Enroll"}
+                  {regenBusy ? COMMON.resettingPassword : COMMON.resetPasswordLabel}
                 </Button>
               </div>
-            )}
-            {enrollMessage && <p>{enrollMessage}</p>}
-            {enrollError && (
-              <p role="alert" className="text-sm text-destructive">
-                {enrollError}
+              {regenError && (
+                <p role="alert" className="text-sm text-destructive">
+                  {regenError}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2 border-t border-border pt-6">
+              <p className="text-sm font-medium">{COMMON.inviteMessageLabel}</p>
+              <p className="rounded-lg border border-border bg-muted px-3 py-2 text-muted-foreground">
+                {inviteText}
               </p>
-            )}
-          </div>
-        </div>
+              <CopyButton value={inviteText} label={COMMON.copyInviteLabel} />
+            </div>
+
+            <div className="space-y-2 border-t border-border pt-6">
+              <p className="text-sm font-medium">{COMMON.enrollIntoCourseLabel}</p>
+              {courses.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  {COMMON.noCoursesToEnroll}
+                </p>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label={ADMIN_COPY.pages.enroll.courseLabel}
+                    value={courseId}
+                    onChange={(e) => setCourseId(e.target.value)}
+                    className="flex h-10 pointer-coarse:h-11 w-full rounded-lg border border-input bg-background px-3 text-base sm:text-sm shadow-sm focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                  >
+                    {courses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void handleEnroll()}
+                    disabled={enrollBusy || courseId === ""}
+                  >
+                    {enrollBusy ? COMMON.enrolling : COMMON.enrollButton}
+                  </Button>
+                </div>
+              )}
+              {enrollMessage && <p>{enrollMessage}</p>}
+              {enrollError && (
+                <p role="alert" className="text-sm text-destructive">
+                  {enrollError}
+                </p>
+              )}
+            </div>
+          </CardContent>
+        </Card>
       )}
     </div>
   );

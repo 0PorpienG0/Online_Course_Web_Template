@@ -54,8 +54,6 @@ export interface ChapterAuthoringPanelProps {
    */
   durationSeconds: number;
   initialChapters: AuthorChapter[];
-  /** Lesson title shown as the player's top-of-frame overlay (same as watch). */
-  title?: string;
 }
 
 // ER4 — friendly copy for the reasons the four actions can return.
@@ -98,7 +96,6 @@ function sortChapters(chapters: AuthorChapter[]): AuthorChapter[] {
 export function ChapterAuthoringPanel({
   lessonId,
   initialChapters,
-  title,
 }: ChapterAuthoringPanelProps): React.JSX.Element {
   const [chapters, setChapters] = useState<AuthorChapter[]>(() =>
     sortChapters(initialChapters),
@@ -305,7 +302,6 @@ export function ChapterAuthoringPanel({
       <AuthoringCoursePlayer
         lessonId={lessonId}
         chapters={authoredChapters}
-        title={title}
         onCapture={(startSeconds) => openCaptureDialog(startSeconds)}
         onPlayheadReady={handlePlayheadReady}
       />

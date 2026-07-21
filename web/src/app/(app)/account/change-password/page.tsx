@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { requireSession } from "@/features/auth/session-guard.server";
 import { ChangePasswordForm } from "@/features/auth/change-password-form";
+import { PageTitle } from "@/shared/ui/page-title";
 import { buttonVariants } from "@/shared/ui/button";
 import { cn } from "@/shared/utils/cn";
 
@@ -10,8 +11,14 @@ import { cn } from "@/shared/utils/cn";
 // profile view), not inline on /account. Anyone signed in may change their
 // own password — no role required; the (app) layout already gates this
 // route, and this defensive guard mirrors the group idiom.
+//
+// CHROME ONLY (account redesign, Q5): this page's shell — title, Thai copy,
+// back-link — is brought in line with the redesigned /account it hangs off,
+// so the two don't read as different products across one click. The FORM
+// itself (ChangePasswordForm) is deliberately untouched and belongs to the
+// Forms phase; do not restyle its internals here.
 export const metadata: Metadata = {
-  title: "Change password",
+  title: "เปลี่ยนรหัสผ่าน",
 };
 
 export default async function ChangePasswordPage() {
@@ -27,13 +34,11 @@ export default async function ChangePasswordPage() {
             "-ml-2 mb-2",
           )}
         >
-          ← Account
+          ← บัญชีผู้ใช้
         </Link>
-        <h1 className="text-3xl font-semibold tracking-tight">
-          Change password
-        </h1>
+        <PageTitle>เปลี่ยนรหัสผ่าน</PageTitle>
         <p className="text-muted-foreground">
-          Update the password you use to sign in.
+          ตั้งรหัสผ่านใหม่สำหรับเข้าสู่ระบบ
         </p>
       </div>
 

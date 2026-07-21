@@ -76,11 +76,12 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { useRouter } from "next/navigation";
-import { Loader2, X } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Loader2, X, AlertTriangle, VolumeX } from "lucide-react";
 
 import { WatermarkOverlay } from "./watermark-overlay";
 import { WatchBudgetChip } from "@/features/video-protect/watch-budget-chip";
+import { PlayerChip, resolvePlayerChipVariant } from "@/shared/ui/player-chip";
 import { CenterControls } from "./center-controls";
 import { SeekFlash, SEEK_FLASH_DURATION_MS, type SeekFlashState } from "./seek-flash";
 import { VolumeFlash, VOLUME_FLASH_DURATION_MS, type VolumeFlashState } from "./volume-flash";
@@ -108,6 +109,7 @@ import {
   chapterIndexAt,
 } from "./chapters";
 import { BOOTSTRAP_MESSAGES, type BootstrapFailReason } from "./watch-session";
+import { WATCH_COPY } from "./watch-copy";
 import type {
   PlaybackSession,
   SessionStatus,
@@ -161,12 +163,6 @@ export interface PlayerCoreProps {
    */
   chapters?: Chapter[];
   /**
-   * Lesson title shown as a top-of-frame overlay inside the player
-   * (YouTube-style). Rides the same `barVisible` auto-hide signal as the
-   * control bar. Omit/empty → no overlay. Non-interactive (label only).
-   */
-  title?: string;
-  /**
    * F12: where the terminal "Back to course" button navigates. Watch supplies
    * `/courses/${courseSlug}`; defaults to "/courses" when absent (authoring has
    * no terminal-return concept).
@@ -213,12 +209,12 @@ export interface PlayerCoreProps {
 
 // Status messages during playback (non-bootstrap).
 const STATUS_TERMINAL_MESSAGES: Partial<Record<SessionStatus, string>> = {
-  loggedout: "You've been logged out",
-  capped: "You've used up your watch time",
-  ended: "Your access has ended",
+  loggedout: WATCH_COPY.terminal.loggedOut,
+  capped: WATCH_COPY.terminal.capped,
+  ended: WATCH_COPY.terminal.ended,
   // A4: another device claimed the single-playhead lease. The session itself
   // stays valid (no logout) — this is purely a playback-layer takeover.
-  takenover: "Playback was taken over on another device",
+  takenover: WATCH_COPY.terminal.takenOver,
 };
 
 // F13/Q5: an optional secondary help line shown beneath the main terminal
@@ -227,8 +223,7 @@ const STATUS_TERMINAL_MESSAGES: Partial<Record<SessionStatus, string>> = {
 // planned) here; a capped student's only path today is contacting their
 // tutor out-of-band.
 const STATUS_TERMINAL_HELP: Partial<Record<SessionStatus, string>> = {
-  capped:
-    "You've reached the watch-time limit for this course. Contact your tutor if you need more time.",
+  capped: WATCH_COPY.terminal.cappedHelp,
 };
 
 // F12: every terminal reason the player can land on, spanning BOTH sources —
@@ -242,19 +237,22 @@ type TerminalAction = { label: string; kind: "signin" | "back" };
 // The single view-layer policy. loggedout → re-auth (closed-app model: bare
 // /login, NO returnTo). Everything else → back to the course.
 const TERMINAL_ACTIONS: Record<TerminalReason, TerminalAction> = {
-  loggedout: { label: "Sign in again", kind: "signin" },
-  capped: { label: "Back to course", kind: "back" },
-  expired: { label: "Back to course", kind: "back" },
-  none: { label: "Back to course", kind: "back" },
-  misconfigured: { label: "Back to course", kind: "back" },
-  unsupported: { label: "Back to course", kind: "back" },
-  ended: { label: "Back to course", kind: "back" },
-  takenover: { label: "Back to course", kind: "back" },
+  loggedout: { label: WATCH_COPY.terminal.signInAgain, kind: "signin" },
+  capped: { label: WATCH_COPY.terminal.backToCourse, kind: "back" },
+  expired: { label: WATCH_COPY.terminal.backToCourse, kind: "back" },
+  none: { label: WATCH_COPY.terminal.backToCourse, kind: "back" },
+  misconfigured: { label: WATCH_COPY.terminal.backToCourse, kind: "back" },
+  unsupported: { label: WATCH_COPY.terminal.backToCourse, kind: "back" },
+  ended: { label: WATCH_COPY.terminal.backToCourse, kind: "back" },
+  takenover: { label: WATCH_COPY.terminal.backToCourse, kind: "back" },
 };
 
 // Fallback when a terminal overlay shows but no reason is known (a runtime
 // setFailMessage after a successful bootstrap): default to "back".
-const DEFAULT_TERMINAL_ACTION: TerminalAction = { label: "Back to course", kind: "back" };
+const DEFAULT_TERMINAL_ACTION: TerminalAction = {
+  label: WATCH_COPY.terminal.backToCourse,
+  kind: "back",
+};
 
 // Standard rendition ladder Bunny encodes, as (vertical height, horizontal
 // width) pairs. Bunny's manifest reports the *width* in the field hls.js
@@ -340,7 +338,7 @@ class WatermarkErrorBoundary extends Component<
             fontSize: "0.875rem",
           }}
         >
-          Watermark unavailable
+          {WATCH_COPY.terminal.watermarkUnavailable}
         </div>
       );
     }
@@ -569,7 +567,6 @@ export function PlayerCore({
   endCard,
   capture,
   chapters,
-  title,
   backHref = "/courses",
   isFullscreen,
   isPseudoFullscreen,
@@ -580,6 +577,15 @@ export function PlayerCore({
 }: PlayerCoreProps) {
   // A4: navigate away from the takenover terminal dialog's OK button.
   const router = useRouter();
+
+  const searchParams = useSearchParams();
+
+  // Phase 5 chip composite — real-route variant switch (?chipVariant=) for
+  // the 3 promoted PlayerChip call sites below (WatchBudgetChip, the
+  // save-failure chip, the unmute chip) — see shared/ui/player-chip.tsx and
+  // player-watch-redesign-grilled-decisions.md Q6. Read once here, threaded
+  // down as a prop everywhere it's used.
+  const chipVariant = resolvePlayerChipVariant(searchParams.get("chipVariant"));
 
   // --- Fail-closed state ---
   const [watermarkReady, setWatermarkReady] = useState(false);
@@ -2078,7 +2084,11 @@ export function PlayerCore({
           Fix 3c — lives top-RIGHT (right-3 top-3; top-14 in pseudo-fullscreen
           to clear the exit-✕ button), freeing the top-left top-3 slot for
           the F21 save-failure chip below. */}
-      <WatchBudgetChip remaining={remaining} isPseudoFullscreen={isPseudoFullscreen} />
+      <WatchBudgetChip
+        remaining={remaining}
+        isPseudoFullscreen={isPseudoFullscreen}
+        variant={chipVariant}
+      />
 
       {/* F21 — sustained save-failure chip. Mirrors WatchBudgetChip's shape
           (role=status/aria-live=polite/pointer-events-none/z-5). Fix 3c moved
@@ -2091,14 +2101,14 @@ export function PlayerCore({
           screen already owns the user's attention, and this chip would just
           be visual noise underneath it. */}
       {chipVisible(saveFailureCount) && !showTerminalOverlay && progress && (
-        <div
+        <PlayerChip
           data-testid="save-failure-chip"
-          role="status"
-          aria-live="polite"
-          className="pointer-events-none absolute left-3 top-3 z-[5] rounded-md border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] font-medium text-white/70 backdrop-blur"
+          variant={chipVariant}
+          icon={<AlertTriangle className="size-3" />}
+          className="absolute left-3 top-3"
         >
-          Trouble saving your progress
-        </div>
+          {WATCH_COPY.chips.savingTrouble}
+        </PlayerChip>
       )}
 
       {/* Fix 2 — "Tap to unmute" chip: shown only when the two-stage
@@ -2111,38 +2121,17 @@ export function PlayerCore({
           auto-clears after UNMUTE_CHIP_DURATION_MS so it never lingers for a
           viewer who plays on muted deliberately. */}
       {showUnmuteChip && (
-        <button
-          type="button"
+        <PlayerChip
+          interactive
           data-testid="unmute-chip"
-          role="status"
-          aria-live="polite"
+          variant={chipVariant}
+          icon={<VolumeX className="size-3" />}
           onClick={handleUnmuteChipClick}
-          className="pointer-events-auto absolute left-3 top-24 z-[5] rounded-md border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] font-medium text-white/70 backdrop-blur transition-colors hover:bg-black/60"
+          className="absolute left-3 top-24"
         >
-          Tap to unmute
-        </button>
+          {WATCH_COPY.chips.tapToUnmute}
+        </PlayerChip>
       )}
-
-      {/* Lesson-title overlay — z-15, pointer-events-none so it never steals the
-          center click-to-toggle. Top-down gradient scrim mirrors the control bar's
-          bottom-up gradient. Rides barVisible (same 300ms fade as the bar).
-          In pseudo-fullscreen the exit-X sits top-right at z-30; widen the right
-          padding (pr-14 > right-3 + size-9) so a truncated long title's ellipsis
-          clears the button instead of sliding underneath it. Split pl-/pr- rather
-          than px-3 so only ONE padding-right class is ever emitted (avoids the
-          Tailwind px-3/pr-14 same-property collision, whose winner is
-          stylesheet-order, not source-order). */}
-      {title ? (
-        <div
-          data-testid="lesson-title-overlay"
-          data-visible={barVisible ? "true" : "false"}
-          className={`pointer-events-none absolute inset-x-0 top-0 z-[15] bg-gradient-to-b from-black/[0.78] via-black/40 to-transparent pl-3 pb-6 pt-2 transition-opacity duration-300 ${
-            isPseudoFullscreen ? "pr-14" : "pr-3"
-          } ${barVisible ? "opacity-100" : "opacity-0"}`}
-        >
-          <p className="truncate text-[15px] font-medium text-white">{title}</p>
-        </div>
-      ) : null}
 
       {/* Center click-layer — z-15 (between watermark z-10 and control bar
           z-20). Owns click-to-toggle, the persistent center play button, the
@@ -2329,12 +2318,12 @@ export function PlayerCore({
           aria-live="polite"
         >
           <p className="px-6 text-base font-semibold text-foreground">
-            {nextLessonId ? "Lesson complete" : "Course complete"}
+            {nextLessonId ? WATCH_COPY.endCard.lessonComplete : WATCH_COPY.endCard.courseComplete}
           </p>
           <p className="px-6 text-sm text-foreground/70">
             {nextLessonId
-              ? "Continue to the next lesson?"
-              : "You've finished the last lesson."}
+              ? WATCH_COPY.endCard.continueNextQuestion
+              : WATCH_COPY.endCard.finishedLast}
           </p>
           <div className="mt-2 flex items-center gap-3">
             <button
@@ -2342,7 +2331,7 @@ export function PlayerCore({
               onClick={handleReplay}
               className="rounded-md border border-foreground/30 px-4 py-2 text-sm font-medium text-foreground hover:bg-foreground/10"
             >
-              Watch again
+              {WATCH_COPY.endCard.watchAgain}
             </button>
             {nextLessonId && (
               <button
@@ -2350,7 +2339,7 @@ export function PlayerCore({
                 onClick={handleContinue}
                 className="rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background hover:opacity-90"
               >
-                Continue to next lesson
+                {WATCH_COPY.endCard.continueNext}
               </button>
             )}
           </div>
@@ -2364,7 +2353,7 @@ export function PlayerCore({
           role="status"
           aria-live="polite"
         >
-          Reconnecting…
+          {WATCH_COPY.reconnecting}
         </div>
       )}
 
@@ -2381,7 +2370,7 @@ export function PlayerCore({
       {isPseudoFullscreen && (
         <button
           type="button"
-          aria-label="Exit fullscreen"
+          aria-label={WATCH_COPY.controlBar.exitFullscreen}
           onClick={exitFullscreen}
           // M4: notched devices (iPhone in landscape) cover a plain right-3
           // top-3 with the sensor housing — inline env() with a concrete

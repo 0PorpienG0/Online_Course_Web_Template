@@ -13,6 +13,7 @@
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
+  --color-success-ink: var(--success-ink);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-error: var(--error);
@@ -22,14 +23,6 @@
   --color-ember-soft: var(--ember-soft);
   --color-ember-ink: var(--ember-ink);
   --color-on-ember: var(--on-ember);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
   --color-chart-5: var(--chart-5);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
@@ -46,11 +39,24 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
   --color-primary: var(--primary);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+  /* Video player chrome — always-on dark surface, independent of the
+     light/dark theme toggle (DESIGN.md carves the player out as an
+     "always-dark" exception; unlike the auth surface's now-deleted
+     --stage-* tier, the player's dark treatment is in scope and stays). See
+     the --player-* source declarations below for the rationale on each
+     value. */
+  --color-player-surface: var(--player-surface);
+  --color-player-ink: var(--player-ink);
+  --color-player-ink-muted: var(--player-ink-muted);
+  --color-player-border: var(--player-border);
+  --color-player-scrim: var(--player-scrim);
+  --color-player-accent: var(--player-accent);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -79,6 +85,7 @@
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.275 0.008 75.24);
   --primary: var(--ember);
+  --primary-hover: var(--ember-hover);
   --primary-foreground: var(--on-ember);
   --secondary: oklch(0.965 0.007 80.72);
   --secondary-foreground: oklch(0.275 0.008 75.24);
@@ -98,18 +105,50 @@
   --radius: 0.5rem;
   --success: oklch(0.621 0.114 158.29);
   --success-foreground: oklch(1 0 0);
+  /* success as TEXT (not fill) — same darken-for-AA pattern as ember-ink */
+  --success-ink: oklch(0.507 0.092 158.12);
   --warning: oklch(0.676 0.138 77.14);
   --warning-foreground: oklch(0.275 0.008 75.24);
   --error: oklch(0.566 0.174 30.7);
   --error-foreground: oklch(1 0 0);
-  --sidebar: oklch(1 0 0);
-  --sidebar-foreground: oklch(0.275 0.008 75.24);
-  --sidebar-primary: var(--ember);
-  --sidebar-primary-foreground: var(--on-ember);
-  --sidebar-accent: var(--ember-soft);
-  --sidebar-accent-foreground: var(--ember-ink);
-  --sidebar-border: oklch(0.917 0.009 78.28);
-  --sidebar-ring: var(--ember);
+
+  /* Video player chrome — always-on dark surface, not a theme (DESIGN.md
+     carves the player out as an "always-dark" exception). Until now the
+     player's chrome (bottom-sheet.tsx, control-bar.tsx, scrubber.tsx,
+     watermark-overlay.tsx) used literal hex outside the design system on
+     purpose — this is the first real token tier for it. Same "declared
+     once, referenced via var()" invariant as the --ember* tier above;
+     design-system.test.ts enforces it for these six too.
+       --player-surface    #181c24  dark chrome panel background (sheet
+                           card, popover/menu surfaces), always applied at
+                           an opacity (e.g. bg-player-surface/80)
+       --player-ink        #f4f5f7  primary text on the dark chrome
+       --player-ink-muted  #9aa0ad  secondary/label text on the dark chrome
+       --player-border     white @ 10%, the hairline used for chip borders
+                           and menu separators. Written with a decimal
+                           alpha (0.1) rather than a percentage so its
+                           literal text doesn't collide with another
+                           otherwise-identical alpha value elsewhere in
+                           this file and trip the declared-once count.
+       --player-scrim      black — formalizes the player's existing
+                           gradient/scrim vocabulary (bg-black/30,
+                           from-black/[0.78], etc) as a named token; not a
+                           different actual color from before.
+       --player-accent     NEW dark-safe accent derived from --ember (same
+                           hue, 55.48), replacing the old literal #ff3b30.
+                           Re-tuned lightness/chroma to clear BOTH
+                           contrast floors the old red actually FAILED:
+                           ≥3:1 as a fill (scrubber progress/knob) against
+                           --player-surface, and ≥4.5:1 as white text on
+                           top of it (the watermark badge). Verified in
+                           design-system.test.ts from raw sRGB math, not a
+                           comment. */
+  --player-surface: oklch(0.226 0.017 264.16);
+  --player-ink: oklch(0.970 0.003 264.54);
+  --player-ink-muted: oklch(0.705 0.020 265.93);
+  --player-border: oklch(1 0 0 / 0.1);
+  --player-scrim: oklch(0 0 0);
+  --player-accent: oklch(0.560 0.186 55.48);
 }
 
 .dark {
@@ -136,14 +175,6 @@
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
 }
 
 @layer base {
@@ -170,4 +201,94 @@
     opacity: 0;
     transform: scale(1.5);
   }
+}
+
+/* Auth split-screen brand panel — faint radial glow (features/auth/
+   brand-panel.tsx). Lives here, not the component: design-system.test.ts
+   Rule 5 bans gradient strings in .ts/.tsx outside features/player/, but
+   does not scan .css, which is exactly how DESIGN.md's one sanctioned
+   gradient is meant to be authored.
+
+   Originally a vivid dark-stage glow (`var(--stage-glow)`, #D98A3D at 12%
+   on a near-black panel). The auth relight (decision 4: "glow stays, goes
+   pale/warm") replaced the dark stage tier with this project's light design
+   tokens — the CLASS NAME is unchanged (brand-panel.tsx still applies
+   `.stage-glow`), only the color-mix source moved from the deleted
+   `--stage-glow` to `--ember`, the light-mode source tier's own accent. The
+   12%/60% faintness numbers are unchanged from the original spec — DESIGN's
+   "faint" glow language holds regardless of which token supplies the hue —
+   so this reads as a warm, airy halo on the light bg-background rather than
+   a spotlight. STATIC: no animation, no transition. */
+.stage-glow {
+  background-image: radial-gradient(
+    circle at 28% 22%,
+    color-mix(in oklch, var(--ember) 12%, transparent) 0%,
+    transparent 60%
+  );
+}
+
+/* Reserved motion/texture primitives for the auth surface — NOT currently
+   applied anywhere in the app. The round-2/round-3 auth panel review board
+   (query-param-driven composition switch, including the dark-glass "swing"
+   panels that consumed these) was rejected wholesale by the user and
+   deleted. These three survive that cleanup AND the light relight above
+   because they're color-independent (texture + motion, not a specific
+   palette): `.stage-glow` was relit onto light tokens without needing them
+   (kept the risk surface small — see brand-panel.tsx's file header), but a
+   future pass on the glow layer specifically may want the drift/pulse
+   motion (motion-safe:-gated) or the grain texture for more "special
+   screen" presence. Check with that future task before deleting. */
+
+/* Subtle film-grain texture — an inline SVG feTurbulence noise tile, NOT
+   photography/imagery (this is a white-label template with no guaranteed
+   per-tenant image asset). Low opacity, tiled, layered with mix-blend-mode
+   so it reads as texture on the surface below rather than a visible
+   pattern. Not a gradient, so design-system.test.ts's Rule 5 does not apply. */
+.stage-grain {
+  position: relative;
+}
+.stage-grain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.05;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+}
+
+/* Calm ambient motion. DESIGN.md Motion: ease-in-out, no bounce, long
+   duration band (400-700ms) scaled way up here since this is a slow ambient
+   drift, not a UI transition. A future caller applies
+   `motion-safe:animate-stage-drift` (or -pulse) itself so
+   prefers-reduced-motion is honored at the call site, matching the existing
+   ENTRANCE idiom in auth-shell.tsx. */
+@keyframes stage-drift {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translate(1.5%, -2%) scale(1.05);
+    opacity: 1;
+  }
+}
+
+@keyframes stage-pulse {
+  0%,
+  100% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-stage-drift {
+  animation: stage-drift 14s ease-in-out infinite;
+}
+
+.animate-stage-pulse {
+  animation: stage-pulse 8s ease-in-out infinite;
 }

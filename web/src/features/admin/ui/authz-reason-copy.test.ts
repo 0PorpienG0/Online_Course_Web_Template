@@ -7,10 +7,10 @@ import { authzReasonCopy } from "./authz-reason-copy";
 
 describe("authzReasonCopy", () => {
   it("has the shared unauthorized copy", () => {
-    expect(authzReasonCopy.unauthorized).toBe("You’re not signed in.");
+    expect(authzReasonCopy.unauthorized).toBe("คุณยังไม่ได้เข้าสู่ระบบ");
   });
 
   it("has the shared admin_only copy", () => {
-    expect(authzReasonCopy.admin_only).toBe("Admin only.");
+    expect(authzReasonCopy.admin_only).toBe("สำหรับผู้ดูแลระบบเท่านั้น");
   });
 });

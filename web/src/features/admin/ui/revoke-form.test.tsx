@@ -32,11 +32,16 @@ import { listEnrollmentsForUserAction } from "@/features/admin/list-enrollments"
 import { revokeEnrollmentAction } from "@/features/admin/revoke";
 import { resetStudentPasswordAction } from "@/features/admin/reset-password";
 import { RevokeForm } from "./revoke-form";
+import { ADMIN_COPY } from "@/features/admin/dashboard/admin-copy";
+import { authzReasonCopy } from "./authz-reason-copy";
 
 const mockSearch = vi.mocked(searchStudentsAction);
 const mockListEnrollments = vi.mocked(listEnrollmentsForUserAction);
 const mockRevoke = vi.mocked(revokeEnrollmentAction);
 const mockResetPassword = vi.mocked(resetStudentPasswordAction);
+
+const COPY = ADMIN_COPY.pages.revoke;
+const COMMON = ADMIN_COPY.common;
 
 const ALICE = { id: "u1", name: "Alice", email: "alice@example.com" };
 
@@ -54,10 +59,10 @@ afterEach(() => {
 // Search for Alice and select her from the results.
 async function searchAndSelectAlice() {
   mockSearch.mockResolvedValue([ALICE]);
-  fireEvent.change(screen.getByPlaceholderText(/search by name or email/i), {
+  fireEvent.change(screen.getByPlaceholderText(COMMON.searchPlaceholder), {
     target: { value: "ali" },
   });
-  fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
+  fireEvent.click(screen.getByRole("button", { name: COMMON.searchButton }));
   await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
   fireEvent.click(screen.getByText("Alice"));
 }
@@ -88,7 +93,7 @@ describe("RevokeForm", () => {
       expect(screen.getByText("Web Bootcamp")).toBeInTheDocument(),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /^revoke$/i }));
+    fireEvent.click(screen.getByRole("button", { name: COPY.revokeButton }));
 
     await waitFor(() =>
       expect(mockRevoke).toHaveBeenCalledWith({
@@ -99,7 +104,9 @@ describe("RevokeForm", () => {
     await waitFor(() =>
       expect(screen.queryByText("Web Bootcamp")).not.toBeInTheDocument(),
     );
-    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `${COPY.revokedMessagePrefix}Web Bootcamp${COPY.revokedMessageSuffix}`,
+    );
   });
 
   it("shows the mapped error copy when the revoke action refuses", async () => {
@@ -113,10 +120,10 @@ describe("RevokeForm", () => {
       expect(screen.getByText("Web Bootcamp")).toBeInTheDocument(),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /^revoke$/i }));
+    fireEvent.click(screen.getByRole("button", { name: COPY.revokeButton }));
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
-    expect(screen.getByRole("alert")).toHaveTextContent(/courses you teach/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(COPY.reasons.not_owner);
   });
 
   it("shows a 'No courses to revoke.' message for a user with zero enrollments", async () => {
@@ -125,7 +132,7 @@ describe("RevokeForm", () => {
     await searchAndSelectAlice();
 
     await waitFor(() =>
-      expect(screen.getByText(/no courses to revoke/i)).toBeInTheDocument(),
+      expect(screen.getByText(COPY.noCoursesToRevoke)).toBeInTheDocument(),
     );
   });
 
@@ -140,10 +147,10 @@ describe("RevokeForm", () => {
     mockSearch.mockResolvedValue([LONG]);
     render(<RevokeForm />);
 
-    fireEvent.change(screen.getByPlaceholderText(/search by name or email/i), {
+    fireEvent.change(screen.getByPlaceholderText(COMMON.searchPlaceholder), {
       target: { value: "bart" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
+    fireEvent.click(screen.getByRole("button", { name: COMMON.searchButton }));
     await waitFor(() => expect(screen.getByText(LONG.name)).toBeInTheDocument());
 
     const nameEl = screen.getByText(LONG.name);
@@ -161,7 +168,7 @@ describe("RevokeForm", () => {
     render(<RevokeForm />);
     await searchAndSelectAlice();
 
-    fireEvent.click(screen.getByRole("button", { name: /reset password/i }));
+    fireEvent.click(screen.getByRole("button", { name: COMMON.resetPasswordLabel }));
 
     await waitFor(() =>
       expect(mockResetPassword).toHaveBeenCalledWith({ targetUserId: "u1" }),
@@ -171,15 +178,15 @@ describe("RevokeForm", () => {
     );
   });
 
-  it("shows the 'Admin only.' copy when a reset-password refusal is admin_only", async () => {
+  it("shows the mapped admin-only copy when a reset-password refusal is admin_only", async () => {
     mockListEnrollments.mockResolvedValue([]);
     mockResetPassword.mockResolvedValue({ ok: false, reason: "admin_only" });
     render(<RevokeForm />);
     await searchAndSelectAlice();
 
-    fireEvent.click(screen.getByRole("button", { name: /reset password/i }));
+    fireEvent.click(screen.getByRole("button", { name: COMMON.resetPasswordLabel }));
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
-    expect(screen.getByRole("alert")).toHaveTextContent(/admin only/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(authzReasonCopy.admin_only);
   });
 });
