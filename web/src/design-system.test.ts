@@ -25,11 +25,11 @@ function escapeRegExp(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-// ── Rule 1 — every ember-family token's oklch literal is declared exactly once ──
+// ── Rule 1 — every brand-family token's oklch literal is declared exactly once ──
 
-const EMBER_TOKENS = ["--ember", "--ember-hover", "--ember-soft", "--ember-ink", "--on-ember"];
+const BRAND_TOKENS = ["--brand", "--brand-hover", "--brand-soft", "--brand-ink", "--on-brand"];
 
-describe("design system — ember tokens declared exactly once (globals.css)", () => {
+describe("design system — brand tokens declared exactly once (globals.css)", () => {
   const cssText = readFileSync(GLOBALS_CSS_PATH, "utf-8");
 
   // Isolate the :root block body. globals.css has no nested braces inside
@@ -40,11 +40,11 @@ describe("design system — ember tokens declared exactly once (globals.css)", (
   }
   const rootBlock = rootBlockMatch[1];
 
-  it.each(EMBER_TOKENS)("%s's literal value appears exactly once in the whole file", (token) => {
+  it.each(BRAND_TOKENS)("%s's literal value appears exactly once in the whole file", (token) => {
     // Anchor on the exact token name followed immediately by ':' at the
-    // start of a declaration line, so e.g. "--ember:" cannot also match
-    // "--ember-hover:" / "--ember-soft:" / "--ember-ink:" (all share the
-    // "--ember" prefix as substrings).
+    // start of a declaration line, so e.g. "--brand:" cannot also match
+    // "--brand-hover:" / "--brand-soft:" / "--brand-ink:" (all share the
+    // "--brand" prefix as substrings).
     const declRegex = new RegExp(`^\\s*${escapeRegExp(token)}:\\s*([^;]+);`, "m");
     const declMatch = rootBlock.match(declRegex);
 
@@ -165,7 +165,7 @@ describe("design system — no numbered Tailwind palette classes outside the pla
 
     expect(
       violations,
-      `Found ${violations.length} numbered Tailwind palette class(es) outside the design system's scope. Use a design-system token (e.g. var(--ember), bg-primary, text-muted-foreground) instead of a raw numbered palette utility:\n${violations.join("\n")}`,
+      `Found ${violations.length} numbered Tailwind palette class(es) outside the design system's scope. Use a design-system token (e.g. var(--brand), bg-primary, text-muted-foreground) instead of a raw numbered palette utility:\n${violations.join("\n")}`,
     ).toEqual([]);
   });
 });

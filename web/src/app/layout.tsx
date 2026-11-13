@@ -31,12 +31,13 @@ const baiJamjuree = Bai_Jamjuree({
   display: "swap",
 });
 
-// Anuphan — Thai body/UI/data face (body copy, buttons, labels, all numbers).
+// Anuphan — the N00 UI face for Thai AND Latin (body copy, headings, buttons,
+// labels, all numbers); Geist stays loaded but no token points at it first.
 // Variable font. DESIGN.md > Typography.
 const anuphan = Anuphan({
   variable: "--font-anuphan",
   subsets: ["thai", "latin"],
-  weight: ["400", "500", "600"],
+  weight: ["400", "500", "600", "700"],
   display: "swap",
 });
 

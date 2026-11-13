@@ -955,7 +955,7 @@ export function CourseTreeEditor({
                                 </span>
                               )}
                               {!lesson.published && (
-                                <span className="shrink-0 rounded-full bg-ember-soft px-2 py-0.5 text-xs font-medium text-ember-ink">
+                                <span className="shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand-ink">
                                   Draft
                                 </span>
                               )}

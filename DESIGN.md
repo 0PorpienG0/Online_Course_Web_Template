@@ -1,7 +1,8 @@
 # Design System — Refined Studio
 
-**v1.1** — 2026-07-15. Ember darkened for button contrast, type-scale table
-deleted, token vocabulary documented. See Decisions Log for the full list.
+**v2.0** — 2026-11-13. N00 shell + home dashboard adopted: the brand accent is
+now N00 blue (`brand`, was `ember`) over cool zinc neutrals, and the home page's
+diagonal colour band is the one sanctioned gradient. See Decisions Log.
 
 The secure online-course platform's single source of truth for visual design.
 Always read this before making any UI, type, color, spacing, or motion decision.
@@ -32,26 +33,25 @@ Always read this before making any UI, type, color, spacing, or motion decision.
 ## Aesthetic Direction
 - **Direction:** Refined Studio — warm geometric studio. Confident restraint,
   content is the hero, everything else recedes. Cinematic dark player.
-- **Decoration level:** Intentional. Warm surfaces, hairline borders, soft shadows.
-  No gradients, no blobs, no decorative illustration.
+- **Decoration level:** Intentional. Clean white surfaces, hairline rings, soft
+  shadows. No gradients, no blobs, no decorative illustration — **with one
+  exception:** the home dashboard's diagonal colour band behind the greeting
+  (N00, `.home-band` in `globals.css`). It lives on `/` only; do not reuse it.
 - **Mood:** Quiet, premium, focused. The watermark and security machinery are
   present but never shout.
 - **Reference points:** Design from knowledge, no external research (user choice).
 
 ## Typography
 
-A **fully-sans** system. Two Thai faces from the same foundry (Cadson Demak) that
-pair by design, with Geist carrying all Latin glyphs. No serif.
+A **fully-sans** system (N00, v2.0). **Anuphan** carries Thai AND Latin
+everywhere — body, UI, headings, numbers — exactly as the N00 mockup does. No serif.
 
-- **Display / Headings (Thai):** **Bai Jamjuree** — geometric sans, distinctive at
-  large sizes. Weights 500/600/700. Carries hero, section headings, card titles,
-  chapter names, stat values.
-- **Body / UI / Data (Thai):** **Anuphan** — warm humanist sans, highly legible at
-  paragraph sizes. Weights 400/500/600. Carries body copy, buttons, labels, table
-  cells, and all numbers.
-- **Latin (all roles):** **Geist** — placed first in each stack so the browser picks
-  it per-glyph for English; the Thai face sits after and catches Thai characters.
-  Weights 400/500/600 (600/700 for Latin display).
+- **UI / Body / Headings / Data:** **Anuphan** — weights 400/500/600/700. Page
+  titles, greetings, card titles, buttons, labels, tables and all numbers.
+- **Placeholder course art only:** **Bai Jamjuree** (`--font-display`) — the level
+  chip and the course name on the generated cover posters and course tiles.
+- **Geist** is still loaded but no longer first in any stack (it was the Latin face
+  before N00).
 - **Mono:** **Geist Mono** — reserved ONLY for true machine strings: session IDs,
   the video watermark, lease/status debug lines. Never for user-facing numbers.
 - **Player chrome:** Roboto stays (matches the approved "Broadcast, remixed" player
@@ -59,24 +59,25 @@ pair by design, with Geist carrying all Latin glyphs. No serif.
 
 ### Numerals — hard rule
 - **All user-facing numbers** (durations, watch-time, roster counts, progress %,
-  dates, stat cards) render in the **body sans (Anuphan / Geist)** with
+  dates, stat cards) render in the **body sans (Anuphan)** with
   `font-variant-numeric: tabular-nums`. Never in a monospace font.
 - **Why:** the user's explicit requirement is a `0` with **no center dot and no
-  slash** (plain oval). Anuphan and Geist both have plain oval zeros; IBM Plex Mono
+  slash** (plain oval). Anuphan has plain oval zeros; IBM Plex Mono
   and JetBrains Mono have dotted zeros and are banned for numbers. `tabular-nums`
   keeps columns aligned without the "code" look.
 - Reserve mono zeros only where the machine-string context is intentional.
 
 ### Labels, kickers & eyebrows
-- Small section labels / eyebrows / kickers use the **body sans** (Anuphan/Geist) at
+- Small section labels / eyebrows / kickers use the **body sans** (Anuphan) at
   12px, weight 500–600, uppercase, letter-spacing ~0.06–0.1em, colored `muted` or
-  `ember-ink` — **not mono**. Mono stays reserved for machine strings only. (The
+  `brand-ink` — **not mono**. Mono stays reserved for machine strings only. (The
   preview's mono kickers are superseded by this rule.)
 
 ### Font stacks
 ```
---font-display: 'Geist', 'Bai Jamjuree', system-ui, sans-serif;
---font-sans:    'Geist', 'Anuphan', system-ui, sans-serif;
+--font-sans:    'Anuphan', 'Noto Sans Thai', system-ui, sans-serif;
+--font-heading: 'Anuphan', 'Noto Sans Thai', system-ui, sans-serif;
+--font-display: 'Bai Jamjuree', 'Anuphan', system-ui, sans-serif;   /* cover art */
 --font-mono:    'Geist Mono', ui-monospace, monospace;
 --font-roboto:  'Roboto', 'Segoe UI', Arial, sans-serif;   /* player only */
 ```
@@ -85,8 +86,8 @@ pair by design, with Geist carrying all Latin glyphs. No serif.
 - `Bai_Jamjuree` and `Anuphan` load from `next/font/google` with
   `subsets: ["thai", "latin"]`, exposed as `--font-bai-jamjuree` / `--font-anuphan`
   (Geist / Geist_Mono / Roboto load latin only). The variable classes sit on `<html>`.
-- `globals.css` wires `--font-sans` to `var(--font-geist-sans), var(--font-anuphan), …`
-  and `--font-heading` / `--font-display` to the Bai Jamjuree chain. This once read
+- `globals.css` wires `--font-sans` and `--font-heading` to `var(--font-anuphan), …`
+  and `--font-display` to the Bai Jamjuree chain. This once read
   `--font-sans: var(--font-sans);`, which was self-referential and silently fell back
   to OS sans — if Thai ever renders in the wrong face again, check for that cycle first.
 
@@ -106,76 +107,54 @@ shadows Tailwind's.
 
 ## Color
 
-Warm stone neutrals + ONE ember accent. Hex is canonical below; convert to oklch
-when writing `globals.css` tokens (the app uses oklch).
+Cool zinc neutrals + ONE brand-blue accent (N00). Hex is canonical below; the app
+writes them as oklch in `globals.css`.
 
 ### Light
 | Token | Hex | Usage |
 |-------|-----|-------|
-| bg          | `#FBFAF8` | page background |
-| surface     | `#FFFFFF` | cards, raised surfaces |
-| surface-2   | `#F6F3EE` | inset panels, table header, rails |
-| ink         | `#2A2723` | primary text |
-| muted       | `#6E675E` | secondary text |
-| border      | `#E7E3DD` | hairline borders |
-| **ember**   | `#A85F24` | primary CTA, active nav, progress, focus |
-| ember-hover | `#94521F` | primary hover |
-| ember-soft  | `#F6EADB` | active-state fill, badges, focus ring |
-| ember-ink   | `#8A4E1E` | ember AS TEXT on light/soft (active-row label, badge text) — passes AA |
-| on-ember    | `#FFFBF6` | text on ember |
-| success     | `#3E9B6C` | success states |
-| warning     | `#C68A0F` | warnings (pushed yellow so it never reads as ember) |
+| bg          | `#FFFFFF` | page background |
+| surface     | `#FFFFFF` | cards, raised surfaces (lifted by a 1px ring + soft shadow, not by fill) |
+| surface-2   | `#F4F4F6` | inset panels, search field, stat chips |
+| sidebar     | `#FAFAFA` | desktop sidebar rail |
+| ink         | `#18181B` | primary text |
+| muted       | `#6B6B73` | secondary text |
+| border      | `#ECECEF` | hairline borders |
+| **brand**   | `#0A66D8` | primary CTA, active nav, progress, focus |
+| brand-hover | `#0855B5` | primary hover |
+| brand-soft  | `#E3EDFC` | active-state fill, badges, selected rows |
+| brand-ink   | `#0852AE` | brand AS TEXT on light/soft (selected row, "See all") — passes AA |
+| on-brand    | `#FFFFFF` | text on brand |
+| success     | `#3E9B6C` | success fills (finished-course bar) |
+| success-ink | `#15803D` | success AS TEXT on white (finished-course %) — passes AA |
+| warning     | `#C68A0F` | warnings |
 | error       | `#C8412F` | errors |
 
-`ember` was darkened to `#A85F24` (from `#BE6E2C`) to fix the primary button label
-failing WCAG AA (see Accessibility). `#A85F24` was already the approved
-`ember-hover` — this promotes an existing color rather than adding a new one,
-keeping the "one ember" promise. `ember-hover` moves down to `#94521F`.
+Home band only (not tokens — literal stops of `.home-band`): brand → `#8F6CF0` →
+`#FF7CC8` → `#FFA98A`, 115°, slanted bottom edge.
 
 ### Dark (deferred — post-v1, see "Not in Scope")
-> v1 ships light-only. This palette is designed and retained for a future dark
-> theme; do not wire a theme toggle now. The player's near-black stage below is
-> separate and always-on.
+> v1 ships light-only. A dark palette for the N00 system has not been designed
+> yet; the old warm-stone dark set was retired with ember. The player's
+> near-black stage is separate and always-on.
 
-| Token | Hex |
-|-------|-----|
-| bg          | `#1C1A17` |
-| surface     | `#242019` |
-| surface-2   | `#2B2620` |
-| ink         | `#F4F1EC` |
-| muted       | `#A39A8D` |
-| border      | `rgba(255,255,255,.10)` |
-| ember       | `#D98A3D` |
-| ember-hover | `#E59A50` |
-| ember-soft  | `rgba(217,138,61,.14)` |
-| on-ember    | `#1C1A17` |
-| success     | `#59B587` |
-| warning     | `#E0B54B` |
-| error       | `#E8695A` |
-
-- **Approach:** restrained. Ember is rare and meaningful — CTA, active state,
-  progress, focus only. Everything else is warm neutral. That restraint is a taste
-  rule, not a contrast workaround — see below.
-- **Ember as text — measured, current numbers.** The darkened `ember` (`#A85F24`)
-  now passes 4.5:1 as small text on `surface`/`bg` (4.85:1 / 4.65:1), so the old
-  blanket "ember is never a small-text color" no longer holds. It still **fails on
-  `ember-soft`** (4.09:1) — and `ember-soft` is exactly where ember text lands in
-  practice (active-row labels, badge text). So `ember-ink` (`#8A4E1E`) stays as the
-  color for ember-as-text, especially on `ember-soft`. Full numbers in Accessibility.
-- **Dark mode:** raise ember lightness, keep saturation calm. Never pure black;
-  the darkest surface is `#1C1A17`.
-- Player stage stays near-black (`#0E0D0B`) with a faint ember radial glow.
+- **Approach:** restrained. Brand blue is rare and meaningful — CTA, active state,
+  progress, focus only. Everything else is neutral.
+- **Brand as text — measured.** `brand` passes 4.5:1 on `surface` (5.38:1) and
+  just clears on `brand-soft` (4.55:1); `brand-ink` is the color for brand-as-text
+  on `brand-soft` anyway (6.29:1), so selected rows keep margin.
+- Player stage stays near-black (`#0E0D0B`).
 
 ### Token vocabulary
 
 Two tiers, and they're not interchangeable:
 
-- **Source tier** — `--ember`, `--ember-hover`, `--ember-soft`, `--ember-ink`,
-  `--on-ember` in `globals.css`. The only place those literals are written.
+- **Source tier** — `--brand`, `--brand-hover`, `--brand-soft`, `--brand-ink`,
+  `--on-brand` in `globals.css`. The only place those literals are written.
 - **Consumption tier** — shadcn names reference the source with `var()`:
-  `--primary: var(--ember)`, `--primary-foreground: var(--on-ember)`,
-  `--ring: var(--ember)`, `--accent: var(--ember-soft)`,
-  `--accent-foreground: var(--ember-ink)`, plus the four `--sidebar-*` equivalents.
+  `--primary: var(--brand)`, `--primary-foreground: var(--on-brand)`,
+  `--ring: var(--brand)`, `--accent: var(--brand-soft)`,
+  `--accent-foreground: var(--brand-ink)`, plus the four `--sidebar-*` equivalents.
 - **Components write the shadcn names** (`bg-primary`, `text-muted-foreground`,
   `border-border`) — that's the vocabulary the codebase already speaks fluently.
   Measured usage: `text-muted-foreground` 99, `border-border` 51, `bg-background`
@@ -188,7 +167,7 @@ Two tiers, and they're not interchangeable:
 - `web/src/design-system.test.ts` enforces the source-appears-once invariant and
   bans the numbered Tailwind palette outside the player; a copy-pasted literal
   fails the suite.
-- This document's hex names (bg / surface / ink / muted / ember…) are the **design
+- This document's hex names (bg / surface / ink / muted / brand…) are the **design
   vocabulary** for discussing and specifying. The shadcn names are what actually
   gets typed in components. Keep the two straight.
 
@@ -207,10 +186,16 @@ Two tiers, and they're not interchangeable:
   8px base gives a crisp, precise feel (tightened from the current 0.625rem/10px).
 
 ## Motion
-- **Approach:** intentional and calm. Nothing bouncy.
-- **Easing:** enter `ease-out`, exit `ease-in`, move `ease-in-out`.
+- **Approach:** intentional and calm. Nothing bouncy in app chrome.
+- **Easing:** enter `ease-out` (house curve `--ease-out-expo`,
+  `cubic-bezier(.23,1,.32,1)`), exit `ease-in`, move `ease-in-out`.
 - **Duration:** micro 100ms, short 180ms, medium 250–400ms, long 400–700ms.
 - Entrances fade + small translate (≤4px). Hover on primary CTA lifts 1px.
+- **Home dashboard exception (N00):** cards rise in once (18px, 750ms, staggered
+  80ms), bars grow from the left, numbers count up, the Continue cover zooms
+  slowly. Rows below the fold play once when they first scroll into view —
+  never again on horizontal scroll. The phone tab bar's active icon pops. All of
+  it is off under `prefers-reduced-motion`.
 
 ## Screen Hierarchy
 
@@ -282,25 +267,18 @@ feels like a *calm private studio* or a *surveillance console*.
 
 - **Contrast:** AA minimum — 4.5:1 for text < 24px (or < 18.66px bold), 3:1 for large
   text and UI-component boundaries.
-- **Ember contrast — measured against the actual oklch tokens in `globals.css`:**
+- **Brand contrast — measured against the actual oklch tokens in `globals.css`:**
 
-  | Text color | on `surface`/card #FFF | on page `bg` #FBFAF8 | on `ember-soft` #F6EADB |
-  |---|---|---|---|
-  | `ember` #A85F24 | 4.85 PASS | 4.65 PASS | 4.09 FAIL |
-  | `ember-ink` #8A4E1E | 6.58 PASS | 6.31 PASS | 5.55 PASS |
+  | Pairing | Ratio |
+  |---|---|
+  | `brand` text on `surface` #FFF | 5.38 PASS |
+  | `brand` text on `brand-soft` | 4.55 PASS (thin — prefer `brand-ink`) |
+  | `brand-ink` on `brand-soft` | 6.29 PASS |
+  | `on-brand` on `brand` (primary button label) | 5.38 PASS |
+  | `on-brand` on `brand-hover` | 7.05 PASS |
+  | `muted` on `surface` / `sidebar` / `surface-2` | 5.28 / 5.06 / 4.81 PASS |
+  | `success-ink` on `surface` | 5.02 PASS |
 
-  The primary button label (`on-ember` on `ember`) is 4.71:1 PASS — the darkening
-  fixed it (`on-ember` on `ember-hover` is 5.85:1). `ember` as a fill/bar against
-  the page is 4.65:1, comfortably over the 3:1 UI-component floor. But `ember`
-  still **fails on `ember-soft`** (4.09:1), which is exactly where ember-colored
-  text lands in practice (active-row labels, badge text) — use `ember-ink`
-  there and anywhere else ember-colored text is unavoidable; otherwise carry ember
-  as fill/bar/dot/icon/ring (a taste preference, not a contrast requirement, now
-  that plain `ember` text passes on `surface`/`bg`). Accepted consequence: `ember`
-  and `ember-ink` are now only 1.36:1 apart — near-identical siblings, known and
-  kept. (Alternative tested and rejected: lightening `ember-soft` until `ember`
-  passed on it pushes `ember-soft` to `#FBF6EF`, 1.03:1 against the page — no
-  longer a visible tint.)
 - **Phantom failures — do not "fix" these:** `success` (#3E9B6C) reads as failing at
   3.44:1 against a page-background estimate, but `bg-success` is used exactly once,
   as a meter *fill* (3.29:1 against the page, passes the 3:1 UI floor), and
@@ -317,7 +295,7 @@ feels like a *calm private studio* or a *surveillance console*.
   phase** — not fixed here.
 - **Touch targets:** ≥ 44×44px for any tappable control (already the roster/list std).
 - **Focus:** every interactive element shows a visible focus ring — the 3px
-  `ember-soft` ring already defined. Never remove outlines without a replacement.
+  `ring` (brand) at reduced opacity. Never remove outlines without a replacement.
 - **Motion:** honor `prefers-reduced-motion` — collapse entrance fade/translate and
   the 1px CTA lift to instant.
 - **Language:** the app is Thai-first and `<html lang="th">` is set, so assistive tech
@@ -325,10 +303,10 @@ feels like a *calm private studio* or a *surveillance console*.
 
 ## Media & Placeholders
 
-- **Course thumbnail (no custom image):** flat `surface-2` tile with the course
-  initial (or a hairline lesson icon) in `muted`. No gradient, no decorative fill.
-  This replaces the preview's ember-gradient placeholder — gradients are banned
-  system-wide, and this is the real, recurring empty surface.
+- **Course thumbnail (no custom image):** on course pages, a flat `surface-2` tile
+  with the course initial in `muted`. On the home dashboard (N00 cards), a
+  brand-blue cover with the initial in white, so the card rows read as art rather
+  than empty boxes (`features/dashboard/home/course-cover.tsx`).
 
 ## Not in Scope (v1)
 
@@ -365,3 +343,8 @@ feels like a *calm private studio* or a *surveillance console*.
 | 2026-07-15 | `web/src/design-system.test.ts` enforces source-appears-once + bans numbered Tailwind palette outside player | Makes the token vocabulary a tested invariant, not just documentation (Q4) |
 | 2026-07-15 | `success`/`warning` "failures" identified as phantoms — no code path renders the failing pairing | Palette-level contrast checks don't reflect actual usage; re-measured against rendered pairings |
 | 2026-07-15 | `--input`/`--border` 1.23:1 contrast failure deferred to Forms phase | Real fix needs a fill distinct from the page background, not a darker border; out of scope here |
+| 2026-11-13 | **N00 adopted (v2.0):** brand accent `ember` → N00 blue `#0A66D8` (tokens renamed `--ember*` → `--brand*`); warm stone → cool zinc neutrals; new `success-ink` | User picked the N00 navbar + dashboard mockup and chose to switch the whole app to its blue rather than re-skin it in ember |
+| 2026-11-13 | Shell = desktop sidebar (256px, folds to a 76px rail) + glass top bar (page title, search, account); phones = top bar + bottom tab bar, no drawer | N00 navbar decision |
+| 2026-11-13 | Home band gradient allowed on `/` only; home motion exception (see Motion) | N00 dashboard decision |
+| 2026-11-13 | Home dashboard shows only real-data stats (watched time, lessons completed, up next); no streak, heatmap, daily goal or notifications | Platform records per-lesson progress only; user chose real data over sample numbers |
+| 2026-11-13 | Typography → Anuphan for Thai and Latin in every role; Bai Jamjuree only on generated cover art; Geist demoted | User asked for the app to match the N00 mockup exactly, and the mockup is set entirely in Anuphan |
