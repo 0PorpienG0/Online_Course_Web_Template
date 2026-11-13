@@ -270,6 +270,9 @@
     animation: home-rise 0.75s var(--ease-out-expo) backwards;
     animation-delay: calc(var(--d, 0) * 80ms);
   }
+  [data-settled] .reveal-item {
+    animation: none;
+  }
   [data-reveal="in"] .reveal-bar {
     transform-origin: left;
     animation: home-grow 1.1s var(--ease-out-expo) backwards;
@@ -339,6 +342,17 @@
   }
 }
 
+/* My courses: a shorter band behind the title. */
+.home-band.home-band-short {
+  height: 230px;
+}
+@media (min-width: 48rem) {
+  .home-band.home-band-short {
+    height: 300px;
+    clip-path: polygon(0 0, 100% 0, 100% 60%, 0 100%);
+  }
+}
+
 /* Horizontal card rows: snap, no visible scrollbar. */
 .home-row {
   scrollbar-width: none;
@@ -346,4 +360,3 @@
 .home-row::-webkit-scrollbar {
   display: none;
 }
-
