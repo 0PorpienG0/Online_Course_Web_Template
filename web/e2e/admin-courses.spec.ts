@@ -60,11 +60,12 @@ test("an admin signs up and is promoted", async () => {
 
   setRole(ADMIN_EMAIL, "admin");
 
-  // The /admin subtree is now reachable (role read fresh per request), and
-  // the shared admin-surfaces registry now lists "Courses" in the nav.
+  // The /admin subtree is now reachable (role read fresh per request). The
+  // list page's own heading is Thai post-redesign (PageTitle "คอร์สทั้งหมด");
+  // the admin layout's own nav header was removed (redundant with the /admin
+  // hub's quick-actions strip and the app sidebar's single "Admin" entry).
   await page.goto("/admin/courses");
-  await expect(page.getByRole("heading", { name: "Courses" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Courses" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "คอร์สทั้งหมด" })).toBeVisible();
 });
 
 test("admin creates a course and is redirected to its editor", async () => {
@@ -91,15 +92,35 @@ test("admin edits the new course's metadata and it persists on reload", async ()
   expect(createdCourseId).toBeTruthy();
   await page.goto(`/admin/courses/${createdCourseId}`);
 
+  // Post-redesign the editor is tabbed (V1 underline composition, defaults to
+  // the "เนื้อหา" content tab) — metadata fields live in the "รายละเอียด"
+  // (Details) panel and are hidden until that tab is activated.
+  await page.getByRole("tab", { name: "รายละเอียด" }).click();
+
   await page.getByLabel("Description").fill(NEW_COURSE_DESCRIPTION);
   await page.getByLabel("Price (THB)").fill("990");
   await page.getByRole("button", { name: /Save changes/ }).click();
 
   await expect(page.getByRole("status")).toContainText(/Saved/);
 
+  // Reload resets the Tabs to its uncontrolled defaultValue ("เนื้อหา") —
+  // re-activate "รายละเอียด" before re-checking the persisted field values.
   await page.reload();
+  await page.getByRole("tab", { name: "รายละเอียด" }).click();
   await expect(page.getByLabel("Description")).toHaveValue(NEW_COURSE_DESCRIPTION);
   await expect(page.getByLabel("Price (THB)")).toHaveValue("990");
+});
+
+test("admin course editor offers a back link to the courses list", async () => {
+  expect(createdCourseId).toBeTruthy();
+  await page.goto(`/admin/courses/${createdCourseId}`);
+
+  const backLink = page.getByRole("link", { name: "คอร์สทั้งหมด" });
+  await expect(backLink).toBeVisible();
+  await backLink.click();
+
+  await expect(page).toHaveURL(/\/admin\/courses$/);
+  await expect(page.getByRole("heading", { name: "คอร์สทั้งหมด" })).toBeVisible();
 });
 
 test("teacher sees only their own course in the courses list", async () => {
@@ -111,7 +132,7 @@ test("teacher sees only their own course in the courses list", async () => {
   makeCourseForTeacher(COURSE_X_ID, COURSE_X_SLUG, COURSE_X_TITLE, TEACHER_A_EMAIL);
 
   await page.goto("/admin/courses");
-  await expect(page.getByRole("heading", { name: "Courses" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "คอร์สทั้งหมด" })).toBeVisible();
 
   await expect(page.getByRole("link", { name: COURSE_X_TITLE })).toBeVisible();
   // The admin-owned course from the earlier tests belongs to a different
@@ -145,6 +166,13 @@ test("admin sees courses from every teacher in the courses list", async () => {
 test("admin deletes the course via type-to-confirm; wrong title keeps the button disabled", async () => {
   expect(createdCourseId).toBeTruthy();
   await page.goto(`/admin/courses/${createdCourseId}`);
+
+  // Post-redesign the delete UI is click-to-reveal: the "โซนอันตราย" (Danger)
+  // tab starts with a plain "ลบคอร์ส" button; clicking it reveals the
+  // original CourseDeleteSection block (unchanged internals — still English,
+  // still gated by exact-title retype) below.
+  await page.getByRole("tab", { name: "โซนอันตราย" }).click();
+  await page.getByRole("button", { name: "ลบคอร์ส" }).click();
 
   const deleteButton = page.getByRole("button", { name: /Delete course/ });
   await expect(deleteButton).toBeDisabled();

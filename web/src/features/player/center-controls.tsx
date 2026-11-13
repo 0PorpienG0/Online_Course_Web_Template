@@ -54,6 +54,7 @@
 //     path interfering.
 
 import { useCallback, useEffect, useRef } from "react";
+import { WATCH_COPY } from "./watch-copy";
 
 // ---------------------------------------------------------------------------
 // Tunables
@@ -502,7 +503,7 @@ export function CenterControls({
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <button
             type="button"
-            aria-label={showPlayButton ? "Play" : "Pause"}
+            aria-label={showPlayButton ? WATCH_COPY.controlBar.play : WATCH_COPY.controlBar.pause}
             onClick={handleButtonClick}
             // Stop pointerdown/pointerup bubbling to the outer layer's own
             // handlers (handlePointerDown/handlePointerUp above) — otherwise a

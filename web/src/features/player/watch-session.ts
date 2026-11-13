@@ -15,6 +15,7 @@ import type {
   PlaybackSession,
   SessionAttachContext,
 } from "./playback-session";
+import { WATCH_COPY } from "./watch-copy";
 
 // ---------------------------------------------------------------------------
 // Bootstrap failure messages
@@ -41,14 +42,13 @@ export type BootstrapFailReason =
  * an explicit, deliberate edit here (the single source of truth).
  */
 export const BOOTSTRAP_MESSAGES: Record<BootstrapFailReason, string> = {
-  misconfigured: "Video unavailable",
-  capped: "You've used up your watch time",
-  expired: "Your access has expired",
-  none: "No access",
-  loggedout: "You've been logged out",
+  misconfigured: WATCH_COPY.bootstrap.misconfigured,
+  capped: WATCH_COPY.bootstrap.capped,
+  expired: WATCH_COPY.bootstrap.expired,
+  none: WATCH_COPY.bootstrap.none,
+  loggedout: WATCH_COPY.bootstrap.loggedout,
   // D5: honest message for pre-MMS iPhones / old browsers.
-  unsupported:
-    "Your browser can't play this video. Update iOS, or open it on a desktop or Android device.",
+  unsupported: WATCH_COPY.bootstrap.unsupported,
 };
 
 // Mint API response shape (200 OK body).

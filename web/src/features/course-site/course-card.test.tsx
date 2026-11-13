@@ -1,128 +1,150 @@
 // @vitest-environment jsdom
 //
-// T6 — CourseCard component tests.
+// CourseCard component tests.
 //
-// Post-pivot: CourseCard only serves ENROLLED surfaces (dashboard grid + "My
-// Courses"), so the price tag is gone and an optional progress bar takes its
-// place. Covers: base link/title rendering, the progress bar + label at a
-// partial value, the "no lessons yet" affordance when total is 0, the
-// no-progress-prop case (no bar at all), and a hard assertion that no baht
-// sign ever renders.
+// Post-pivot the card only serves ENROLLED surfaces (dashboard grid + "My
+// Courses"), so there is no price tag; post-redesign it consumes the
+// `DashboardCourseView` view-model and leads with the cover.
+//
+// Behavioral only — no class-name assertions except where a DESIGN rule IS
+// the class (the flat placeholder, which must never become a gradient).
+// Covers: link/title, the meta line, progress + percent, the next-up row,
+// the zero-lesson and expired affordances, the deliberate absence of the
+// description, and the no-thumbnail placeholder.
 
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { CourseCard } from "./course-card";
-import type { CourseCardData } from "./course-card";
 
-const baseCourse: CourseCardData = {
-  slug: "test-course",
-  title: "Test Course",
-  description: "A course about testing.",
-  thumbnailUrl: null,
-};
+import type { DashboardCourseView } from "@/features/dashboard/dashboard-course-view";
+import { CourseCard } from "./course-card";
+
+function makeView(overrides: Partial<DashboardCourseView> = {}): DashboardCourseView {
+  return {
+    slug: "test-course",
+    title: "Test Course",
+    description: "A course about testing.",
+    thumbnailUrl: null,
+    isExpired: false,
+    chapterCount: 3,
+    lessonCount: 8,
+    completedCount: 3,
+    percentComplete: 38,
+    totalDurationLabel: "3 ชม. 20 นาที",
+    nextUp: {
+      lessonId: "lesson-4",
+      lessonTitle: "State และ Props",
+      chapterTitle: "บทที่ 2: องค์ประกอบพื้นฐาน",
+      label: "Continue",
+    },
+    ...overrides,
+  };
+}
 
 describe("CourseCard", () => {
   it("renders the title and links to /courses/<slug>", () => {
-    render(<CourseCard course={baseCourse} />);
+    render(<CourseCard view={makeView()} />);
 
     const title = screen.getByText("Test Course");
     expect(title).toBeInTheDocument();
     expect(title.tagName).toBe("H3");
-    expect(title.className).toContain("line-clamp-2");
     expect(screen.getByRole("link")).toHaveAttribute("href", "/courses/test-course");
   });
 
-  it("shows a progress bar and label when progress is present", () => {
-    const course: CourseCardData = {
-      ...baseCourse,
-      progress: { completedCount: 3, total: 8 },
-    };
-    render(<CourseCard course={course} />);
+  it("renders the chapter/lesson/duration meta line", () => {
+    render(<CourseCard view={makeView()} />);
 
-    expect(screen.getByText("3 / 8 lessons")).toBeInTheDocument();
+    expect(screen.getByText("3 บท")).toBeInTheDocument();
+    expect(screen.getByText("8 บทเรียน")).toBeInTheDocument();
+    expect(screen.getByText("3 ชม. 20 นาที")).toBeInTheDocument();
+  });
+
+  it("omits the duration from the meta line when it is unknown", () => {
+    render(<CourseCard view={makeView({ totalDurationLabel: null })} />);
+
+    expect(screen.getByText("8 บทเรียน")).toBeInTheDocument();
+    expect(screen.queryByText(/ชม\./)).not.toBeInTheDocument();
+  });
+
+  it("shows the progress meter, the done/total count and the percent", () => {
+    render(<CourseCard view={makeView()} />);
+
+    expect(screen.getByText("3/8 บทเรียน")).toBeInTheDocument();
+    expect(screen.getByText("38%")).toBeInTheDocument();
 
     const bar = screen.getByRole("progressbar");
-    expect(bar).toHaveAttribute("aria-valuenow", "3");
+    expect(bar).toHaveAttribute("aria-valuenow", "38");
     expect(bar).toHaveAttribute("aria-valuemin", "0");
-    expect(bar).toHaveAttribute("aria-valuemax", "8");
+    expect(bar).toHaveAttribute("aria-valuemax", "100");
 
     const fill = bar.firstElementChild as HTMLElement;
-    const width = parseFloat((fill.getAttribute("style") ?? "").replace(/[^0-9.]/g, ""));
-    expect(width).toBeGreaterThanOrEqual(37);
-    expect(width).toBeLessThanOrEqual(38);
+    expect(fill.getAttribute("style") ?? "").toContain("width: 38%");
   });
 
-  it("shows a 'no lessons yet' affordance instead of a bar when total is 0", () => {
-    const course: CourseCardData = {
-      ...baseCourse,
-      progress: { completedCount: 0, total: 0 },
-    };
-    render(<CourseCard course={course} />);
+  it("renders the next-up label and lesson title", () => {
+    render(<CourseCard view={makeView()} />);
 
-    expect(screen.getByText(/no lessons yet/i)).toBeInTheDocument();
-    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.getByText("Continue")).toBeInTheDocument();
+    expect(screen.getByText(/State และ Props/)).toBeInTheDocument();
   });
 
-  it("renders no progress UI when progress is absent", () => {
-    render(<CourseCard course={baseCourse} />);
+  // The picked direction leads with the cover; a blurb under every title
+  // turned the grid into a wall of prose. The field stays in the view-model
+  // for other surfaces, so this guards the card specifically.
+  it("never renders the description, even though the view carries one", () => {
+    const { container } = render(<CourseCard view={makeView()} />);
 
-    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(screen.queryByText(/lessons/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/no lessons yet/i)).not.toBeInTheDocument();
+    expect(container.textContent ?? "").not.toContain("A course about testing.");
   });
 
-  it("renders an Expired badge and hides the progress bar for an expired course", () => {
-    const course: CourseCardData = {
-      ...baseCourse,
-      progress: { completedCount: 3, total: 8 },
-      isExpired: true,
-    };
-    render(<CourseCard course={course} />);
-
-    expect(screen.getByText("Expired")).toBeInTheDocument();
-    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(screen.queryByText("3 / 8 lessons")).not.toBeInTheDocument();
-  });
-
-  it("keeps an expired card as a full link to the course detail page", () => {
-    const course: CourseCardData = { ...baseCourse, isExpired: true };
-    render(<CourseCard course={course} />);
-
-    expect(screen.getByRole("link")).toHaveAttribute(
-      "href",
-      "/courses/test-course",
+  it("shows a 'no lessons' note instead of a meter for a zero-lesson course", () => {
+    render(
+      <CourseCard
+        view={makeView({ lessonCount: 0, completedCount: 0, percentComplete: 0, nextUp: null }) }
+      />,
     );
+
+    expect(screen.getByText("ยังไม่มีบทเรียน")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
-  it("does not show an Expired badge or dimming for a non-expired course", () => {
-    const course: CourseCardData = {
-      ...baseCourse,
-      progress: { completedCount: 3, total: 8 },
-      isExpired: false,
-    };
-    render(<CourseCard course={course} />);
+  // An expired enrollment keeps its structural facts but must never imply
+  // "you were this far along".
+  it("drops every progress affordance and shows an expiry badge when expired", () => {
+    render(<CourseCard view={makeView({ isExpired: true, nextUp: null })} />);
 
-    expect(screen.queryByText("Expired")).not.toBeInTheDocument();
+    expect(screen.getByText("หมดอายุ")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.queryByText("3/8 บทเรียน")).not.toBeInTheDocument();
+    expect(screen.queryByText("38%")).not.toBeInTheDocument();
+
+    // ...but the structural facts survive.
+    expect(screen.getByText("3 บท")).toBeInTheDocument();
+    expect(screen.getByText("8 บทเรียน")).toBeInTheDocument();
+  });
+
+  it("keeps an expired card as a full link to the course page (the renew flow)", () => {
+    render(<CourseCard view={makeView({ isExpired: true, nextUp: null })} />);
+
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/courses/test-course");
+  });
+
+  it("does not show an expiry badge for a live course", () => {
+    render(<CourseCard view={makeView()} />);
+
+    expect(screen.queryByText("หมดอายุ")).not.toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toBeInTheDocument();
   });
 
-  it("never renders a price tag, even with progress and other fields set", () => {
-    const course: CourseCardData = {
-      slug: "priced-course",
-      title: "Priced Course",
-      description: "Should never show a price.",
-      thumbnailUrl: null,
-      progress: { completedCount: 1, total: 4 },
-    };
-    render(<CourseCard course={course} />);
+  it("never renders a price tag", () => {
+    const { container } = render(<CourseCard view={makeView()} />);
 
-    expect(screen.queryByText(/฿/)).not.toBeInTheDocument();
+    expect(container.textContent ?? "").not.toMatch(/฿/);
   });
 
   // DESIGN "Media & Placeholders": no-thumbnail = flat surface-2 tile + the
   // course initial in muted. No gradient, no white text, no drop-shadow.
   it("renders a flat surface-2 placeholder with a muted initial when there is no thumbnail", () => {
-    render(<CourseCard course={baseCourse} />);
+    render(<CourseCard view={makeView()} />);
 
     const initial = screen.getByText("T", { selector: "span[aria-hidden]" });
     expect(initial.className).toContain("text-muted-foreground");
@@ -136,11 +158,7 @@ describe("CourseCard", () => {
   });
 
   it("does not render the initial or a placeholder background when a thumbnail is present", () => {
-    const course: CourseCardData = {
-      ...baseCourse,
-      thumbnailUrl: "https://cdn.example.com/thumb.jpg",
-    };
-    render(<CourseCard course={course} />);
+    render(<CourseCard view={makeView({ thumbnailUrl: "https://cdn.example.com/thumb.jpg" })} />);
 
     expect(screen.queryByText("T", { selector: "span[aria-hidden]" })).not.toBeInTheDocument();
   });

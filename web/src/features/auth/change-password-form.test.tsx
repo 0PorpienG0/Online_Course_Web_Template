@@ -42,13 +42,13 @@ afterEach(() => {
 });
 
 function fillForm(current: string, next: string, confirm: string) {
-  fireEvent.change(screen.getByLabelText(/current password/i), {
+  fireEvent.change(screen.getByLabelText(/รหัสผ่านปัจจุบัน/), {
     target: { value: current },
   });
-  fireEvent.change(screen.getByLabelText(/^new password$/i), {
+  fireEvent.change(screen.getByLabelText(/^รหัสผ่านใหม่$/), {
     target: { value: next },
   });
-  fireEvent.change(screen.getByLabelText(/confirm new password/i), {
+  fireEvent.change(screen.getByLabelText(/ยืนยันรหัสผ่านใหม่/), {
     target: { value: confirm },
   });
 }
@@ -56,9 +56,9 @@ function fillForm(current: string, next: string, confirm: string) {
 describe("ChangePasswordForm", () => {
   it("renders the current, new, and confirm password fields", () => {
     render(<ChangePasswordForm />);
-    expect(screen.getByLabelText(/current password/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/^new password$/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/confirm new password/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/รหัสผ่านปัจจุบัน/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^รหัสผ่านใหม่$/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/ยืนยันรหัสผ่านใหม่/)).toBeInTheDocument();
   });
 
   it("submits current + new password with revokeOtherSessions: false and shows success", async () => {
@@ -66,7 +66,7 @@ describe("ChangePasswordForm", () => {
     render(<ChangePasswordForm />);
 
     fillForm("OldPass1", "NewPass1", "NewPass1");
-    fireEvent.click(screen.getByRole("button", { name: /change password/i }));
+    fireEvent.click(screen.getByRole("button", { name: /เปลี่ยนรหัสผ่าน/ }));
 
     await waitFor(() => expect(mockChangePassword).toHaveBeenCalled());
     expect(mockChangePassword).toHaveBeenCalledWith({
@@ -75,7 +75,7 @@ describe("ChangePasswordForm", () => {
       revokeOtherSessions: false,
     });
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(/password changed/i),
+      expect(screen.getByRole("status")).toHaveTextContent(/เปลี่ยนรหัสผ่านเรียบร้อยแล้ว/),
     );
   });
 
@@ -83,14 +83,14 @@ describe("ChangePasswordForm", () => {
     render(<ChangePasswordForm />);
 
     fillForm("OldPass1", "NewPass1", "Different1");
-    fireEvent.click(screen.getByRole("button", { name: /change password/i }));
+    fireEvent.click(screen.getByRole("button", { name: /เปลี่ยนรหัสผ่าน/ }));
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
-    expect(screen.getByRole("alert")).toHaveTextContent(/don.t match/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/ไม่ตรงกัน/);
     expect(mockChangePassword).not.toHaveBeenCalled();
   });
 
-  it("shows the API error message when changePassword refuses", async () => {
+  it("shows the calm mapped error (never the raw server message) when changePassword refuses", async () => {
     mockChangePassword.mockResolvedValue({
       data: null,
       error: { message: "Invalid password" },
@@ -98,10 +98,11 @@ describe("ChangePasswordForm", () => {
     render(<ChangePasswordForm />);
 
     fillForm("WrongPass1", "NewPass1", "NewPass1");
-    fireEvent.click(screen.getByRole("button", { name: /change password/i }));
+    fireEvent.click(screen.getByRole("button", { name: /เปลี่ยนรหัสผ่าน/ }));
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
-    expect(screen.getByRole("alert")).toHaveTextContent(/invalid password/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/เปลี่ยนรหัสผ่านไม่สำเร็จ/);
+    expect(screen.queryByText(/invalid password/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
@@ -109,10 +110,10 @@ describe("ChangePasswordForm", () => {
     render(<ChangePasswordForm />);
 
     fillForm("SamePass1", "SamePass1", "SamePass1");
-    fireEvent.click(screen.getByRole("button", { name: /change password/i }));
+    fireEvent.click(screen.getByRole("button", { name: /เปลี่ยนรหัสผ่าน/ }));
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
-    expect(screen.getByRole("alert")).toHaveTextContent(/different from your current password/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/ต้องต่างจากรหัสผ่านปัจจุบัน/);
     expect(mockChangePassword).not.toHaveBeenCalled();
   });
 
@@ -121,7 +122,7 @@ describe("ChangePasswordForm", () => {
     render(<ChangePasswordForm redirectTo="/" />);
 
     fillForm("OldPass1", "NewPass1", "NewPass1");
-    fireEvent.click(screen.getByRole("button", { name: /change password/i }));
+    fireEvent.click(screen.getByRole("button", { name: /เปลี่ยนรหัสผ่าน/ }));
 
     await waitFor(() => expect(mockChangePassword).toHaveBeenCalled());
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/"));
@@ -130,20 +131,20 @@ describe("ChangePasswordForm", () => {
 
   it("disables submit while any field is empty", () => {
     render(<ChangePasswordForm />);
-    const submit = screen.getByRole("button", { name: /change password/i });
+    const submit = screen.getByRole("button", { name: /เปลี่ยนรหัสผ่าน/ });
     expect(submit).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText(/current password/i), {
+    fireEvent.change(screen.getByLabelText(/รหัสผ่านปัจจุบัน/), {
       target: { value: "OldPass1" },
     });
     expect(submit).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText(/^new password$/i), {
+    fireEvent.change(screen.getByLabelText(/^รหัสผ่านใหม่$/), {
       target: { value: "NewPass1" },
     });
     expect(submit).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText(/confirm new password/i), {
+    fireEvent.change(screen.getByLabelText(/ยืนยันรหัสผ่านใหม่/), {
       target: { value: "NewPass1" },
     });
     expect(submit).not.toBeDisabled();

@@ -80,7 +80,7 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
       data-testid="app-sidebar"
       data-collapsed={collapsed ? "true" : "false"}
       className={cn(
-        "sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-sidebar-border bg-sidebar px-3 pt-2.5 pb-4 md:flex",
+        "sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-border bg-[#fafafa] px-3 pt-2.5 pb-4 md:flex",
         collapsed ? "w-[76px]" : "w-64",
       )}
     >
@@ -111,7 +111,7 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
               aria-label={collapsed ? label : undefined}
               title={collapsed ? label : undefined}
               className={cn(
-                "relative z-10 flex h-[42px] items-center gap-3 rounded-[10px] text-[14.5px] whitespace-nowrap outline-none transition-[color,background-color,opacity,scale] duration-[250ms] ease-out-expo [-webkit-tap-highlight-color:transparent] focus-visible:ring-3 focus-visible:ring-ring/40 active:scale-[0.96] active:duration-150",
+                "relative z-10 flex h-[42px] items-center gap-3 rounded-[10px] text-[14.5px] whitespace-nowrap outline-none transition-[color,background-color,opacity,scale] duration-[250ms] ease-out-expo [-webkit-tap-highlight-color:transparent] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary active:scale-[0.96] active:duration-150",
                 collapsed ? "justify-center" : "px-[15px]",
                 active
                   ? "font-semibold text-foreground"
@@ -132,7 +132,7 @@ export function AppSidebar({ isStaff }: { isStaff: boolean }) {
         onClick={toggleCollapsed}
         title={collapsed ? "Expand sidebar" : undefined}
         className={cn(
-          "mt-auto flex h-[42px] items-center gap-3 rounded-[10px] text-sm whitespace-nowrap text-muted-foreground outline-none transition-[background-color] duration-200 hover:bg-foreground/5 focus-visible:ring-3 focus-visible:ring-ring/40",
+          "mt-auto flex h-[42px] items-center gap-3 rounded-[10px] text-sm whitespace-nowrap text-muted-foreground outline-none transition-[background-color] duration-200 hover:bg-foreground/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
           collapsed ? "justify-center" : "px-[15px]",
         )}
       >

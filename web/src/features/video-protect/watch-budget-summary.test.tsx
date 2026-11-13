@@ -9,7 +9,7 @@
 //     content-progress and never a percentage of course length.
 //   - Handles the fully-used edge case (remaining === 0) without leaking a
 //     literal "null" into the DOM — formatTotalDuration(0) returns null, so
-//     the component must fall back to an explicit "0m"-style string.
+//     the component must fall back to an explicit "0 นาที"-style string.
 //   - The meter fill width reflects the used-fraction and its bucket drains
 //     green -> amber -> red at the documented thresholds (0.7, 0.9), matching
 //     `watchBudgetMeterColor` in ./watch-budget. The bucket NAMES stay
@@ -52,12 +52,12 @@ describe("WatchBudgetSummary — capped, budget remaining", () => {
     );
   });
 
-  it("shows the remaining budget (7200 - 3000 = 4200s -> \"1h 10m\")", () => {
+  it("shows the remaining budget (7200 - 3000 = 4200s -> \"1 ชม. 10 นาที\")", () => {
     render(
       <WatchBudgetSummary watchSecondsUsed={3000} watchCapSeconds={7200} />,
     );
     expect(screen.getByTestId("watch-budget-summary")).toHaveTextContent(
-      "1h 10m",
+      "1 ชม. 10 นาที",
     );
   });
 
@@ -66,7 +66,7 @@ describe("WatchBudgetSummary — capped, budget remaining", () => {
       <WatchBudgetSummary watchSecondsUsed={3000} watchCapSeconds={7200} />,
     );
     expect(screen.getByTestId("watch-budget-summary")).toHaveTextContent(
-      "50m",
+      "50 นาที",
     );
   });
 });
@@ -78,20 +78,21 @@ describe("WatchBudgetSummary — fully used", () => {
     );
     const node = screen.getByTestId("watch-budget-summary");
     expect(node).toBeInTheDocument();
-    expect(node).toHaveTextContent("0m");
+    expect(node).toHaveTextContent("0 นาที");
     expect(node.textContent).not.toMatch(/null/i);
   });
 
   it("clamps the displayed 'used' to the cap when a beat over-credits past it", () => {
-    // used (7800s = 2h 10m) exceeds cap (7200s = 2h). The line must never read
-    // higher than the allotment, so 'used' displays as the cap, not the overage.
+    // used (7800s = 2 ชม. 10 นาที) exceeds cap (7200s = 2 ชม.). The line must
+    // never read higher than the allotment, so 'used' displays as the cap, not
+    // the overage.
     render(
       <WatchBudgetSummary watchSecondsUsed={7800} watchCapSeconds={7200} />,
     );
     const node = screen.getByTestId("watch-budget-summary");
-    expect(node).toHaveTextContent("2h used of 2h");
-    expect(node).toHaveTextContent("0m left");
-    expect(node.textContent).not.toMatch(/2h 10m/);
+    expect(node).toHaveTextContent("2 ชม. used of 2 ชม.");
+    expect(node).toHaveTextContent("0 นาที left");
+    expect(node.textContent).not.toMatch(/2 ชม. 10 นาที/);
   });
 });
 
@@ -179,8 +180,8 @@ describe("WatchBudgetSummary — visual drain meter (Fix 3a)", () => {
       <WatchBudgetSummary watchSecondsUsed={3000} watchCapSeconds={7200} />,
     );
     const node = screen.getByTestId("watch-budget-summary");
-    expect(node).toHaveTextContent("50m");
-    expect(node).toHaveTextContent("1h 10m");
+    expect(node).toHaveTextContent("50 นาที");
+    expect(node).toHaveTextContent("1 ชม. 10 นาที");
   });
 
   it("keeps the label 'Watch time' distinct from content-progress wording", () => {

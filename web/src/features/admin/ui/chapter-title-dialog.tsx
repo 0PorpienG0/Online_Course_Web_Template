@@ -30,9 +30,19 @@ function ChapterTitleDialog({ open, startSeconds, onConfirm, onCancel }: Chapter
 
   // Blank the field every time the dialog transitions to open, so a reused
   // dialog instance never shows a stale title from a previous chapter.
+  // Derived DURING RENDER (React's documented "adjusting state when a prop
+  // changes" pattern — comparing against the previous value of `open` held in
+  // state, not a ref) rather than in an effect, so the reset lands in the same
+  // commit as the transition — no stale-title flash — and calling setState
+  // synchronously in an effect body is avoided.
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) setTitle("");
+  }
+
   useEffect(() => {
     if (!open) return;
-    setTitle("");
 
     // Dialog (our parent's child) focuses its panel via its own
     // setTimeout(…, 0) effect. React runs child effects before parent

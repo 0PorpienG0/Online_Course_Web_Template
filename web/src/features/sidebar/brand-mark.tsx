@@ -17,7 +17,7 @@ export function BrandMark({
       href="/"
       aria-label={showName ? undefined : APP_SHORT_NAME}
       className={cn(
-        "flex items-center gap-2.5 rounded-lg text-[15px] font-semibold text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/40",
+        "flex items-center gap-2.5 rounded-lg text-[15px] font-semibold text-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
         className,
       )}
     >

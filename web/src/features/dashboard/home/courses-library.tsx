@@ -105,7 +105,7 @@ function Segmented<T extends string>({
             aria-label={iconOnly ? o.label : undefined}
             onClick={() => onChange(o.value)}
             className={cn(
-              "inline-flex h-[34px] items-center gap-[5px] rounded-[9px] text-[13.5px] font-medium whitespace-nowrap outline-none transition-[color,scale] duration-200 active:scale-96 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+              "inline-flex h-[34px] items-center gap-[5px] rounded-[9px] text-[13.5px] font-medium whitespace-nowrap outline-none transition-[color,scale] duration-200 active:scale-96 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
               iconOnly ? "w-9 justify-center [&_svg]:size-[17px]" : "px-[9px]",
               on ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
@@ -133,7 +133,7 @@ function SortMenu({ value, onChange }: { value: CourseSort; onChange: (v: Course
   const current = SORTS.find((s) => s.value === value) ?? SORTS[0];
   return (
     <Menu.Root>
-      <Menu.Trigger className="group/sort inline-flex h-10 items-center gap-1.5 rounded-xl bg-muted pr-2.5 pl-3 text-[13.5px] text-muted-foreground outline-none transition-[background-color,scale] duration-200 hover:bg-foreground/[0.07] focus-visible:ring-2 focus-visible:ring-ring active:scale-96 [&_svg]:size-[15px]">
+      <Menu.Trigger className="group/sort inline-flex h-10 items-center gap-1.5 rounded-xl bg-muted pr-2.5 pl-3 text-[13.5px] text-muted-foreground outline-none transition-[background-color,scale] duration-200 hover:bg-foreground/[0.07] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary active:scale-96 [&_svg]:size-[15px]">
         <SortIcon aria-hidden="true" />
         <span>
           Sort: <b className="font-semibold text-foreground">{current.short}</b>

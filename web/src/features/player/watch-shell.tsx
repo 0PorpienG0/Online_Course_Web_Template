@@ -58,8 +58,9 @@ import {
   type OutlineSummary,
 } from "./outline-core";
 import type { Chapter } from "./chapters";
-import { CourseOutline as CourseOutlineNav } from "@/features/course-site/course-outline";
-import { OutlineProgressHeader } from "@/features/course-site/outline-progress-header";
+import { CourseWatchRail } from "@/features/course-site/course-watch-rail";
+import { OverlayScrollbar } from "@/shared/ui/overlay-scrollbar";
+import { WATCH_COPY } from "./watch-copy";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -391,9 +392,11 @@ export function WatchShell({
       data-testid="watch-shell-coming-soon"
       className="rounded-xl border border-border bg-background p-8 text-center shadow-sm"
     >
-      <h1 className="text-xl font-semibold tracking-tight">Coming soon</h1>
+      <h1 className="text-xl font-semibold tracking-tight">
+        {WATCH_COPY.comingSoonCard.title}
+      </h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        This lesson isn&apos;t available yet — it hasn&apos;t been recorded.
+        {WATCH_COPY.comingSoonCard.description}
       </p>
     </div>
   ) : (
@@ -409,7 +412,6 @@ export function WatchShell({
       // lesson going from coming-soon to recorded) is honored immediately.
       nextLessonId={nextRecordedInFlattenedOrder(outline, currentLessonId)}
       chapters={currentEntry?.chapters}
-      title={currentEntry?.title}
       backHref={`/courses/${courseSlug}`}
       onRequestNext={handleRequestNext}
       onCommitPosition={handleCommitPosition}
@@ -428,27 +430,46 @@ export function WatchShell({
   }
 
   return (
-    <div className="mx-auto max-w-6xl lg:flex lg:gap-8">
-      <div className="lg:flex-1">
-        {backLink}
-        {switchFailedAlert}
-        {player}
-      </div>
-      <div className="mt-8 lg:mt-0 lg:w-80 lg:shrink-0">
-        <div className="space-y-6 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
-          <div className="space-y-2">
-            <OutlineProgressHeader
+    <div className="mx-auto max-w-6xl">
+      {/* backLink/switchFailedAlert render full-width, above the two-column
+          row rather than inside the player column. If they lived inside the
+          player column (as before), the video's own top edge would sit below
+          the rail's top edge by whatever height they occupy -- and that
+          height is conditional (switchFailedAlert only renders on a failed
+          lesson switch), so the misalignment would come and go. Keeping them
+          above BOTH columns means the player and the rail's "Now Playing"
+          heading always start at the same y-position, regardless of whether
+          the alert is showing. */}
+      {backLink}
+      {switchFailedAlert}
+      <div
+        data-testid="watch-shell-columns"
+        className="lg:flex lg:items-stretch lg:gap-8"
+      >
+        <div className="lg:flex-1">{player}</div>
+        {/* Decision 5 (height-lock): `lg:items-stretch` above only stretches
+          THIS flex item's box to match the player column's height. That
+          alone changes nothing visible — `lg:h-full` has to be threaded all
+          the way down to the actual scrollable box (OverlayScrollbar's
+          viewport) for the stretch to reach anything real, since the
+          viewport's `lg:max-h-[calc(100vh-6rem)]` is an independent cap that
+          doesn't care about its ancestors' height on its own. See
+          overlay-scrollbar.tsx and this file's test suite for the full
+          chain. */}
+        <div
+          data-testid="watch-rail-column"
+          className="mt-8 lg:mt-0 lg:h-full lg:w-80 lg:shrink-0"
+        >
+          <OverlayScrollbar className="lg:sticky lg:top-20 lg:h-full lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
+            <CourseWatchRail
+              outline={outline}
+              currentLessonId={currentLessonId}
+              onSelectLesson={handleRailSelect}
               completedCount={summary.completedCount}
               total={summary.total}
               courseTotal={courseTotal}
             />
-          </div>
-          <CourseOutlineNav
-            outline={outline}
-            mode="watch"
-            currentLessonId={currentLessonId}
-            onSelectLesson={handleRailSelect}
-          />
+          </OverlayScrollbar>
         </div>
       </div>
     </div>

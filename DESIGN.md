@@ -301,6 +301,25 @@ feels like a *calm private studio* or a *surveillance console*.
 - **Language:** the app is Thai-first and `<html lang="th">` is set, so assistive tech
   uses Thai pronunciation. Keep it that way.
 
+## Iconography
+
+- **Hairline monochrome, decorative by default.** An icon may anchor or label a
+  data row (e.g. the course-home header's spec-sheet rows), but it stays a quiet
+  hairline glyph: `text-muted-foreground` (monochrome — never a colored or filled
+  icon), `aria-hidden` (the adjacent text carries the meaning; the glyph is
+  structure, not content). The icon column *is* the row's structure; it never
+  competes with the fact beside it.
+- **Icons never carry tone.** Following Security Tone, an expected-limit or
+  warning state recolors the accompanying **text** (`text-warning`), never the
+  glyph — a budget-low row keeps its monochrome `Timer` icon and warns in the
+  words. Tone lives in copy and text color, never by lighting up an icon.
+- **The disclosure chevron.** A collapsible card's one structural icon (first
+  used on the course-home outline's chapter `<summary>`): lucide `ChevronDown`,
+  hairline `text-muted-foreground`, `aria-hidden` — the summary text carries
+  the meaning. It rotates 180° on open via `group-open:` + `transition-transform`
+  (state read straight off `<details>`, no JS). Monochrome always: open/closed
+  is structure, never tone.
+
 ## Media & Placeholders
 
 - **Course thumbnail (no custom image):** on course pages, a flat `surface-2` tile

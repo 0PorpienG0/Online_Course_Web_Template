@@ -20,6 +20,7 @@ import { render, screen, cleanup, act, fireEvent } from "@testing-library/react"
 import React from "react";
 
 import { CenterControls } from "./center-controls";
+import { WATCH_COPY } from "./watch-copy";
 
 // Default props — overridable per test.
 function makeProps(over: Partial<React.ComponentProps<typeof CenterControls>> = {}) {
@@ -122,13 +123,13 @@ describe("CenterControls — inert gate (CC1)", () => {
 describe("CenterControls — persistent button (CC2)", () => {
   it("shows the center play button while paused (any device)", () => {
     render(<CenterControls {...makeProps({ isPlaying: false })} />);
-    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.play })).toBeInTheDocument();
   });
 
   it("hides the center button while playing on desktop", () => {
     render(<CenterControls {...makeProps({ isPlaying: true, isTouch: false })} />);
-    expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+    expect(screen.queryByRole("button", { name: WATCH_COPY.controlBar.play })).toBeNull();
+    expect(screen.queryByRole("button", { name: WATCH_COPY.controlBar.pause })).toBeNull();
   });
 
   it("shows the center pause button while playing on touch with the bar visible", () => {
@@ -137,7 +138,7 @@ describe("CenterControls — persistent button (CC2)", () => {
         {...makeProps({ isPlaying: true, isTouch: true, controlsVisible: true })}
       />,
     );
-    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.pause })).toBeInTheDocument();
   });
 
   it("hides the center pause button while playing on touch when the bar is hidden", () => {
@@ -146,13 +147,13 @@ describe("CenterControls — persistent button (CC2)", () => {
         {...makeProps({ isPlaying: true, isTouch: true, controlsVisible: false })}
       />,
     );
-    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+    expect(screen.queryByRole("button", { name: WATCH_COPY.controlBar.pause })).toBeNull();
   });
 
   it("clicking the center play button toggles immediately (no disambiguation wait)", () => {
     const onTogglePlay = vi.fn();
     render(<CenterControls {...makeProps({ onTogglePlay })} />);
-    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.play }));
     expect(onTogglePlay).toHaveBeenCalledTimes(1);
   });
 
@@ -163,7 +164,7 @@ describe("CenterControls — persistent button (CC2)", () => {
         {...makeProps({ onTogglePlay, isPlaying: true, isTouch: true, controlsVisible: true })}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.pause }));
     expect(onTogglePlay).toHaveBeenCalledTimes(1);
   });
 });
@@ -194,7 +195,7 @@ describe("CenterControls — touch tap on the center button toggles play only (C
         })}
       />,
     );
-    const button = screen.getByRole("button", { name: "Pause" });
+    const button = screen.getByRole("button", { name: WATCH_COPY.controlBar.pause });
 
     fireEvent.pointerDown(button, { pointerType: "touch", clientX: 0, clientY: 0 });
     fireEvent.pointerUp(button, { pointerType: "touch", clientX: 0, clientY: 0 });
@@ -221,7 +222,7 @@ describe("CenterControls — touch tap on the center button toggles play only (C
         })}
       />,
     );
-    const button = screen.getByRole("button", { name: "Play" });
+    const button = screen.getByRole("button", { name: WATCH_COPY.controlBar.play });
 
     fireEvent.pointerDown(button, { pointerType: "touch", clientX: 0, clientY: 0 });
     fireEvent.pointerUp(button, { pointerType: "touch", clientX: 0, clientY: 0 });
@@ -245,7 +246,7 @@ describe("CenterControls — touch tap on the center button toggles play only (C
 describe("CenterControls — scrubbing suppresses center button (CC7)", () => {
   it("hides the center play button while scrubbing (was-playing → paused mid-drag)", () => {
     render(<CenterControls {...makeProps({ isPlaying: false, scrubbing: true })} />);
-    expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
+    expect(screen.queryByRole("button", { name: WATCH_COPY.controlBar.play })).toBeNull();
   });
 
   it("hides the center play button while scrubbing even if the video was already paused", () => {
@@ -254,12 +255,12 @@ describe("CenterControls — scrubbing suppresses center button (CC7)", () => {
         {...makeProps({ isPlaying: false, scrubbing: true, isTouch: true })}
       />,
     );
-    expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
+    expect(screen.queryByRole("button", { name: WATCH_COPY.controlBar.play })).toBeNull();
   });
 
   it("shows the center play button when paused and NOT scrubbing", () => {
     render(<CenterControls {...makeProps({ isPlaying: false, scrubbing: false })} />);
-    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.play })).toBeInTheDocument();
   });
 });
 

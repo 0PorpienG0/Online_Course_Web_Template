@@ -12,12 +12,22 @@ component layer.
 | Phase | Name | State |
 |-------|------|-------|
 | 3 | **Foundation** — tokens, context layer, enforcement | in progress |
-| 4 | **Pilot** — dashboard; extract the component layer on a rendered screen | next |
+| 3.5 | **Kit board** — `shared/ui` primitives + specimens on a real gated route | in review |
+| 4 | **Pilot** — dashboard; extract the component layer on a rendered screen | next — **a gate, not a peer** |
 | 5 | Course outline / player chrome / player overlays | queued |
 | 6 | Forms (owns the input-fill contrast fix below) | queued |
 | 7 | Tables | queued |
 
-Phases 4–7 are parallel once Phase 3's gate passes.
+**Phase 4 gates 5–7; 5, 6 and 7 are parallel with each other once Phase 4 lands.**
+
+> This line previously read "Phases 4–7 are parallel once Phase 3's gate passes." That was
+> **wrong and self-contradicting**, and it is corrected here rather than deleted so nobody
+> re-derives it. Phase 4 is the pilot whose entire deliverable is the component layer that
+> 5–7 consume. Run them alongside 4 and they cannot consume a layer that does not exist yet,
+> so they independently re-decide the same primitives — the exact divergence the kit board's
+> Q6 promoted `badge.tsx` to prevent. It also destroys the pilot's falsifiability: the pilot
+> exists to find out *whether the system works*, and you cannot stake three parallel phases
+> on an answer you have not received.
 
 ---
 
@@ -124,7 +134,7 @@ misattributed to the pilot's *composition* and discredits the pilot method itsel
 5. ~~**Then** change the ember value per Q1~~ ✅
 6. ~~`DESIGN.md` v1.1~~ ✅
 7. ~~The enforcement test per Q4~~ ✅ — **landed between 4 and 5**, not after 6
-8. Render and look — the gate ← **remaining**
+8. Render and look — the gate ← **superseded by the Phase 3.5 kit board** (see below)
 
 **Load-bearing: steps 4 and 5 stay separate commits.** They touch the same lines, so fusing is
 tempting. Step 4 must produce **zero** visual change; step 5 must move **everything** ember.
@@ -135,6 +145,114 @@ unambiguous expected result.
 `--ember`, forget `--ember-hover`). Landing it *after* the recolor would have meant writing the
 guard against an edit it never got to check. Written first it went red at 5 violations, went green
 on the refactor, and then actually vetted step 5. Every commit is green in history.
+
+---
+
+## Phase 3.5 — the kit board, and how it discharges step 8
+
+The kit board (`app/(app)/admin/kit/`, unlisted, inheriting `AdminLayout`'s gate) plus the
+`shared/ui` primitives it pulled out — `badge.tsx`, `empty-state.tsx`, and the `button.tsx` /
+`input.tsx` / `--primary-hover` changes it forced — **supersede Phase 3's step-8 "render and
+look" gate.** Step 8 was a spot-check of four things on existing screens; the board renders
+every primitive on a real gated route, which is strictly stronger.
+
+**The condition on that supersession is that a human actually opened it in a browser.** A board
+nobody looked at discharges nothing. Phase 4 does not start until that review lands as a commit.
+
+**Phase 4 consumes Phase 3.5's output** (`EmptyState`, `Badge`, the button/input contracts), so
+3.5 must be committed before 4 begins. This is the one hard ordering constraint in the redesign
+right now.
+
+---
+
+## Phase 4 — the pilot. Locked 2026-07-15.
+
+**What it is:** build the dashboard for real, treat every question it raises as a bug in the
+system, and let the screen pull the component layer out of itself. The dashboard is
+*shell + screen* — the sidebar is part of the pilot, not context around it.
+
+### The three variants exist to settle a live contradiction
+
+`redesign-strategy` Q6(a) called for three variants differing in *arrangement* (hero-led /
+grid-led / list-led) on frozen tokens. That is not an open-ended aesthetic exploration. It
+resolves a **real doc-vs-code conflict**, found 2026-07-15:
+
+- **`DESIGN.md`'s Screen Hierarchy table says** the dashboard's primary element is the
+  **course grid**, secondary is a **"Welcome heading"**, tertiary is the stat strip.
+- **The shipped code has no welcome heading at all.** It has a `min-h-48` **hero** with a
+  thumbnail, a scrim, and the page's only CTA — unambiguously the loudest thing on screen.
+
+The doc specifies grid-led. The build is hero-led. One of them is wrong, and the variants are
+how we find out which. Do not let a future reader recast this as taste.
+
+### Q4 — variants are REAL routes on a seeded-student fixture
+
+Not HTML prototypes. `kit-board` Q1(b) settled that wireframes cannot verify — a wireframe
+would have drawn 44px buttons while `button.tsx` sat at `h-10`. Three HTML prototypes are
+wireframes wearing a costume and hit the same wall. Q6(a)'s reasoning survives; it inherits
+Q1(b)'s "real route or it cannot verify."
+
+Fixture follows the `kit/_fixtures.ts` pattern (plain data, no JSX, long wrapping Thai titles,
+the one-enrollment case, missing thumbnails) — but it is a **different shape**: it must satisfy
+the real typed props that `DashboardHero` / `CourseCard` / `StatStrip` already take, since the
+variants render the real components.
+
+### Q6 — the variant board lives at `(app)/kit/dashboard/`, NOT under `/admin/kit/`
+
+**The kit board's route choice is structurally wrong for a composition pilot.** `kit-board`
+Q4 knowingly accepted being "boxed in `AdminLayout`'s `max-w-5xl` + admin chrome" — fine for
+primitives, fatal here:
+
+| | Real dashboard | Under `AdminLayout` |
+|---|---|---|
+| Width | `max-w-6xl` (1152px); `DESIGN.md` says 1120px | **`max-w-5xl` (1024px)** |
+| Shell | `AppSidebar` — *part of the pilot* | **admin header + admin nav** |
+
+Width *is* composition. Judging hero-led vs. grid-led at the wrong width, under the wrong
+shell, with a competing header, measures nothing.
+
+So: `(app)/kit/dashboard/page.tsx` — real `AppSidebar`, real width, inheriting the `(app)`
+group's `requireSession` gate (that group is auth-gated by construction ⇒ still zero new auth
+code) **plus a page-level `if (!isStaff) redirect("/")`**, reusing the `resolveIsStaff` helper
+`(app)/layout.tsx` already calls.
+
+**Carry-over trap:** the unlisted guard does **not** follow it. `kit-surface.test.ts` asserts on
+`startsWith("/admin/kit")`, so the new route needs its own one-line guard test.
+
+**Not a breach of `kit-board` Q5(b)'s fixture freeze.** That freeze existed to stop a 6-way
+merge conflict when chunks ran parallel; Q3 above makes Phase 4 a solo gate, and this is a new
+file that never touches `kit/page.tsx`.
+
+### Q5 — the two inherited debts are in scope, because they are one bug
+
+Phase 3 deferred two items to Phase 4 *by name*: the type scale (Q3) and the stat-strip
+hierarchy violation. Both are "**no component owns heading size**." Fixing one hands you the
+other. This does not violate Q5(b)'s demand-driven rule — 25 usages of one copy-pasted triple
+across 23 files is not a supply-side guess, it is the strongest measured demand in the codebase.
+
+**Measured on the dashboard, 2026-07-15 — the collision is collapsed hierarchy, not just
+copy-paste.** Three different levels render *pixel-identically*:
+
+| Element | Class |
+|---|---|
+| Hero course title (`h2`) | `text-2xl font-semibold tracking-tight` |
+| "Your courses" section heading (`h2`) | `text-2xl font-semibold tracking-tight` |
+| Stat **value** (`dd`, `stat-strip.tsx`) | `text-2xl font-semibold tracking-tight` |
+
+`DESIGN.md` says stats are tertiary and must be quieter. They are identical to the section
+heading. The doc's one falsifiable claim — "stats inform, they don't lead" — is measurably
+false today.
+
+**Also found: the populated dashboard has no `<h1>` at all.** The only `h1` in the dashboard
+feature is in `dashboard-empty-state.tsx` (`text-xl`). Zero enrollments ⇒ you get an `h1`;
+*having* courses ⇒ the page starts at `h2`. An a11y gap and the missing-component-layer bug in
+its purest form.
+
+### The real gate — the deceleration curve
+
+`PageTitle` / `SectionHeading` are pre-justified above. **If the dashboard extracts a third and
+fourth primitive nobody predicted, that is the system talking — a finding, not a nuisance.**
+Record it. If screen 12 still extracts, the system is wrong; stop and find out why.
 
 ---
 

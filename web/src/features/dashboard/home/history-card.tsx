@@ -20,7 +20,7 @@ export function HistoryCard({ item, now, delay }: { item: HomeHistoryItem; now: 
   return (
     <Link
       href={`/watch/${item.lessonId}`}
-      className="group/hist reveal-item grid snap-start content-start gap-2 rounded-[14px] outline-none [-webkit-tap-highlight-color:transparent] focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-offset-2"
+      className="group/hist reveal-item grid snap-start content-start gap-2 rounded-[14px] outline-none [-webkit-tap-highlight-color:transparent] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
       style={{ "--d": delay } as React.CSSProperties}
     >
       <div

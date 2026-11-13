@@ -20,7 +20,7 @@ export const STRETCHED_LINK =
   "outline-none after:absolute after:inset-0 after:z-10 after:rounded-[inherit] focus-visible:after:shadow-[inset_0_0_0_2px_var(--brand)]";
 
 export const CTA_PILL =
-  "card-cta relative z-20 inline-flex h-10 flex-none items-center gap-2 rounded-full px-4 text-sm font-medium whitespace-nowrap outline-none transition-[filter,scale,box-shadow] duration-200 active:scale-95 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-offset-2 hover:brightness-[1.12] hover:shadow-[0_6px_16px_-8px_var(--brand)] [&_svg]:size-3.5";
+  "card-cta relative z-20 inline-flex h-10 flex-none items-center gap-2 rounded-full px-4 text-sm font-medium whitespace-nowrap outline-none transition-[filter,scale,box-shadow] duration-200 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary hover:brightness-[1.12] hover:shadow-[0_6px_16px_-8px_var(--brand)] [&_svg]:size-3.5";
 
 export type CourseCardView = "grid" | "list";
 

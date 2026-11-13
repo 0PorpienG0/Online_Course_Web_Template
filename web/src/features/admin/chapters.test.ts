@@ -231,7 +231,7 @@ describe("chapter actions — actorUserId always comes from the session, never t
       startSeconds: 10,
       title: "Intro",
       actorUserId: "attacker",
-    } as any);
+    } as Parameters<typeof createChapterAction>[0] & { actorUserId: string });
 
     const passed = createChapter.mock.calls[0][1];
     expect(passed.actorUserId).toBe("session-user");
@@ -245,7 +245,7 @@ describe("chapter actions — actorUserId always comes from the session, never t
       chapterId: "ch1",
       title: "Renamed",
       actorUserId: "attacker",
-    } as any);
+    } as Parameters<typeof updateChapterTitleAction>[0] & { actorUserId: string });
 
     const passed = updateChapterTitle.mock.calls[0][1];
     expect(passed.actorUserId).toBe("session-user");
@@ -259,7 +259,7 @@ describe("chapter actions — actorUserId always comes from the session, never t
       chapterId: "ch1",
       startSeconds: 42,
       actorUserId: "attacker",
-    } as any);
+    } as Parameters<typeof moveChapterAction>[0] & { actorUserId: string });
 
     const passed = moveChapter.mock.calls[0][1];
     expect(passed.actorUserId).toBe("session-user");
@@ -272,7 +272,7 @@ describe("chapter actions — actorUserId always comes from the session, never t
     await deleteChapterAction({
       chapterId: "ch1",
       actorUserId: "attacker",
-    } as any);
+    } as Parameters<typeof deleteChapterAction>[0] & { actorUserId: string });
 
     const passed = deleteChapter.mock.calls[0][1];
     expect(passed.actorUserId).toBe("session-user");

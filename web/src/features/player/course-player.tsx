@@ -99,12 +99,6 @@ export interface CoursePlayerProps {
    */
   nextLessonId?: string | null;
   /**
-   * Lesson title shown as a top-of-frame overlay inside the player
-   * (YouTube-style). Rides the same `barVisible` auto-hide signal as the
-   * control bar. Omit/empty → no overlay. Non-interactive (label only).
-   */
-  title?: string;
-  /**
    * F12: where the terminal overlay's "Back to course" button navigates.
    * Forwarded verbatim to PlayerCore; defaults to "/courses" there when
    * absent (authoring has no terminal-return concept and never passes this).
@@ -150,7 +144,6 @@ export function CoursePlayer({
   initialPositionSeconds,
   chapters,
   nextLessonId,
-  title,
   backHref,
   onRequestNext,
   onCommitPosition,
@@ -267,7 +260,6 @@ export function CoursePlayer({
           capture={capture}
           onPlayheadReady={onPlayheadReady}
           chapters={chapters}
-          title={title}
           backHref={backHref}
           isFullscreen={fullscreen.isFullscreen}
           isPseudoFullscreen={isPseudoFullscreen}

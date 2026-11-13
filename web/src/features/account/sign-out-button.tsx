@@ -7,9 +7,13 @@ import { signOut } from "@/features/auth/client";
 import { buttonVariants } from "@/shared/ui/button";
 import { cn } from "@/shared/utils/cn";
 
-// T8 — standalone Sign out affordance for the minimal /account page. Mirrors
-// the handleSignOut idiom in nav-auth.tsx (sign out, then router.refresh so
-// the layout's server session guard re-runs and bounces to /login).
+// T8 — standalone sign-out affordance for /account. Mirrors the handleSignOut
+// idiom in account-footer.tsx (sign out, then router.refresh so the layout's server
+// session guard re-runs and bounces to /login).
+//
+// Copy is Thai: the button is part of /account's locked action row, and the
+// account redesign is Thai-first like its sidebar sibling. Only /account
+// renders this component, so the translation is scoped to that page.
 export function SignOutButton() {
   const router = useRouter();
   const [isPending, setIsPending] = useState(false);
@@ -34,7 +38,7 @@ export function SignOutButton() {
       onClick={handleSignOut}
       className={cn(buttonVariants({ variant: "outline" }))}
     >
-      Sign out
+      ออกจากระบบ
     </button>
   );
 }

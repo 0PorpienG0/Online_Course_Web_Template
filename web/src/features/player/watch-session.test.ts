@@ -35,6 +35,7 @@ vi.mock("@/features/video-protect/controller", () => ({
 }));
 
 import { createWatchSession, BOOTSTRAP_MESSAGES } from "./watch-session";
+import { WATCH_COPY } from "./watch-copy";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -286,13 +287,12 @@ describe("BOOTSTRAP_MESSAGES", () => {
   // are the exact strings the terminal overlay renders.
   it("has the expected byte-identical strings", () => {
     expect(BOOTSTRAP_MESSAGES).toEqual({
-      misconfigured: "Video unavailable",
-      capped: "You've used up your watch time",
-      expired: "Your access has expired",
-      none: "No access",
-      loggedout: "You've been logged out",
-      unsupported:
-        "Your browser can't play this video. Update iOS, or open it on a desktop or Android device.",
+      misconfigured: WATCH_COPY.bootstrap.misconfigured,
+      capped: WATCH_COPY.bootstrap.capped,
+      expired: WATCH_COPY.bootstrap.expired,
+      none: WATCH_COPY.bootstrap.none,
+      loggedout: WATCH_COPY.bootstrap.loggedout,
+      unsupported: WATCH_COPY.bootstrap.unsupported,
     });
   });
 });

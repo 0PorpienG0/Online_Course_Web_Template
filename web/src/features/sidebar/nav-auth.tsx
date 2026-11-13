@@ -64,7 +64,7 @@ export function NavAuth({ access = "Lifetime access" }: { access?: string }) {
     <Menu.Root>
       <Menu.Trigger
         aria-label="Account menu"
-        className="grid size-[37px] place-items-center rounded-full p-[2.5px] outline-none transition-[scale] duration-150 active:scale-94 focus-visible:ring-3 focus-visible:ring-ring/40"
+        className="grid size-[37px] place-items-center rounded-full p-[2.5px] outline-none transition-[scale] duration-150 active:scale-94 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
         style={{ background: `conic-gradient(#f97316 0 ${goalPct}%, #e5e5e8 0)` }}
       >
         <span className="grid size-full place-items-center rounded-full bg-[#d9d4ca] text-[13px] font-semibold text-[#4a463f] shadow-[0_0_0_2px_var(--background)]">

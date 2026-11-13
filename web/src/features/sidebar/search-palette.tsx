@@ -181,7 +181,7 @@ export function SearchPalette({
       <Dialog.Trigger
         aria-label="Search"
         className={cn(
-          "grid size-10 place-items-center rounded-full text-foreground outline-none transition-[background-color,scale,box-shadow] duration-200 active:scale-95 hover:bg-foreground/[0.06] focus-visible:ring-3 focus-visible:ring-ring/40",
+          "grid size-10 place-items-center rounded-full text-foreground outline-none transition-[background-color,scale,box-shadow] duration-200 active:scale-95 hover:bg-foreground/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
           "md:mr-1.5 md:flex md:h-[38px] md:w-auto md:items-center md:gap-2 md:rounded-[11px] md:bg-muted md:pr-1.5 md:pl-3 md:text-sm md:text-muted-foreground md:shadow-[inset_0_0_0_1px_rgb(0_0_0/0.04)] md:hover:bg-foreground/[0.07] md:active:scale-100",
           "data-[popup-open]:md:shadow-[inset_0_0_0_1.5px_var(--brand)]",
         )}
@@ -212,7 +212,7 @@ export function SearchPalette({
               onKeyDown={onInputKeyDown}
               className="h-full min-w-0 flex-1 bg-transparent text-[15px] text-foreground caret-primary outline-none placeholder:text-muted-foreground"
             />
-            <Dialog.Close className={cn(KBD, "outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40")}>
+            <Dialog.Close className={cn(KBD, "outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary")}>
               Esc
             </Dialog.Close>
           </div>

@@ -40,7 +40,7 @@ export function TabBar({ isStaff }: { isStaff: boolean }) {
               href={href}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "grid min-h-[52px] content-center justify-items-center gap-[3px] rounded-xl text-[11.5px] tracking-[0.01em] outline-none transition-[color,scale] duration-[250ms] ease-out-expo [-webkit-tap-highlight-color:transparent] focus-visible:ring-3 focus-visible:ring-ring/40 active:scale-[0.96] active:duration-150",
+                "grid min-h-[52px] content-center justify-items-center gap-[3px] rounded-xl text-[11.5px] tracking-[0.01em] outline-none transition-[color,scale] duration-[250ms] ease-out-expo [-webkit-tap-highlight-color:transparent] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary active:scale-[0.96] active:duration-150",
                 active ? "font-semibold text-primary" : "font-medium text-muted-foreground hover:text-foreground",
               )}
             >

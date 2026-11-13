@@ -8,7 +8,7 @@
 // enroll-form.tsx): call the action, surface `{ok:false}` reasons via
 // authzReasonCopy, and on success call router.refresh() so the server-loaded
 // tree (course-tree.ts, read by the page) is re-fetched with the new data —
-// same refresh-after-mutation idiom as nav-auth.tsx/sign-out-button.tsx.
+// same refresh-after-mutation idiom as account-footer.tsx/sign-out-button.tsx.
 //
 // Delete uses a light inline confirm (D13: sections/lessons delete freely —
 // this is NOT the heavy type-to-confirm reserved for whole-course delete in
@@ -19,12 +19,13 @@
 // otherwise unchanged from the original single-flag `pending` model.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import * as tus from "tus-js-client";
 
-import { Button, buttonVariants } from "@/shared/ui/button";
+import { Badge } from "@/shared/ui/badge";
+import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
+import { SectionCollapse } from "@/shared/ui/section-collapse";
 import {
   createSectionAction,
   createLessonAction,
@@ -43,6 +44,15 @@ import {
 import type { AdminCourseTree, AdminLessonRow } from "@/features/admin/content-node-core";
 import { formatLessonDuration } from "@/features/player/outline-core";
 import { authzReasonCopy } from "./authz-reason-copy";
+import {
+  AddRowButton,
+  LessonActions,
+  SectionActions,
+  UploadBlock,
+  addLessonRowLabel,
+  addSectionRowLabel,
+  sectionCollapseLabel,
+} from "./course-tree-row";
 
 const REASON_COPY: Record<string, string> = {
   ...authzReasonCopy,
@@ -69,18 +79,10 @@ export function misconfiguredUploadCopy(isAdmin: boolean): string {
 // rest of the tree (other lessons, other sections, the add-section form).
 // Keyed by lesson id; a lesson with no entry has no in-flight upload this
 // session.
-type LessonUpload =
+export type LessonUpload =
   | { phase: "creating"; progress: number }
   | { phase: "uploading"; progress: number }
   | { phase: "error"; progress: number; message: string };
-
-function statusBadgeText(status: string | null): string {
-  if (status === "finished") return "Video ready";
-  if (status === "uploading") return "Uploading…";
-  if (status === "processing") return "Processing…";
-  if (status === "errored") return "Upload failed";
-  return "Video attached";
-}
 
 function reasonText(reason: string): string {
   return REASON_COPY[reason] ?? "Something went wrong.";
@@ -91,24 +93,26 @@ interface EditTarget {
   title: string;
 }
 
-// T1 — sentinel pending-map keys for forms not tied to an existing node id.
-// Chosen so they cannot collide with real node ids (which come from the DB).
-const ADD_SECTION_PENDING_KEY = "__addSection__";
-
 // Layer 3 — client heartbeat cadence for the upload-liveness deadline. The
 // server's GRACE_MS is 90s (3 intervals), so a single dropped beat (a slow
 // tick, a backgrounded/throttled tab) is tolerated without the deadline
 // lapsing.
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
-// T3 — temp-id generator for optimistic create. A module-level counter
-// (rather than crypto.randomUUID) keeps this deterministic and dependency-
-// free across every runtime (browser, jsdom tests, edge). The `__tmp_`
-// prefix can't collide with real DB ids or ADD_SECTION_PENDING_KEY.
-let tempIdCounter = 0;
-function nextTempId(): string {
-  tempIdCounter += 1;
-  return `__tmp_${tempIdCounter}`;
+// 3b — draft-id generator for the local-only "Add row" flow. A fresh node is
+// inserted into the tree mirror with one of these ids the instant "Add row"
+// is clicked, and it stays purely local (no server call) until the user
+// actually hits Save — see submitDraftCreate below. Distinct prefix from any
+// server id, and distinct from content-video's own temp-id idiom
+// (chapter-authoring-panel.tsx's `__tmp_chapter_`) so the two schemes can
+// never collide even though neither reads the other's ids.
+let draftIdCounter = 0;
+function nextDraftId(): string {
+  draftIdCounter += 1;
+  return `__draft_${draftIdCounter}`;
+}
+function isDraftId(id: string): boolean {
+  return id.startsWith("__draft_");
 }
 
 // T2 — D4: pure optimistic-patch helpers. A node id may be either a section
@@ -336,8 +340,6 @@ export function CourseTreeEditor({
   const [coursePublishMessage, setCoursePublishMessage] = useState<string | null>(null);
   // F11 — per-lesson inline success confirmation, keyed by lesson id.
   const [lessonPublishMessage, setLessonPublishMessage] = useState<Record<string, string>>({});
-  const [newSectionTitle, setNewSectionTitle] = useState("");
-  const [lessonDrafts, setLessonDrafts] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   // T1 — per-node pending map, replacing the old single global `pending`
@@ -454,75 +456,53 @@ export function CourseTreeEditor({
     });
   }
 
-  // T3 — D3: optimistic create. Insert a temp-id row into the mirror
-  // immediately (and clear the draft), mark it pending so its own controls
-  // stay disabled, then fire the action in the background. Success
-  // reconciles the temp id to the real one in place (no refresh — the
-  // mirror IS the new truth, same idiom as runMutation). Failure/throw
-  // reverts by removing the temp row, restores the typed title to the draft
-  // (so a refused add isn't retyped), and refreshes (D2 resync reseeds from
-  // the server), mirroring rename/delete's error path.
-  async function handleAddSection(e: React.FormEvent) {
-    e.preventDefault();
-    const title = newSectionTitle;
-    const tempId = nextTempId();
-    setError(null);
-    setNewSectionTitle("");
-    setTree((t) => patchAddSection(t, tempId, title));
-    setPendingNode(ADD_SECTION_PENDING_KEY);
-    setPendingNode(tempId);
-    try {
-      const res = await createSectionAction({ courseId, title });
-      if (res.ok) {
-        setTree((t) => patchReconcileId(t, tempId, res.nodeId));
-      } else {
-        setTree((t) => patchRemoveNode(t, tempId));
-        setNewSectionTitle(title);
-        setError(reasonText(res.reason));
-        router.refresh();
-      }
-    } catch {
-      setTree((t) => patchRemoveNode(t, tempId));
-      setNewSectionTitle(title);
-      setError("Something went wrong. Refresh and try again.");
-      router.refresh();
-    } finally {
-      clearPendingNode(ADD_SECTION_PENDING_KEY);
-      clearPendingNode(tempId);
+  // 3b — discard an in-progress, never-saved draft row. `editing` is single-
+  // valued, so starting a rename or a second "Add row" while an unsaved
+  // draft exists would otherwise abandon it in place — a real node in the
+  // mirror with an empty title, with nothing pointing `editing` at it
+  // anymore. Called at the top of startEdit, from every rename-form Cancel
+  // button, and from the blur-away handler below. A no-op whenever `editing`
+  // is null or points at a REAL (non-draft) rename in progress, so it's safe
+  // to call unconditionally from all of those call sites.
+  function discardDraftIfAny() {
+    if (editing && isDraftId(editing.id)) {
+      setTree((t) => patchRemoveNode(t, editing.id));
     }
   }
 
-  async function handleAddLesson(e: React.FormEvent, sectionId: string) {
-    e.preventDefault();
-    const title = lessonDrafts[sectionId] ?? "";
-    const tempId = nextTempId();
+  // 3b — "Add row": insert a draft node into the mirror with an empty title
+  // and immediately make it the `editing` target. This is purely local —
+  // patchAddSection/patchAddLesson are the SAME pure patch helpers optimistic
+  // create used, just with an empty title and a draft id instead of a temp
+  // id — so no server call happens until the user hits Save (submitRename ->
+  // submitDraftCreate below). Any previously-abandoned draft is discarded
+  // first, matching startEdit's rule.
+  //
+  // Guarded against a REAL rename in progress elsewhere: `editing` is
+  // single-valued, so setting it to the new draft would otherwise silently
+  // discard a typed-but-unsaved rename with no warning. The Add-row buttons
+  // are already disabled in that state (`addRowDisabled` below); this early
+  // return is defense-in-depth for any other call path.
+  function handleAddSectionRow() {
+    if (editing && !isDraftId(editing.id)) return;
+    discardDraftIfAny();
     setError(null);
-    setLessonDrafts((prev) => ({ ...prev, [sectionId]: "" }));
-    setTree((t) => patchAddLesson(t, sectionId, tempId, title));
-    setPendingNode(sectionId);
-    setPendingNode(tempId);
-    try {
-      const res = await createLessonAction({ sectionId, title });
-      if (res.ok) {
-        setTree((t) => patchReconcileId(t, tempId, res.nodeId));
-      } else {
-        setTree((t) => patchRemoveNode(t, tempId));
-        setLessonDrafts((prev) => ({ ...prev, [sectionId]: title }));
-        setError(reasonText(res.reason));
-        router.refresh();
-      }
-    } catch {
-      setTree((t) => patchRemoveNode(t, tempId));
-      setLessonDrafts((prev) => ({ ...prev, [sectionId]: title }));
-      setError("Something went wrong. Refresh and try again.");
-      router.refresh();
-    } finally {
-      clearPendingNode(sectionId);
-      clearPendingNode(tempId);
-    }
+    const draftId = nextDraftId();
+    setTree((t) => patchAddSection(t, draftId, ""));
+    setEditing({ id: draftId, title: "" });
+  }
+
+  function handleAddLessonRow(sectionId: string) {
+    if (editing && !isDraftId(editing.id)) return;
+    discardDraftIfAny();
+    setError(null);
+    const draftId = nextDraftId();
+    setTree((t) => patchAddLesson(t, sectionId, draftId, ""));
+    setEditing({ id: draftId, title: "" });
   }
 
   function startEdit(node: { id: string; title: string }) {
+    discardDraftIfAny();
     setError(null);
     setEditing({ id: node.id, title: node.title });
   }
@@ -560,9 +540,64 @@ export function CourseTreeEditor({
     }
   }
 
+  // 3b — a draft's Save goes through the REAL create actions instead of
+  // renameNodeAction (a draft id was never sent to the server — there is
+  // nothing to rename). Which action to call is derived from where the
+  // draft id currently sits in the mirror: a top-level `tree.sections` id is
+  // a section draft, one nested under some section's `lessons` is a lesson
+  // draft under that section.
+  //
+  // THE TRAP: on refusal or throw, this deliberately does NOT call
+  // router.refresh() (unlike every other mutation path in this file,
+  // including the optimistic-create path this replaced). The D2 resync
+  // effect above (`if (serverTree !== treeProp) { setTree(treeProp) }`)
+  // replaces the ENTIRE local mirror with server truth the instant a
+  // refresh lands — and a draft never existed server-side, so a refresh
+  // here would silently wipe the user's in-progress typed title out from
+  // under them. Instead: show the error, leave the draft row + `editing`
+  // state exactly as they were so the user can just hit Save again or
+  // explicitly Cancel.
+  async function submitDraftCreate() {
+    if (!editing) return;
+    const draftId = editing.id;
+    const title = editing.title;
+    const isSectionDraft = tree.sections.some((section) => section.id === draftId);
+    const parentSection = isSectionDraft
+      ? null
+      : tree.sections.find((section) => section.lessons.some((lesson) => lesson.id === draftId));
+    if (!isSectionDraft && !parentSection) return; // invariant guard — should be unreachable
+
+    setError(null);
+    setPendingNode(draftId);
+    try {
+      const res = isSectionDraft
+        ? await createSectionAction({ courseId, title })
+        : await createLessonAction({ sectionId: parentSection!.id, title });
+      if (res.ok) {
+        // The draft was inserted with an EMPTY title (Add row starts blank);
+        // everything typed since then only lived in `editing.title`, never
+        // in the tree mirror (there was no rename-in-place to patch it with
+        // until now). Carry the typed title into the mirror in the same
+        // patch pass that swaps the draft id for the real one.
+        setTree((t) => patchReconcileId(patchRenameTitle(t, draftId, title), draftId, res.nodeId));
+        setEditing(null);
+      } else {
+        setError(reasonText(res.reason));
+      }
+    } catch {
+      setError("Something went wrong. Try saving again.");
+    } finally {
+      clearPendingNode(draftId);
+    }
+  }
+
   async function submitRename(e: React.FormEvent) {
     e.preventDefault();
     if (!editing) return;
+    if (isDraftId(editing.id)) {
+      await submitDraftCreate();
+      return;
+    }
     const nodeId = editing.id;
     const title = editing.title;
     await runMutation({
@@ -571,6 +606,19 @@ export function CourseTreeEditor({
       action: () => renameNodeAction({ nodeId, title }),
       onOk: () => setEditing(null),
     });
+  }
+
+  // 3b — blur-away discard. `e.relatedTarget` is the element gaining focus;
+  // `e.currentTarget.contains(...)` distinguishes focus moving WITHIN the
+  // form (Input -> Save/Cancel — keep the draft) from focus truly leaving it
+  // (discard). A no-op whenever `editing` isn't a draft, so it's safe to
+  // wire onto both the section and lesson rename forms unconditionally —
+  // it must never interfere with a REAL rename in progress.
+  function handleRenameFormBlur(e: React.FocusEvent<HTMLFormElement>) {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    if (!editing || !isDraftId(editing.id)) return;
+    discardDraftIfAny();
+    setEditing(null);
   }
 
   async function handleDelete(nodeId: string) {
@@ -768,6 +816,22 @@ export function CourseTreeEditor({
     }
   }
 
+  // 3b — guards "Add row" while a draft's Save is already in flight: without
+  // this, clicking "Add row" again mid-submit would call discardDraftIfAny
+  // and rip the very node out of the mirror that submitDraftCreate is
+  // awaiting a server id for, orphaning the real row it creates (reconcile
+  // would find nothing to swap onto).
+  const draftSubmitting = !!editing && isDraftId(editing.id) && !!pendingNodes[editing.id];
+
+  // Guards "Add row" while a REAL (non-draft) rename is in progress
+  // elsewhere: handleAddSectionRow/handleAddLessonRow both end by pointing
+  // `editing` at the new draft, which — with nothing stopping them — would
+  // silently blow away whatever rename was in progress (typed-but-unsaved
+  // title just vanishes, no warning). `editing` is single-valued by design,
+  // so the fix is to block Add row outright rather than let it clobber.
+  const realRenameInProgress = !!editing && !isDraftId(editing.id);
+  const addRowDisabled = draftSubmitting || realRenameInProgress;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -814,420 +878,230 @@ export function CourseTreeEditor({
           holds one video.
         </p>
       ) : (
-        <ul className="space-y-4">
+        <div className="space-y-6">
           {tree.sections.map((section, sectionIndex) => (
-            <li key={section.id} className="space-y-3 rounded-xl border border-border p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                {editing?.id === section.id ? (
-                  <form onSubmit={submitRename} className="flex min-w-0 flex-1 items-center gap-2">
-                    <Input
-                      aria-label={`Rename section ${section.title}`}
-                      value={editing.title}
-                      onChange={(e) => setEditing({ id: section.id, title: e.target.value })}
-                      className="min-w-0"
-                    />
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={!!pendingNodes[editing.id] || editing.title.trim() === ""}
+            <SectionCollapse
+              key={section.id}
+              triggerLabel={sectionCollapseLabel(section.title)}
+              header={
+                <div className="min-w-0 flex-1 space-y-2">
+                  {editing?.id === section.id ? (
+                    <form
+                      onSubmit={submitRename}
+                      onClick={(e) => e.stopPropagation()}
+                      onBlur={handleRenameFormBlur}
+                      className="flex min-w-0 items-center gap-2"
                     >
-                      Save
-                    </Button>
-                    <Button type="button" variant="outline" size="sm" onClick={() => setEditing(null)}>
-                      Cancel
-                    </Button>
-                  </form>
-                ) : (
-                  <>
-                    <h3 className="min-w-0 break-words font-medium">{section.title}</h3>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon-sm"
-                        aria-label={`Move section ${section.title} up`}
-                        disabled={!!pendingNodes[section.id] || sectionIndex === 0}
-                        onClick={() => void handleReorder(section.id, "up")}
-                      >
-                        ↑
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon-sm"
-                        aria-label={`Move section ${section.title} down`}
-                        disabled={!!pendingNodes[section.id] || sectionIndex === tree.sections.length - 1}
-                        onClick={() => void handleReorder(section.id, "down")}
-                      >
-                        ↓
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
+                      <Input
                         aria-label={`Rename section ${section.title}`}
-                        disabled={!!pendingNodes[section.id]}
-                        onClick={() => startEdit(section)}
+                        value={editing.title}
+                        onChange={(e) => setEditing({ id: section.id, title: e.target.value })}
+                        autoFocus={isDraftId(editing.id)}
+                        className="min-w-0"
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={!!pendingNodes[editing.id] || editing.title.trim() === ""}
                       >
-                        Rename
+                        Save
                       </Button>
                       <Button
                         type="button"
-                        variant="destructive"
+                        variant="outline"
                         size="sm"
-                        aria-label={`Delete section ${section.title}`}
-                        disabled={!!pendingNodes[section.id]}
-                        onClick={() => setConfirmDeleteId(section.id)}
+                        onClick={() => {
+                          discardDraftIfAny();
+                          setEditing(null);
+                        }}
                       >
-                        Delete
+                        Cancel
                       </Button>
+                    </form>
+                  ) : (
+                    <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg bg-secondary/60 px-4 py-3">
+                      <h3 className="min-w-0 break-words font-heading font-semibold tracking-tight">
+                        {section.title}
+                      </h3>
+                      <SectionActions
+                        title={section.title}
+                        index={sectionIndex}
+                        total={tree.sections.length}
+                        disabled={!!pendingNodes[section.id]}
+                        onMoveUp={() => void handleReorder(section.id, "up")}
+                        onMoveDown={() => void handleReorder(section.id, "down")}
+                        onRename={() => startEdit(section)}
+                        onDelete={() => setConfirmDeleteId(section.id)}
+                      />
                     </div>
-                  </>
-                )}
-              </div>
+                  )}
 
-              {confirmDeleteId === section.id && (
-                <div className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
-                  <p className="text-sm text-destructive">
-                    Delete “{section.title}” and its {section.lessons.length} lesson
-                    {section.lessons.length === 1 ? "" : "s"}? This cannot be undone.
-                  </p>
-                  <div className="flex gap-2">
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      size="sm"
-                      disabled={!!pendingNodes[section.id]}
-                      onClick={() => void handleDelete(section.id)}
+                  {confirmDeleteId === section.id && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3"
                     >
-                      Confirm delete
-                    </Button>
-                    <Button type="button" variant="outline" size="sm" onClick={() => setConfirmDeleteId(null)}>
-                      Cancel
-                    </Button>
-                  </div>
+                      <p className="text-sm text-destructive">
+                        Delete “{section.title}” and its {section.lessons.length} lesson
+                        {section.lessons.length === 1 ? "" : "s"}? This cannot be undone.
+                      </p>
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          disabled={!!pendingNodes[section.id]}
+                          onClick={() => void handleDelete(section.id)}
+                        >
+                          Confirm delete
+                        </Button>
+                        <Button type="button" variant="outline" size="sm" onClick={() => setConfirmDeleteId(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
-
-              {section.lessons.length === 0 ? (
-                <p className="pl-4 text-sm text-muted-foreground">
-                  No lessons yet — add a lesson to hold a video.
-                </p>
-              ) : (
-                <ul className="space-y-2 pl-4">
-                  {section.lessons.map((lesson, lessonIndex) => (
-                    <li
-                      key={lesson.id}
-                      className="space-y-2 rounded-lg border border-border/60 px-3 py-2"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        {editing?.id === lesson.id ? (
-                          <form onSubmit={submitRename} className="flex min-w-0 flex-1 items-center gap-2">
-                            <Input
-                              aria-label={`Rename lesson ${lesson.title}`}
-                              value={editing.title}
-                              onChange={(e) => setEditing({ id: lesson.id, title: e.target.value })}
-                              className="min-w-0"
-                            />
-                            <Button
-                              type="submit"
-                              size="sm"
-                              disabled={!!pendingNodes[editing.id] || editing.title.trim() === ""}
+              }
+            >
+              <div className="space-y-3 pt-3">
+                {section.lessons.length === 0 ? (
+                  <p className="pl-5 text-sm text-muted-foreground">
+                    No lessons yet — add a lesson to hold a video.
+                  </p>
+                ) : (
+                  <ul className="space-y-2 border-l border-border pl-5">
+                    {section.lessons.map((lesson, lessonIndex) => (
+                      <li
+                        key={lesson.id}
+                        className="space-y-2 rounded-lg border border-border bg-card p-3 shadow-sm"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          {editing?.id === lesson.id ? (
+                            <form
+                              onSubmit={submitRename}
+                              onBlur={handleRenameFormBlur}
+                              className="flex min-w-0 flex-1 items-center gap-2"
                             >
-                              Save
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setEditing(null)}
-                            >
-                              Cancel
-                            </Button>
-                          </form>
-                        ) : (
-                          <>
-                            <div className="flex min-w-0 items-center gap-2">
-                              <span className="min-w-0 break-words text-sm">{lesson.title}</span>
-                              {formatLessonDuration(lesson.durationSeconds) && (
-                                <span className="text-xs text-muted-foreground">
-                                  {formatLessonDuration(lesson.durationSeconds)}
-                                </span>
-                              )}
-                              {!lesson.published && (
-                                <span className="shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand-ink">
-                                  Draft
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex shrink-0 items-center gap-2">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="icon-sm"
-                                aria-label={`Move lesson ${lesson.title} up`}
-                                disabled={!!pendingNodes[lesson.id] || lessonIndex === 0}
-                                onClick={() => void handleReorder(lesson.id, "up")}
-                              >
-                                ↑
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="icon-sm"
-                                aria-label={`Move lesson ${lesson.title} down`}
-                                disabled={
-                                  !!pendingNodes[lesson.id] ||
-                                  lessonIndex === section.lessons.length - 1
-                                }
-                                onClick={() => void handleReorder(lesson.id, "down")}
-                              >
-                                ↓
-                              </Button>
-                              {lesson.bunnyVideoId !== null &&
-                              lesson.bunnyStatus === "finished" ? (
-                                <Link
-                                  href={`/admin/courses/${courseId}/lessons/${lesson.id}/chapters`}
-                                  aria-label={`Edit chapters for ${lesson.title}`}
-                                  className={buttonVariants({ variant: "outline", size: "sm" })}
-                                >
-                                  Edit chapters
-                                </Link>
-                              ) : (
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  aria-label={`Edit chapters for ${lesson.title}`}
-                                  disabled
-                                  title="Upload a video first"
-                                >
-                                  Edit chapters
-                                </Button>
-                              )}
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                aria-label={
-                                  lesson.published
-                                    ? `Unpublish lesson ${lesson.title}`
-                                    : `Publish lesson ${lesson.title}`
-                                }
-                                disabled={!!pendingNodes[lesson.id]}
-                                onClick={() => void handleToggleLessonPublish(lesson)}
-                              >
-                                {lesson.published ? "Unpublish" : "Publish"}
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
+                              <Input
                                 aria-label={`Rename lesson ${lesson.title}`}
-                                disabled={!!pendingNodes[lesson.id]}
-                                onClick={() => startEdit(lesson)}
+                                value={editing.title}
+                                onChange={(e) => setEditing({ id: lesson.id, title: e.target.value })}
+                                autoFocus={isDraftId(editing.id)}
+                                className="min-w-0"
+                              />
+                              <Button
+                                type="submit"
+                                size="sm"
+                                disabled={!!pendingNodes[editing.id] || editing.title.trim() === ""}
                               >
-                                Rename
+                                Save
                               </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  discardDraftIfAny();
+                                  setEditing(null);
+                                }}
+                              >
+                                Cancel
+                              </Button>
+                            </form>
+                          ) : (
+                            <>
+                              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                <span className="min-w-0 break-words text-sm">{lesson.title}</span>
+                                {formatLessonDuration(lesson.durationSeconds) && (
+                                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                                    {formatLessonDuration(lesson.durationSeconds)}
+                                  </span>
+                                )}
+                                {!lesson.published && <Badge intent="accent">ฉบับร่าง</Badge>}
+                              </div>
+                              <LessonActions
+                                courseId={courseId}
+                                lessonId={lesson.id}
+                                title={lesson.title}
+                                index={lessonIndex}
+                                total={section.lessons.length}
+                                published={lesson.published}
+                                disabled={!!pendingNodes[lesson.id]}
+                                editChaptersEnabled={
+                                  lesson.bunnyVideoId !== null && lesson.bunnyStatus === "finished"
+                                }
+                                onMoveUp={() => void handleReorder(lesson.id, "up")}
+                                onMoveDown={() => void handleReorder(lesson.id, "down")}
+                                onTogglePublish={() => void handleToggleLessonPublish(lesson)}
+                                onRename={() => startEdit(lesson)}
+                                onDelete={() => setConfirmDeleteId(lesson.id)}
+                              />
+                            </>
+                          )}
+                        </div>
+
+                        {lessonPublishMessage[lesson.id] && (
+                          <p role="status" className="text-xs text-muted-foreground">
+                            {lessonPublishMessage[lesson.id]}
+                          </p>
+                        )}
+
+                        {confirmDeleteId === lesson.id && (
+                          <div className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                            <p className="text-sm text-destructive">
+                              Delete “{lesson.title}”? This cannot be undone.
+                            </p>
+                            <div className="flex gap-2">
                               <Button
                                 type="button"
                                 variant="destructive"
                                 size="sm"
-                                aria-label={`Delete lesson ${lesson.title}`}
                                 disabled={!!pendingNodes[lesson.id]}
-                                onClick={() => setConfirmDeleteId(lesson.id)}
+                                onClick={() => void handleDelete(lesson.id)}
                               >
-                                Delete
+                                Confirm delete
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setConfirmDeleteId(null)}
+                              >
+                                Cancel
                               </Button>
                             </div>
-                          </>
-                        )}
-                      </div>
-
-                      {lessonPublishMessage[lesson.id] && (
-                        <p role="status" className="text-xs text-muted-foreground">
-                          {lessonPublishMessage[lesson.id]}
-                        </p>
-                      )}
-
-                      {confirmDeleteId === lesson.id && (
-                        <div className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
-                          <p className="text-sm text-destructive">
-                            Delete “{lesson.title}”? This cannot be undone.
-                          </p>
-                          <div className="flex gap-2">
-                            <Button
-                              type="button"
-                              variant="destructive"
-                              size="sm"
-                              disabled={!!pendingNodes[lesson.id]}
-                              onClick={() => void handleDelete(lesson.id)}
-                            >
-                              Confirm delete
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setConfirmDeleteId(null)}
-                            >
-                              Cancel
-                            </Button>
                           </div>
-                        </div>
-                      )}
+                        )}
 
-                      {(() => {
-                        const upload = uploads[lesson.id];
+                        <UploadBlock
+                          lesson={lesson}
+                          upload={uploads[lesson.id]}
+                          onFile={(file) => void handleVideoFile(lesson, file)}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                )}
 
-                        if (upload && upload.phase === "error") {
-                          return (
-                            <div className="space-y-1">
-                              <p role="alert" className="text-sm text-destructive">
-                                {upload.message}
-                              </p>
-                              <label className={buttonVariants({ variant: "outline", size: "sm" })}>
-                                Retry
-                                <input
-                                  type="file"
-                                  accept="video/*"
-                                  className="sr-only"
-                                  aria-label={`Upload video for ${lesson.title}`}
-                                  onChange={(e) => {
-                                    const file = e.target.files?.[0];
-                                    e.target.value = "";
-                                    if (file) void handleVideoFile(lesson, file);
-                                  }}
-                                />
-                              </label>
-                            </div>
-                          );
-                        }
-
-                        if (upload && upload.phase === "creating") {
-                          return <p className="text-sm text-muted-foreground">Preparing…</p>;
-                        }
-
-                        if (upload && upload.phase === "uploading") {
-                          return (
-                            <div className="space-y-1">
-                              <progress
-                                role="progressbar"
-                                aria-valuenow={upload.progress}
-                                aria-valuemin={0}
-                                aria-valuemax={100}
-                                value={upload.progress}
-                                max={100}
-                                className="w-full"
-                              />
-                              <p className="text-sm text-muted-foreground">
-                                Uploading {upload.progress}%
-                              </p>
-                            </div>
-                          );
-                        }
-
-                        if (lesson.bunnyVideoId !== null) {
-                          // T2 (PR-3B) — an errored lesson (no in-flight
-                          // upload entry — e.g. discovered on load/poll) gets
-                          // the same destructive alert + recovery affordance
-                          // as the in-flight upload.phase === "error" branch
-                          // above, so a failed video isn't a dead end.
-                          if (lesson.bunnyStatus === "errored") {
-                            return (
-                              <div className="space-y-1">
-                                <p role="alert" className="text-sm text-destructive">
-                                  {statusBadgeText(lesson.bunnyStatus)}
-                                </p>
-                                <label className={buttonVariants({ variant: "outline", size: "sm" })}>
-                                  Re-upload
-                                  <input
-                                    type="file"
-                                    accept="video/*"
-                                    className="sr-only"
-                                    aria-label={`Re-upload video for ${lesson.title}`}
-                                    onChange={(e) => {
-                                      const file = e.target.files?.[0];
-                                      e.target.value = "";
-                                      if (file) void handleVideoFile(lesson, file);
-                                    }}
-                                  />
-                                </label>
-                              </div>
-                            );
-                          }
-                          return (
-                            <p
-                              role="status"
-                              aria-live="polite"
-                              className="text-sm text-muted-foreground"
-                            >
-                              {statusBadgeText(lesson.bunnyStatus)}
-                            </p>
-                          );
-                        }
-
-                        return (
-                          <label className={buttonVariants({ variant: "outline", size: "sm" })}>
-                            Add video
-                            <input
-                              type="file"
-                              accept="video/*"
-                              className="sr-only"
-                              aria-label={`Upload video for ${lesson.title}`}
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                e.target.value = "";
-                                if (file) void handleVideoFile(lesson, file);
-                              }}
-                            />
-                          </label>
-                        );
-                      })()}
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <form
-                onSubmit={(e) => void handleAddLesson(e, section.id)}
-                className="flex items-center gap-2 pl-4"
-              >
-                <Input
-                  aria-label={`New lesson title for ${section.title}`}
-                  placeholder="New lesson title"
-                  value={lessonDrafts[section.id] ?? ""}
-                  onChange={(e) =>
-                    setLessonDrafts((prev) => ({ ...prev, [section.id]: e.target.value }))
-                  }
-                />
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={!!pendingNodes[section.id] || (lessonDrafts[section.id] ?? "").trim() === ""}
-                >
-                  Add lesson
-                </Button>
-              </form>
-            </li>
+                <div className="pl-5">
+                  <AddRowButton
+                    label={addLessonRowLabel(section.title)}
+                    disabled={!!pendingNodes[section.id] || addRowDisabled}
+                    onClick={() => handleAddLessonRow(section.id)}
+                  />
+                </div>
+              </div>
+            </SectionCollapse>
           ))}
-        </ul>
+        </div>
       )}
 
-      <form onSubmit={(e) => void handleAddSection(e)} className="flex items-center gap-2">
-        <Input
-          aria-label="New section title"
-          placeholder="New section title"
-          value={newSectionTitle}
-          onChange={(e) => setNewSectionTitle(e.target.value)}
-        />
-        <Button
-          type="submit"
-          disabled={!!pendingNodes[ADD_SECTION_PENDING_KEY] || newSectionTitle.trim() === ""}
-        >
-          Add section
-        </Button>
-      </form>
+      <AddRowButton
+        label={addSectionRowLabel()}
+        disabled={addRowDisabled}
+        onClick={handleAddSectionRow}
+      />
     </div>
   );
 }

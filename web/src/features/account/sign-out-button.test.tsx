@@ -22,17 +22,22 @@ vi.mock("@/features/auth/client", () => ({
 
 import { SignOutButton } from "./sign-out-button";
 
+// The Thai label /account renders. Matched exactly rather than by a loose
+// /sign out/i regex: the point of the assertion is that the button is
+// findable BY ITS ACCESSIBLE NAME in the language the page ships in.
+const SIGN_OUT_LABEL = "ออกจากระบบ";
+
 describe("SignOutButton", () => {
-  it("renders a Sign out button", () => {
+  it("renders a sign-out button labelled in Thai", () => {
     render(<SignOutButton />);
 
-    expect(screen.getByRole("button", { name: /sign out/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: SIGN_OUT_LABEL })).toBeInTheDocument();
   });
 
   it("calls signOut then router.refresh on click", async () => {
     render(<SignOutButton />);
 
-    fireEvent.click(screen.getByRole("button", { name: /sign out/i }));
+    fireEvent.click(screen.getByRole("button", { name: SIGN_OUT_LABEL }));
 
     await waitFor(() => {
       expect(mockSignOut).toHaveBeenCalled();
@@ -44,7 +49,7 @@ describe("SignOutButton", () => {
     mockSignOut.mockRejectedValueOnce(new Error("network failure"));
     render(<SignOutButton />);
 
-    const button = screen.getByRole("button", { name: /sign out/i });
+    const button = screen.getByRole("button", { name: SIGN_OUT_LABEL });
     fireEvent.click(button);
 
     await waitFor(() => {

@@ -24,12 +24,27 @@ import type { UseFullscreenResult } from "./use-fullscreen";
 import type { ThumbnailFrame } from "./thumbnail-frame";
 import type { NormalizedChapter } from "./chapters";
 import { isIOS } from "@/shared/utils/is-ios";
+import { WATCH_COPY } from "./watch-copy";
 
 // ---------------------------------------------------------------------------
 // Mock: isIOS (H3 — hides the graduated volume slider on iOS; Mute stays).
 // Default false so all pre-existing tests keep exercising the non-iOS path.
 // ---------------------------------------------------------------------------
 vi.mock("@/shared/utils/is-ios", () => ({ isIOS: vi.fn(() => false) }));
+
+// ---------------------------------------------------------------------------
+// Mock: next/navigation's useSearchParams — ControlBar reads `?sheetVariant=`
+// directly from it (rather than a threaded prop) to switch the panel-surface
+// variant (panel-surface.ts). Follows the same vi.mock("next/navigation", …)
+// pattern app-sidebar.test.tsx already uses for usePathname. Mutable module-
+// level string so individual tests can set the query before rendering;
+// resets to "" (no params → resolveSheetVariant falls back to "v1") in
+// afterEach so tests don't leak state into each other.
+// ---------------------------------------------------------------------------
+let mockSearchParamsString = "";
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(mockSearchParamsString),
+}));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -196,6 +211,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  // Reset the mocked search-params string so a variant set by one test never
+  // leaks into the next (default resolves to "v1" — see the mock above).
+  mockSearchParamsString = "";
 });
 
 // ===========================================================================
@@ -205,45 +223,45 @@ afterEach(() => {
 describe("ControlBar — play/pause button (CB1)", () => {
   it("has aria-label='Play' when not playing", () => {
     renderBar({ state: { isPlaying: false } });
-    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.play })).toBeInTheDocument();
   });
 
   it("is disabled when canPlay is false", () => {
     renderBar({ canPlay: false, state: { isPlaying: false } });
-    expect(screen.getByRole("button", { name: "Play" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.play })).toBeDisabled();
   });
 
   it("is enabled when canPlay is true and not playing", () => {
     renderBar({ canPlay: true, state: { isPlaying: false } });
-    expect(screen.getByRole("button", { name: "Play" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.play })).not.toBeDisabled();
   });
 
   it("calls togglePlay when clicked (not playing)", () => {
     const togglePlay = vi.fn();
     renderBar({ controls: { togglePlay }, canPlay: true, state: { isPlaying: false } });
-    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.play }));
     expect(togglePlay).toHaveBeenCalledTimes(1);
   });
 
   it("has aria-label='Pause' when playing", () => {
     renderBar({ state: { isPlaying: true } });
-    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.pause })).toBeInTheDocument();
   });
 
   it("calls togglePlay when clicked while playing", () => {
     const togglePlay = vi.fn();
     renderBar({ controls: { togglePlay }, canPlay: true, state: { isPlaying: true } });
-    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.pause }));
     expect(togglePlay).toHaveBeenCalledTimes(1);
   });
 
-  // Critical: an existing test suite finds the button by /play/i — must not be
-  // labelled "Play/Pause".
-  it("aria-label is exactly 'Play' while paused (not 'Play/Pause')", () => {
+  // Critical: an existing test suite finds the button by its exact play label
+  // — must not be labelled a combined "play/pause" string.
+  it("aria-label is exactly the play label while paused (not a combined 'play/pause' label)", () => {
     renderBar({ state: { isPlaying: false } });
-    // getByRole with exact name "Play" would fail if labeled "Play/Pause".
-    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Play/Pause" })).toBeNull();
+    // getByRole with the exact play name would fail if labeled a combined string.
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.play })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "เล่น/หยุดชั่วคราว" })).toBeNull();
   });
 });
 
@@ -254,30 +272,30 @@ describe("ControlBar — play/pause button (CB1)", () => {
 describe("ControlBar — mute button (CB2)", () => {
   it("has aria-label='Mute' when not muted and volume > 0", () => {
     renderBar({ state: { muted: false, volume: 0.8 } });
-    expect(screen.getByRole("button", { name: "Mute" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.mute })).toBeInTheDocument();
   });
 
   it("has aria-label='Unmute' when muted", () => {
     renderBar({ state: { muted: true, volume: 0.8 } });
-    expect(screen.getByRole("button", { name: "Unmute" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.unmute })).toBeInTheDocument();
   });
 
   it("has aria-label='Unmute' when volume is 0 (even if not muted)", () => {
     renderBar({ state: { muted: false, volume: 0 } });
-    expect(screen.getByRole("button", { name: "Unmute" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.unmute })).toBeInTheDocument();
   });
 
   it("calls toggleMute when clicked", () => {
     const toggleMute = vi.fn();
     renderBar({ controls: { toggleMute }, state: { muted: false, volume: 0.8 } });
-    fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.mute }));
     expect(toggleMute).toHaveBeenCalledTimes(1);
   });
 
   it("calls toggleMute when clicked while muted", () => {
     const toggleMute = vi.fn();
     renderBar({ controls: { toggleMute }, state: { muted: true, volume: 0.8 } });
-    fireEvent.click(screen.getByRole("button", { name: "Unmute" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.unmute }));
     expect(toggleMute).toHaveBeenCalledTimes(1);
   });
 });
@@ -289,25 +307,25 @@ describe("ControlBar — mute button (CB2)", () => {
 describe("ControlBar — volume slider (CB3)", () => {
   it("renders a range input with aria-label='Volume'", () => {
     renderBar();
-    expect(screen.getByRole("slider", { name: "Volume" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: WATCH_COPY.controlBar.volume })).toBeInTheDocument();
   });
 
   it("value reflects state.volume when not muted", () => {
     renderBar({ state: { muted: false, volume: 0.6 } });
-    const slider = screen.getByRole("slider", { name: "Volume" }) as HTMLInputElement;
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.controlBar.volume }) as HTMLInputElement;
     expect(Number(slider.value)).toBeCloseTo(0.6);
   });
 
   it("value is 0 when state.muted is true", () => {
     renderBar({ state: { muted: true, volume: 0.8 } });
-    const slider = screen.getByRole("slider", { name: "Volume" }) as HTMLInputElement;
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.controlBar.volume }) as HTMLInputElement;
     expect(Number(slider.value)).toBe(0);
   });
 
   it("calls setVolume with numeric value on change", () => {
     const setVolume = vi.fn();
     renderBar({ controls: { setVolume }, state: { muted: false, volume: 0.5 } });
-    const slider = screen.getByRole("slider", { name: "Volume" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.controlBar.volume });
     fireEvent.change(slider, { target: { value: "0.3" } });
     expect(setVolume).toHaveBeenCalledTimes(1);
     expect(setVolume).toHaveBeenCalledWith(0.3);
@@ -315,7 +333,7 @@ describe("ControlBar — volume slider (CB3)", () => {
 
   it("has min=0, max=1, step=0.05", () => {
     renderBar();
-    const slider = screen.getByRole("slider", { name: "Volume" }) as HTMLInputElement;
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.controlBar.volume }) as HTMLInputElement;
     expect(slider.min).toBe("0");
     expect(slider.max).toBe("1");
     expect(slider.step).toBe("0.05");
@@ -331,25 +349,25 @@ describe("ControlBar — speed control (CB4)", () => {
   // bottom-sheet was removed — D9). The assertions below tolerate a count of one
   // (`getAll(...).length >= 1` / `[0]`); they remain valid with the single copy.
   function openPanel() {
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
   }
 
   it("shows a pill button with the current rate label (e.g. '1×')", () => {
     renderBar({ playbackRate: 1 });
-    expect(screen.getByRole("button", { name: /^speed$/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^speed$/i }).textContent).toContain("1×");
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }).textContent).toContain("1×");
   });
 
   it("shows '1.5×' when playbackRate is 1.5", () => {
     renderBar({ playbackRate: 1.5 });
-    const pill = screen.getByRole("button", { name: /^speed$/i });
+    const pill = screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label });
     expect(pill.textContent).toContain("1.5×");
   });
 
   it("panel is closed initially (the speed slider is not rendered)", () => {
     renderBar({ playbackRate: 1 });
-    expect(screen.queryAllByRole("slider", { name: "Playback speed" })).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: "Set speed to 1.25" })).toBeNull();
+    expect(screen.queryAllByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel })).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: `${WATCH_COPY.controlBar.speed.setToPrefix} 1.25` })).toBeNull();
   });
 
   it("opens the rich panel (slider + preset chips) when the pill is clicked", () => {
@@ -357,15 +375,15 @@ describe("ControlBar — speed control (CB4)", () => {
     openPanel();
     // Slider present (one per responsive container).
     expect(
-      screen.getAllByRole("slider", { name: "Playback speed" }).length,
+      screen.getAllByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel }).length,
     ).toBeGreaterThanOrEqual(1);
     // The five preset chips — and crucially NOT the removed 0.5 option.
     for (const value of ["1", "1.25", "1.5", "2", "3"]) {
       expect(
-        screen.getAllByRole("button", { name: `Set speed to ${value}` }).length,
+        screen.getAllByRole("button", { name: `${WATCH_COPY.controlBar.speed.setToPrefix} ${value}` }).length,
       ).toBeGreaterThanOrEqual(1);
     }
-    expect(screen.queryByRole("button", { name: "Set speed to 0.5" })).toBeNull();
+    expect(screen.queryByRole("button", { name: `${WATCH_COPY.controlBar.speed.setToPrefix} 0.5` })).toBeNull();
   });
 
   it("renders the rate readout with two decimals", () => {
@@ -377,21 +395,21 @@ describe("ControlBar — speed control (CB4)", () => {
   it("shows the 'Normal' caption only at 1.0×", () => {
     renderBar({ playbackRate: 1 });
     openPanel();
-    expect(screen.getAllByText("Normal").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(WATCH_COPY.controlBar.speed.normal).length).toBeGreaterThanOrEqual(1);
 
     cleanup();
     renderBar({ playbackRate: 1.5 });
     openPanel();
-    expect(screen.queryByText("Normal")).toBeNull();
+    expect(screen.queryByText(WATCH_COPY.controlBar.speed.normal)).toBeNull();
   });
 
   it("marks only the exactly-matching preset chip as aria-pressed", () => {
     renderBar({ playbackRate: 1.25 });
     openPanel();
-    for (const chip of screen.getAllByRole("button", { name: "Set speed to 1.25" })) {
+    for (const chip of screen.getAllByRole("button", { name: `${WATCH_COPY.controlBar.speed.setToPrefix} 1.25` })) {
       expect(chip).toHaveAttribute("aria-pressed", "true");
     }
-    for (const chip of screen.getAllByRole("button", { name: "Set speed to 1" })) {
+    for (const chip of screen.getAllByRole("button", { name: `${WATCH_COPY.controlBar.speed.setToPrefix} 1` })) {
       expect(chip).toHaveAttribute("aria-pressed", "false");
     }
   });
@@ -400,7 +418,9 @@ describe("ControlBar — speed control (CB4)", () => {
     renderBar({ playbackRate: 1.35 });
     openPanel();
     const pressed = screen
-      .getAllByRole("button", { name: /^Set speed to / })
+      .getAllByRole("button", {
+        name: new RegExp(`^${WATCH_COPY.controlBar.speed.setToPrefix} `),
+      })
       .filter((b) => b.getAttribute("aria-pressed") === "true");
     expect(pressed).toHaveLength(0);
   });
@@ -410,11 +430,11 @@ describe("ControlBar — speed control (CB4)", () => {
     renderBar({ playbackRate: 1, onPlaybackRateChange });
     openPanel();
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Set speed to 1.5" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: `${WATCH_COPY.controlBar.speed.setToPrefix} 1.5` })[0]);
 
     expect(onPlaybackRateChange).toHaveBeenCalledTimes(1);
     expect(onPlaybackRateChange).toHaveBeenCalledWith(1.5);
-    expect(screen.queryByRole("button", { name: "Set speed to 1.5" })).toBeNull();
+    expect(screen.queryByRole("button", { name: `${WATCH_COPY.controlBar.speed.setToPrefix} 1.5` })).toBeNull();
   });
 
   it("calls onPlaybackRateChange when the slider is dragged", () => {
@@ -422,7 +442,7 @@ describe("ControlBar — speed control (CB4)", () => {
     renderBar({ playbackRate: 1, onPlaybackRateChange });
     openPanel();
 
-    const slider = screen.getAllByRole("slider", { name: "Playback speed" })[0];
+    const slider = screen.getAllByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel })[0];
     fireEvent.change(slider, { target: { value: "1.35" } });
     expect(onPlaybackRateChange).toHaveBeenCalledWith(1.35);
   });
@@ -434,11 +454,11 @@ describe("ControlBar — speed control (CB4)", () => {
     renderBar({ playbackRate: 1 });
     openPanel();
     expect(
-      screen.getAllByRole("slider", { name: "Playback speed" }).length,
+      screen.getAllByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel }).length,
     ).toBeGreaterThanOrEqual(1);
 
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
-    expect(screen.queryAllByRole("slider", { name: "Playback speed" })).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
+    expect(screen.queryAllByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel })).toHaveLength(0);
   });
 });
 
@@ -449,25 +469,25 @@ describe("ControlBar — speed control (CB4)", () => {
 describe("ControlBar — fullscreen button (CB5)", () => {
   it("has aria-label='Enter fullscreen' when not in fullscreen", () => {
     renderBar({ fullscreen: { isFullscreen: false } });
-    expect(screen.getByRole("button", { name: "Enter fullscreen" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.enterFullscreen })).toBeInTheDocument();
   });
 
   it("has aria-label='Exit fullscreen' when in fullscreen", () => {
     renderBar({ fullscreen: { isFullscreen: true } });
-    expect(screen.getByRole("button", { name: "Exit fullscreen" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.exitFullscreen })).toBeInTheDocument();
   });
 
   it("calls fullscreen.toggle when clicked (not fullscreen)", () => {
     const toggle = vi.fn();
     renderBar({ fullscreen: { isFullscreen: false, toggle } });
-    fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.enterFullscreen }));
     expect(toggle).toHaveBeenCalledTimes(1);
   });
 
   it("calls fullscreen.toggle when clicked (in fullscreen)", () => {
     const toggle = vi.fn();
     renderBar({ fullscreen: { isFullscreen: true, toggle } });
-    fireEvent.click(screen.getByRole("button", { name: "Exit fullscreen" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.exitFullscreen }));
     expect(toggle).toHaveBeenCalledTimes(1);
   });
 });
@@ -482,9 +502,9 @@ describe("ControlBar — transport order (CB6)", () => {
     const labels = screen
       .getAllByRole("button")
       .map((b) => b.getAttribute("aria-label"));
-    const playIdx = labels.indexOf("Play");
-    const backIdx = labels.indexOf("Back 10 seconds");
-    const fwdIdx = labels.indexOf("Forward 10 seconds");
+    const playIdx = labels.indexOf(WATCH_COPY.controlBar.play);
+    const backIdx = labels.indexOf(`${WATCH_COPY.controlBar.backPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}`);
+    const fwdIdx = labels.indexOf(`${WATCH_COPY.controlBar.forwardPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}`);
     expect(playIdx).toBeGreaterThanOrEqual(0);
     expect(playIdx).toBeLessThan(backIdx);
     expect(backIdx).toBeLessThan(fwdIdx);
@@ -494,7 +514,7 @@ describe("ControlBar — transport order (CB6)", () => {
     const onSkip = vi.fn();
     const seekBy = vi.fn();
     renderBar({ onSkip, controls: { seekBy } });
-    fireEvent.click(screen.getByRole("button", { name: "Back 10 seconds" }));
+    fireEvent.click(screen.getByRole("button", { name: `${WATCH_COPY.controlBar.backPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}` }));
     expect(onSkip).toHaveBeenCalledWith(-10);
     expect(seekBy).not.toHaveBeenCalled();
   });
@@ -502,14 +522,14 @@ describe("ControlBar — transport order (CB6)", () => {
   it("Forward routes through onSkip(skipSeconds)", () => {
     const onSkip = vi.fn();
     renderBar({ onSkip });
-    fireEvent.click(screen.getByRole("button", { name: "Forward 10 seconds" }));
+    fireEvent.click(screen.getByRole("button", { name: `${WATCH_COPY.controlBar.forwardPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}` }));
     expect(onSkip).toHaveBeenCalledWith(10);
   });
 
   it("button labels and skip magnitude reflect a custom skipSeconds", () => {
     const onSkip = vi.fn();
     renderBar({ onSkip, skipSeconds: 30 });
-    fireEvent.click(screen.getByRole("button", { name: "Forward 30 seconds" }));
+    fireEvent.click(screen.getByRole("button", { name: `${WATCH_COPY.controlBar.forwardPrefix} 30 ${WATCH_COPY.controlBar.secondsUnit}` }));
     expect(onSkip).toHaveBeenCalledWith(30);
   });
 });
@@ -521,7 +541,7 @@ describe("ControlBar — transport order (CB6)", () => {
 describe("ControlBar — no inline quality button (CB7)", () => {
   it("does not render a standalone Quality button in the control row", () => {
     renderBar({ qualityLevels: [{ index: 0, height: 1080 }] });
-    expect(screen.queryByRole("button", { name: "Quality" })).toBeNull();
+    expect(screen.queryByRole("button", { name: WATCH_COPY.controlBar.settings.quality })).toBeNull();
   });
 });
 
@@ -531,7 +551,7 @@ describe("ControlBar — no inline quality button (CB7)", () => {
 
 describe("ControlBar — settings gear menu (CB8)", () => {
   function openSettings() {
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
   }
 
   it("root menu has no Subtitles/CC row", () => {
@@ -543,9 +563,9 @@ describe("ControlBar — settings gear menu (CB8)", () => {
   it("root menu shows Keyboard shortcuts but no Playback speed row", () => {
     renderBar();
     openSettings();
-    expect(screen.getByText("Keyboard shortcuts")).toBeInTheDocument();
+    expect(screen.getByText(WATCH_COPY.controlBar.settings.keyboardShortcuts)).toBeInTheDocument();
     // Speed was removed from the gear menu — it now lives in the inline panel.
-    expect(screen.queryByText("Playback speed")).toBeNull();
+    expect(screen.queryByText(WATCH_COPY.controlBar.speed.playbackAriaLabel)).toBeNull();
   });
 });
 
@@ -564,46 +584,46 @@ describe("ControlBar — quality submenu (CB9)", () => {
   ];
 
   function openSettings() {
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
   }
 
   it("hides the Quality row when only one level exists", () => {
     renderBar({ qualityLevels: [{ index: 0, height: 1080 }] });
     openSettings();
-    expect(screen.queryByText("Quality")).toBeNull();
+    expect(screen.queryByText(WATCH_COPY.controlBar.settings.quality)).toBeNull();
   });
 
   it("hides the Quality row when no levels exist", () => {
     renderBar({ qualityLevels: [] });
     openSettings();
-    expect(screen.queryByText("Quality")).toBeNull();
+    expect(screen.queryByText(WATCH_COPY.controlBar.settings.quality)).toBeNull();
   });
 
   it("lists allowlisted resolutions ascending then Auto last (240p filtered out)", () => {
     renderBar({ qualityLevels: LEVELS, currentQuality: -1 });
     openSettings();
-    fireEvent.click(screen.getByText("Quality"));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.quality));
     const labels = screen
       .getAllByRole("menuitemradio")
       .map((el) => el.getAttribute("aria-label"));
     expect(labels).toEqual([
-      "Set quality to 360p",
-      "Set quality to 720p",
-      "Set quality to 1080p",
-      "Set quality to Auto",
+      `${WATCH_COPY.controlBar.settings.setToPrefix} 360p`,
+      `${WATCH_COPY.controlBar.settings.setToPrefix} 720p`,
+      `${WATCH_COPY.controlBar.settings.setToPrefix} 1080p`,
+      WATCH_COPY.controlBar.settings.setToAuto,
     ]);
     // 240p comes from Bunny but must not appear in the manual chooser.
     expect(
-      screen.queryByRole("menuitemradio", { name: "Set quality to 240p" }),
+      screen.queryByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.settings.setToPrefix} 240p` }),
     ).toBeNull();
   });
 
   it("marks Auto as checked when currentQuality is -1", () => {
     renderBar({ qualityLevels: LEVELS, currentQuality: -1 });
     openSettings();
-    fireEvent.click(screen.getByText("Quality"));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.quality));
     expect(
-      screen.getByRole("menuitemradio", { name: "Set quality to Auto" }),
+      screen.getByRole("menuitemradio", { name: WATCH_COPY.controlBar.settings.setToAuto }),
     ).toHaveAttribute("aria-checked", "true");
   });
 
@@ -611,47 +631,47 @@ describe("ControlBar — quality submenu (CB9)", () => {
     const onQualityChange = vi.fn();
     renderBar({ qualityLevels: LEVELS, currentQuality: -1, onQualityChange });
     openSettings();
-    fireEvent.click(screen.getByText("Quality"));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Set quality to 1080p" }));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.quality));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.settings.setToPrefix} 1080p` }));
     expect(onQualityChange).toHaveBeenCalledWith(3);
-    expect(screen.queryByRole("menuitemradio", { name: "Set quality to 1080p" })).toBeNull();
+    expect(screen.queryByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.settings.setToPrefix} 1080p` })).toBeNull();
   });
 
   it("calls onQualityChange with -1 when Auto is selected", () => {
     const onQualityChange = vi.fn();
     renderBar({ qualityLevels: LEVELS, currentQuality: 2, onQualityChange });
     openSettings();
-    fireEvent.click(screen.getByText("Quality"));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Set quality to Auto" }));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.quality));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: WATCH_COPY.controlBar.settings.setToAuto }));
     expect(onQualityChange).toHaveBeenCalledWith(-1);
   });
 
   it("annotates the Auto row with the active resolution while on Auto", () => {
-    // currentQuality -1 (Auto) + activeQuality 3 (1080p) => "Auto (1080p)".
+    // currentQuality -1 (Auto) + activeQuality 3 (1080p) => `${WATCH_COPY.controlBar.settings.auto} (1080p)`.
     renderBar({ qualityLevels: LEVELS, currentQuality: -1, activeQuality: 3 });
     openSettings();
-    fireEvent.click(screen.getByText("Quality"));
-    expect(screen.getByText("Auto (1080p)")).toBeInTheDocument();
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.quality));
+    expect(screen.getByText(`${WATCH_COPY.controlBar.settings.auto} (1080p)`)).toBeInTheDocument();
   });
 
   it("keeps the Auto row plain when a fixed level is selected", () => {
     // On a fixed rendition the active height must NOT leak onto the Auto row.
     renderBar({ qualityLevels: LEVELS, currentQuality: 1, activeQuality: 1 });
     openSettings();
-    fireEvent.click(screen.getByText("Quality"));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.quality));
     expect(
-      screen.getByRole("menuitemradio", { name: "Set quality to Auto" }),
-    ).not.toHaveTextContent("Auto (");
+      screen.getByRole("menuitemradio", { name: WATCH_COPY.controlBar.settings.setToAuto }),
+    ).not.toHaveTextContent(`${WATCH_COPY.controlBar.settings.auto} (`);
   });
 
   it("falls back to plain Auto before the first level switch", () => {
     // activeQuality -1 (no switch yet) => plain "Auto" (a bare ✓ may follow).
     renderBar({ qualityLevels: LEVELS, currentQuality: -1, activeQuality: -1 });
     openSettings();
-    fireEvent.click(screen.getByText("Quality"));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.quality));
     expect(
-      screen.getByRole("menuitemradio", { name: "Set quality to Auto" }),
-    ).not.toHaveTextContent("Auto (");
+      screen.getByRole("menuitemradio", { name: WATCH_COPY.controlBar.settings.setToAuto }),
+    ).not.toHaveTextContent(`${WATCH_COPY.controlBar.settings.auto} (`);
   });
 });
 
@@ -661,38 +681,38 @@ describe("ControlBar — quality submenu (CB9)", () => {
 
 describe("ControlBar — skip-interval submenu (CB9b)", () => {
   function openSettings() {
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
   }
 
   it("root menu shows a Skip row reflecting the current interval", () => {
     renderBar({ skipSeconds: 15 });
     openSettings();
-    expect(screen.getByText("Skip")).toBeInTheDocument();
-    expect(screen.getByText("15s ›")).toBeInTheDocument();
+    expect(screen.getByText(WATCH_COPY.controlBar.settings.skip)).toBeInTheDocument();
+    expect(screen.getByText(`15 ${WATCH_COPY.controlBar.secondsUnit} ›`)).toBeInTheDocument();
   });
 
   it("Skip row is present even with a single-level (no Quality) stream", () => {
     renderBar({ qualityLevels: [{ index: 0, height: 1080 }] });
     openSettings();
-    expect(screen.queryByText("Quality")).toBeNull();
-    expect(screen.getByText("Skip")).toBeInTheDocument();
+    expect(screen.queryByText(WATCH_COPY.controlBar.settings.quality)).toBeNull();
+    expect(screen.getByText(WATCH_COPY.controlBar.settings.skip)).toBeInTheDocument();
   });
 
   it("lists 5/10/15/30s options and marks the current one checked", () => {
     renderBar({ skipSeconds: 10 });
     openSettings();
-    fireEvent.click(screen.getByText("Skip"));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.skip));
     const labels = screen
       .getAllByRole("menuitemradio")
       .map((el) => el.getAttribute("aria-label"));
     expect(labels).toEqual([
-      "Set skip interval to 5 seconds",
-      "Set skip interval to 10 seconds",
-      "Set skip interval to 15 seconds",
-      "Set skip interval to 30 seconds",
+      `${WATCH_COPY.controlBar.settings.setSkipToPrefix} 5 ${WATCH_COPY.controlBar.secondsUnit}`,
+      `${WATCH_COPY.controlBar.settings.setSkipToPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}`,
+      `${WATCH_COPY.controlBar.settings.setSkipToPrefix} 15 ${WATCH_COPY.controlBar.secondsUnit}`,
+      `${WATCH_COPY.controlBar.settings.setSkipToPrefix} 30 ${WATCH_COPY.controlBar.secondsUnit}`,
     ]);
     expect(
-      screen.getByRole("menuitemradio", { name: "Set skip interval to 10 seconds" }),
+      screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.settings.setSkipToPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}` }),
     ).toHaveAttribute("aria-checked", "true");
   });
 
@@ -700,13 +720,13 @@ describe("ControlBar — skip-interval submenu (CB9b)", () => {
     const onSkipSecondsChange = vi.fn();
     renderBar({ skipSeconds: 5, onSkipSecondsChange });
     openSettings();
-    fireEvent.click(screen.getByText("Skip"));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.skip));
     fireEvent.click(
-      screen.getByRole("menuitemradio", { name: "Set skip interval to 30 seconds" }),
+      screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.settings.setSkipToPrefix} 30 ${WATCH_COPY.controlBar.secondsUnit}` }),
     );
     expect(onSkipSecondsChange).toHaveBeenCalledWith(30);
     expect(
-      screen.queryByRole("menuitemradio", { name: "Set skip interval to 30 seconds" }),
+      screen.queryByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.settings.setSkipToPrefix} 30 ${WATCH_COPY.controlBar.secondsUnit}` }),
     ).toBeNull();
   });
 });
@@ -730,30 +750,30 @@ describe("ControlBar — menu dismissal (CB10)", () => {
   ];
 
   function openSettings() {
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
   }
 
   it("gear menu closes on an outside pointerdown", () => {
     renderBar();
     openSettings();
-    expect(screen.getByText("Keyboard shortcuts")).toBeInTheDocument();
+    expect(screen.getByText(WATCH_COPY.controlBar.settings.keyboardShortcuts)).toBeInTheDocument();
     fireEvent.pointerDown(document.body);
-    expect(screen.queryByText("Keyboard shortcuts")).toBeNull();
+    expect(screen.queryByText(WATCH_COPY.controlBar.settings.keyboardShortcuts)).toBeNull();
   });
 
   it("gear menu stays open on a pointerdown inside the menu", () => {
     renderBar();
     openSettings();
-    fireEvent.pointerDown(screen.getByText("Keyboard shortcuts"));
-    expect(screen.getByText("Keyboard shortcuts")).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByText(WATCH_COPY.controlBar.settings.keyboardShortcuts));
+    expect(screen.getByText(WATCH_COPY.controlBar.settings.keyboardShortcuts)).toBeInTheDocument();
   });
 
   it("gear menu closes on Escape", () => {
     renderBar();
     openSettings();
-    expect(screen.getByText("Keyboard shortcuts")).toBeInTheDocument();
+    expect(screen.getByText(WATCH_COPY.controlBar.settings.keyboardShortcuts)).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByText("Keyboard shortcuts")).toBeNull();
+    expect(screen.queryByText(WATCH_COPY.controlBar.settings.keyboardShortcuts)).toBeNull();
   });
 
   it("drilling into a sub-panel (pointerdown then click) keeps the menu open", () => {
@@ -762,32 +782,32 @@ describe("ControlBar — menu dismissal (CB10)", () => {
     // sub-panel rather than dismissing.
     renderBar({ qualityLevels: LEVELS });
     openSettings();
-    const quality = screen.getByText("Quality");
+    const quality = screen.getByText(WATCH_COPY.controlBar.settings.quality);
     fireEvent.pointerDown(quality);
     fireEvent.click(quality);
     expect(
-      screen.getByRole("menuitemradio", { name: "Set quality to Auto" }),
+      screen.getByRole("menuitemradio", { name: WATCH_COPY.controlBar.settings.setToAuto }),
     ).toBeInTheDocument();
   });
 
   it("speed panel closes on an outside pointerdown", () => {
     renderBar();
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
     expect(
-      screen.getAllByRole("slider", { name: "Playback speed" }).length,
+      screen.getAllByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel }).length,
     ).toBeGreaterThanOrEqual(1);
     fireEvent.pointerDown(document.body);
-    expect(screen.queryAllByRole("slider", { name: "Playback speed" })).toHaveLength(0);
+    expect(screen.queryAllByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel })).toHaveLength(0);
   });
 
   it("speed panel closes on Escape", () => {
     renderBar();
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
     expect(
-      screen.getAllByRole("slider", { name: "Playback speed" }).length,
+      screen.getAllByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel }).length,
     ).toBeGreaterThanOrEqual(1);
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryAllByRole("slider", { name: "Playback speed" })).toHaveLength(0);
+    expect(screen.queryAllByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel })).toHaveLength(0);
   });
 });
 
@@ -808,42 +828,42 @@ describe("ControlBar — phone-player touch gate (CB11)", () => {
 
   it("on touch: play/back/forward carry the hide class; the whole volume control drops", () => {
     renderBar({ isTouch: true, state: { isPlaying: false } });
-    for (const name of ["Play", "Back 10 seconds", "Forward 10 seconds"]) {
+    for (const name of [WATCH_COPY.controlBar.play, `${WATCH_COPY.controlBar.backPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}`, `${WATCH_COPY.controlBar.forwardPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}`]) {
       expect(screen.getByRole("button", { name }).className).toContain(HIDE);
     }
     // Mute + slider drop together via their shared wrapper (the mute button's
     // parent), so the speaker icon disappears on the phone player too.
-    const volWrap = screen.getByRole("button", { name: "Mute" }).parentElement;
+    const volWrap = screen.getByRole("button", { name: WATCH_COPY.controlBar.mute }).parentElement;
     expect(volWrap?.className).toContain(HIDE);
   });
 
   it("on touch: the dropped controls are still MOUNTED (DOM-stable, CSS-hide only)", () => {
     renderBar({ isTouch: true, state: { isPlaying: false } });
     // Same queries the CB1/CB6 tests rely on — must still resolve.
-    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Back 10 seconds" })).toBeInTheDocument();
-    expect(screen.getByRole("slider", { name: "Volume" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.play })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `${WATCH_COPY.controlBar.backPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}` })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: WATCH_COPY.controlBar.volume })).toBeInTheDocument();
   });
 
   it("on non-touch: NONE of those controls carry the hide class (full bar retained)", () => {
     renderBar({ isTouch: false, state: { isPlaying: false } });
-    for (const name of ["Play", "Back 10 seconds", "Forward 10 seconds"]) {
+    for (const name of [WATCH_COPY.controlBar.play, `${WATCH_COPY.controlBar.backPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}`, `${WATCH_COPY.controlBar.forwardPrefix} 10 ${WATCH_COPY.controlBar.secondsUnit}`]) {
       expect(screen.getByRole("button", { name }).className).not.toContain(HIDE);
     }
-    const volWrap = screen.getByRole("button", { name: "Mute" }).parentElement;
+    const volWrap = screen.getByRole("button", { name: WATCH_COPY.controlBar.mute }).parentElement;
     expect(volWrap?.className).not.toContain(HIDE);
   });
 
   it("on touch: surviving icon buttons (settings/fullscreen) carry the 44px enlarge class", () => {
     renderBar({ isTouch: true, state: { muted: false, volume: 0.8 } });
-    for (const name of ["Settings", "Enter fullscreen"]) {
+    for (const name of [WATCH_COPY.controlBar.settings.ariaLabel, WATCH_COPY.controlBar.enterFullscreen]) {
       expect(screen.getByRole("button", { name }).className).toContain(BIG_H);
     }
   });
 
   it("on non-touch: survivors do NOT carry the enlarge class", () => {
     renderBar({ isTouch: false, state: { muted: false, volume: 0.8 } });
-    for (const name of ["Settings", "Enter fullscreen"]) {
+    for (const name of [WATCH_COPY.controlBar.settings.ariaLabel, WATCH_COPY.controlBar.enterFullscreen]) {
       expect(screen.getByRole("button", { name }).className).not.toContain(BIG_H);
     }
   });
@@ -868,7 +888,7 @@ describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
 
   it("clicking Speed opens a BottomSheet dialog (not a popover)", () => {
     renderBar({ isTouch: true });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
     const dialog = screen.getByRole("dialog");
     expect(dialog).toBeInTheDocument();
     // BottomSheet portals to document.body
@@ -877,15 +897,15 @@ describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
 
   it("the speed slider is inside the sheet dialog", () => {
     renderBar({ isTouch: true });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
     const dialog = screen.getByRole("dialog");
-    const slider = screen.getByRole("slider", { name: "Playback speed" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel });
     expect(dialog.contains(slider)).toBe(true);
   });
 
   it("tapping the scrim dismisses the speed sheet", () => {
     renderBar({ isTouch: true });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("sheet-scrim"));
     // The sheet plays its slide-out, then unmounts on transitionend.
@@ -896,8 +916,8 @@ describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
   it("selecting a preset auto-closes the sheet and calls onPlaybackRateChange", () => {
     const onPlaybackRateChange = vi.fn();
     renderBar({ isTouch: true, onPlaybackRateChange });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Set speed to 1.5" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
+    fireEvent.click(screen.getByRole("button", { name: `${WATCH_COPY.controlBar.speed.setToPrefix} 1.5` }));
     expect(onPlaybackRateChange).toHaveBeenCalledWith(1.5);
     fireEvent.transitionEnd(screen.getByRole("dialog"));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -905,8 +925,8 @@ describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
 
   it("dragging the speed slider does NOT close the sheet", () => {
     renderBar({ isTouch: true });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
-    const slider = screen.getByRole("slider", { name: "Playback speed" });
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel });
     fireEvent.change(slider, { target: { value: "1.35" } });
     // Sheet must remain open after a slider drag
     expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -918,31 +938,45 @@ describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
 
   it("clicking Settings opens a BottomSheet dialog", () => {
     renderBar({ isTouch: true });
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
-  it("settings sheet root has NO Keyboard-shortcuts row on touch", () => {
+  // REVERSED (player-watch-redesign fix 2): this test used to assert the
+  // shortcuts row was ABSENT on the sheet path — that was the accidental
+  // viewport-driven feature loss the fix restores, not intended behaviour.
+  // The row (and its "shortcuts" sub-panel) must now reach touch users too.
+  it("settings sheet root DOES show the Keyboard-shortcuts row on touch (restored)", () => {
     renderBar({ isTouch: true });
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    expect(screen.queryByText("Keyboard shortcuts")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
+    expect(screen.getByText(WATCH_COPY.controlBar.settings.keyboardShortcuts)).toBeInTheDocument();
+  });
+
+  it("drilling into Keyboard shortcuts from the sheet shows the reference card", () => {
+    renderBar({ isTouch: true, skipSeconds: 10 });
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.keyboardShortcuts));
+    // The dialog stays open (still drilled-in, not closed) and shows a
+    // shortcut reference row (Space/K -> play/pause).
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText(WATCH_COPY.controlBar.shortcuts.playPause)).toBeInTheDocument();
   });
 
   it("settings sheet root shows the Skip row", () => {
     renderBar({ isTouch: true });
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    expect(screen.getByText("Skip")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
+    expect(screen.getByText(WATCH_COPY.controlBar.settings.skip)).toBeInTheDocument();
   });
 
   it("settings Quality drill-down works in the sheet and closes on selection", () => {
     const onQualityChange = vi.fn();
     renderBar({ isTouch: true, qualityLevels: LEVELS, currentQuality: -1, onQualityChange });
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     // Drill into Quality
-    fireEvent.click(screen.getByText("Quality"));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.quality));
     // The quality options appear inside the (still-open) sheet
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Set quality to 1080p" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.settings.setToPrefix} 1080p` }));
     expect(onQualityChange).toHaveBeenCalledWith(1);
     // Sheet slides out, then unmounts on transitionend.
     fireEvent.transitionEnd(screen.getByRole("dialog"));
@@ -957,25 +991,25 @@ describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
     // disables that listener on the sheet path. fireEvent.click never dispatches
     // pointerdown, so this must fire pointerDown explicitly to guard the fix.
     renderBar({ isTouch: true, qualityLevels: LEVELS, currentQuality: -1 });
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const quality = screen.getByText("Quality");
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
+    const quality = screen.getByText(WATCH_COPY.controlBar.settings.quality);
     fireEvent.pointerDown(quality);
     // Sheet must still be open after a pointerdown on a row.
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     // And drilling in still works.
     fireEvent.click(quality);
     expect(
-      screen.getByRole("menuitemradio", { name: "Set quality to 1080p" }),
+      screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.settings.setToPrefix} 1080p` }),
     ).toBeInTheDocument();
   });
 
   it("settings Skip drill-down works in the sheet and closes on selection", () => {
     const onSkipSecondsChange = vi.fn();
     renderBar({ isTouch: true, skipSeconds: 5, onSkipSecondsChange });
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(screen.getByText("Skip"));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.skip));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Set skip interval to 30 seconds" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.settings.setSkipToPrefix} 30 ${WATCH_COPY.controlBar.secondsUnit}` }));
     expect(onSkipSecondsChange).toHaveBeenCalledWith(30);
     fireEvent.transitionEnd(screen.getByRole("dialog"));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -983,7 +1017,7 @@ describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
 
   it("tapping the scrim dismisses the settings sheet", () => {
     renderBar({ isTouch: true });
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("sheet-scrim"));
     fireEvent.transitionEnd(screen.getByRole("dialog"));
@@ -998,7 +1032,7 @@ describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
     const onMenuOpenChange = vi.fn();
     renderBar({ isTouch: true, onMenuOpenChange });
     // Open
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
     expect(onMenuOpenChange).toHaveBeenCalledWith(true);
     // Close via scrim
     fireEvent.click(screen.getByTestId("sheet-scrim"));
@@ -1008,7 +1042,7 @@ describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
   it("onMenuOpenChange fires true when settings sheet opens, false when it closes", () => {
     const onMenuOpenChange = vi.fn();
     renderBar({ isTouch: true, onMenuOpenChange });
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     expect(onMenuOpenChange).toHaveBeenCalledWith(true);
     fireEvent.click(screen.getByTestId("sheet-scrim"));
     expect(onMenuOpenChange).toHaveBeenCalledWith(false);
@@ -1021,11 +1055,11 @@ describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
   it("with isTouch=true and isFullscreen=true, speed click opens IN-FRAME popover (no dialog)", () => {
     // When fullscreen, useSheet=false, so the anchored popover is used.
     renderBar({ isTouch: true, fullscreen: { isFullscreen: true } });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
     // No dialog — the popover is an absolute <div>, not a role="dialog"
     expect(screen.queryByRole("dialog")).toBeNull();
     // But the slider IS present (popover opened)
-    expect(screen.getByRole("slider", { name: "Playback speed" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel })).toBeInTheDocument();
   });
 
   // ---------------------------------------------------------------------------
@@ -1034,18 +1068,18 @@ describe("ControlBar — bottom sheet on touch (windowed) (CB12)", () => {
 
   it("on non-touch (isTouch=false), speed click does NOT produce a dialog", () => {
     renderBar({ isTouch: false });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
     expect(screen.queryByRole("dialog")).toBeNull();
     // Slider is present via the absolute popover div
-    expect(screen.getByRole("slider", { name: "Playback speed" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel })).toBeInTheDocument();
   });
 
   it("on non-touch (isTouch=false), settings click does NOT produce a dialog", () => {
     renderBar({ isTouch: false });
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     expect(screen.queryByRole("dialog")).toBeNull();
     // Keyboard shortcuts row IS present (popover path keeps it)
-    expect(screen.getByText("Keyboard shortcuts")).toBeInTheDocument();
+    expect(screen.getByText(WATCH_COPY.controlBar.settings.keyboardShortcuts)).toBeInTheDocument();
   });
 });
 
@@ -1134,7 +1168,7 @@ describe("ControlBar — thumbnailFor wired to Scrubber (CB13)", () => {
 
     // Drag the Seek slider to 90s. The Scrubber goes into drag mode, calls
     // thumbnailFor(90), and useHeldThumbnail begins decoding the sheet.
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     await act(async () => {
       // width=200, duration=120 → clientX for 90s = 90/120*200 = 150
       fireEvent.pointerDown(slider, { clientX: 150, pointerId: 1 });
@@ -1176,7 +1210,7 @@ describe("ControlBar — onScrubbingChange wired to Scrubber (CB14)", () => {
       videoRef.current!.dispatchEvent(new Event("loadedmetadata"));
     });
 
-    const slider = screen.getByRole("slider", { name: "Seek" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.scrubber.seekAriaLabel });
     fireEvent.pointerDown(slider, { clientX: 0, pointerId: 1 });
 
     expect(onScrubbingChange).toHaveBeenCalledWith(true);
@@ -1195,24 +1229,24 @@ describe("ControlBar — onScrubbingChange wired to Scrubber (CB14)", () => {
 describe("ControlBar — wide-viewport touch uses popover (CB15)", () => {
   it("touch + wide viewport: Speed opens a popover, not a dialog", () => {
     renderBar({ isTouch: true, viewportNarrow: false });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
     expect(screen.queryByRole("dialog")).toBeNull();
     // The popover still renders the slider (proves the panel opened).
-    expect(screen.getByRole("slider", { name: "Playback speed" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel })).toBeInTheDocument();
   });
 
   it("touch + wide viewport: Settings opens a popover with the Keyboard-shortcuts row", () => {
     renderBar({ isTouch: true, viewportNarrow: false });
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     expect(screen.queryByRole("dialog")).toBeNull();
     // The shortcuts row only exists on the popover path — its presence proves
     // the popover (not the sheet) was chosen.
-    expect(screen.getByText("Keyboard shortcuts")).toBeInTheDocument();
+    expect(screen.getByText(WATCH_COPY.controlBar.settings.keyboardShortcuts)).toBeInTheDocument();
   });
 
   it("touch + NARROW viewport still uses the sheet (regression guard)", () => {
     renderBar({ isTouch: true, viewportNarrow: true });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });
@@ -1230,7 +1264,7 @@ describe("ControlBar — onMenuOpenChange fires on the popover path (CB16)", () 
   it("fires true/false for the speed POPOVER (non-touch)", () => {
     const onMenuOpenChange = vi.fn();
     renderBar({ isTouch: false, onMenuOpenChange });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
     expect(onMenuOpenChange).toHaveBeenCalledWith(true);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onMenuOpenChange).toHaveBeenCalledWith(false);
@@ -1239,7 +1273,7 @@ describe("ControlBar — onMenuOpenChange fires on the popover path (CB16)", () 
   it("fires true for the settings POPOVER on wide-viewport touch (iPad)", () => {
     const onMenuOpenChange = vi.fn();
     renderBar({ isTouch: true, viewportNarrow: false, onMenuOpenChange });
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     expect(onMenuOpenChange).toHaveBeenCalledWith(true);
   });
 });
@@ -1255,14 +1289,14 @@ describe("ControlBar — onMenuOpenChange fires on the popover path (CB16)", () 
 describe("ControlBar — popover surfaces disable text selection (CB17)", () => {
   it("the settings popover menu carries select-none", () => {
     renderBar({ isTouch: false });
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
     expect(screen.getByRole("menu").className).toContain("select-none");
   });
 
   it("the speed popover surface carries select-none", () => {
     renderBar({ isTouch: false });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
-    const slider = screen.getByRole("slider", { name: "Playback speed" });
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.controlBar.speed.playbackAriaLabel });
     // The popover panel is the slider's nearest select-none ancestor.
     expect(slider.closest(".select-none")).not.toBeNull();
   });
@@ -1275,8 +1309,9 @@ describe("ControlBar — popover surfaces disable text selection (CB17)", () => 
 //   • Widget is hidden when chapters.length < 2.
 //   • Title button shows active chapter; clicking opens the list.
 //   • Row click calls onSeekToChapter and closes the list.
-//   • Desktop-only: ‹ prev / next › chevrons; next disabled on last chapter.
-//   • Touch + narrow: no chevrons; BottomSheet path.
+//   • ‹ prev / next › chevrons render on both desktop and touch; next disabled
+//     on last chapter.
+//   • Touch + narrow: chevrons still present and functional; BottomSheet path.
 //   • onMenuOpenChange fires true when the list opens.
 // ===========================================================================
 
@@ -1291,50 +1326,52 @@ describe("ControlBar — chapter widget + list (CB18)", () => {
 
   it("no Chapters button when chapters prop is omitted", () => {
     renderBar();
-    expect(screen.queryByRole("button", { name: "Chapters" })).toBeNull();
+    expect(screen.queryByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel })).toBeNull();
   });
 
   it("no Chapters button when chapters is an empty array", () => {
     renderBar({ chapters: [] });
-    expect(screen.queryByRole("button", { name: "Chapters" })).toBeNull();
+    expect(screen.queryByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel })).toBeNull();
   });
 
   it("no Chapters button when chapters has exactly one entry", () => {
     renderBar({ chapters: [{ start: 0, end: 120, title: "Only" }] });
-    expect(screen.queryByRole("button", { name: "Chapters" })).toBeNull();
+    expect(screen.queryByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel })).toBeNull();
   });
 
   // ---- Trigger button visible with >= 2 chapters ----
 
   it("shows the Chapters trigger button when chapters.length >= 2", () => {
     renderBar({ chapters: CHAPTERS, currentChapterIndex: 0 });
-    expect(screen.getByRole("button", { name: "Chapters" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel })).toBeInTheDocument();
   });
 
   it("title button shows the active chapter title (index 1 = Chapter 2)", () => {
     renderBar({ chapters: CHAPTERS, currentChapterIndex: 1 });
-    expect(screen.getByRole("button", { name: "Chapters" }).textContent).toContain("Chapter 2");
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }).textContent).toContain("Chapter 2");
   });
 
   it("defaults to first chapter title when currentChapterIndex is -1", () => {
     renderBar({ chapters: CHAPTERS, currentChapterIndex: -1 });
-    expect(screen.getByRole("button", { name: "Chapters" }).textContent).toContain("Intro");
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }).textContent).toContain("Intro");
   });
 
   // ---- List opens / closes / calls callback ----
 
   it("clicking the trigger opens a list with one row per chapter (popover path)", () => {
     renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, isTouch: false });
-    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }));
     expect(screen.getAllByRole("menuitemradio")).toHaveLength(3);
   });
 
   it("each row has aria-label 'Go to chapter: <title>'", () => {
     renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, isTouch: false });
-    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }));
     for (const ch of CHAPTERS) {
       expect(
-        screen.getByRole("menuitemradio", { name: `Go to chapter: ${ch.title}` }),
+        screen.getByRole("menuitemradio", {
+          name: `${WATCH_COPY.controlBar.chapters.goToPrefix}: ${ch.title}`,
+        }),
       ).toBeInTheDocument();
     }
   });
@@ -1342,81 +1379,92 @@ describe("ControlBar — chapter widget + list (CB18)", () => {
   it("clicking a row calls onSeekToChapter with that chapter's start time", () => {
     const onSeekToChapter = vi.fn();
     renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, onSeekToChapter, isTouch: false });
-    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Go to chapter: Chapter 2" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.chapters.goToPrefix}: Chapter 2` }));
     expect(onSeekToChapter).toHaveBeenCalledWith(30);
   });
 
   it("clicking a row closes the chapter list", () => {
     const onSeekToChapter = vi.fn();
     renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, onSeekToChapter, isTouch: false });
-    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Go to chapter: Chapter 2" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.chapters.goToPrefix}: Chapter 2` }));
     expect(screen.queryByRole("menuitemradio")).toBeNull();
   });
 
   it("active row is aria-checked='true', others are 'false'", () => {
     renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch: false });
-    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }));
     expect(
-      screen.getByRole("menuitemradio", { name: "Go to chapter: Chapter 2" }),
+      screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.chapters.goToPrefix}: Chapter 2` }),
     ).toHaveAttribute("aria-checked", "true");
     expect(
-      screen.getByRole("menuitemradio", { name: "Go to chapter: Intro" }),
+      screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.chapters.goToPrefix}: Intro` }),
     ).toHaveAttribute("aria-checked", "false");
     expect(
-      screen.getByRole("menuitemradio", { name: "Go to chapter: Chapter 3" }),
+      screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.chapters.goToPrefix}: Chapter 3` }),
     ).toHaveAttribute("aria-checked", "false");
   });
 
-  // ---- Desktop: prev/next chevrons ----
+  // ---- Prev/next chevrons: render identically on desktop and touch ----
 
-  it("desktop: renders Previous chapter and Next chapter buttons", () => {
-    renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch: false });
-    expect(screen.getByRole("button", { name: "Previous chapter" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Next chapter" })).toBeInTheDocument();
+  describe.each([
+    { label: "desktop", isTouch: false },
+    { label: "touch", isTouch: true },
+  ])("$label: prev/next chevrons", ({ isTouch }) => {
+    it("renders Previous chapter and Next chapter buttons", () => {
+      renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch });
+      expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.previous })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.next })).toBeInTheDocument();
+    });
+
+    it("Next chapter button is NOT disabled when not on the last chapter", () => {
+      renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch });
+      expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.next })).not.toBeDisabled();
+    });
+
+    it("Next chapter button IS disabled when on the last chapter", () => {
+      renderBar({ chapters: CHAPTERS, currentChapterIndex: 2, isTouch });
+      expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.next })).toBeDisabled();
+    });
+
+    it("Previous chapter is never disabled (even on the first chapter)", () => {
+      renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, isTouch });
+      expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.previous })).not.toBeDisabled();
+    });
+
+    it("clicking Previous chapter calls onPrevChapter", () => {
+      const onPrevChapter = vi.fn();
+      renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch, onPrevChapter });
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.previous }));
+      expect(onPrevChapter).toHaveBeenCalledTimes(1);
+    });
+
+    it("clicking Next chapter calls onNextChapter", () => {
+      const onNextChapter = vi.fn();
+      renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch, onNextChapter });
+      fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.next }));
+      expect(onNextChapter).toHaveBeenCalledTimes(1);
+    });
   });
 
-  it("desktop: Next chapter button is NOT disabled when not on the last chapter", () => {
-    renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch: false });
-    expect(screen.getByRole("button", { name: "Next chapter" })).not.toBeDisabled();
-  });
+  // ---- Touch + narrow: chevrons still present and functional, BottomSheet path for the list ----
 
-  it("desktop: Next chapter button IS disabled when on the last chapter", () => {
-    renderBar({ chapters: CHAPTERS, currentChapterIndex: 2, isTouch: false });
-    expect(screen.getByRole("button", { name: "Next chapter" })).toBeDisabled();
-  });
-
-  it("desktop: Previous chapter is never disabled (even on the first chapter)", () => {
-    renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, isTouch: false });
-    expect(screen.getByRole("button", { name: "Previous chapter" })).not.toBeDisabled();
-  });
-
-  it("desktop: clicking Previous chapter calls onPrevChapter", () => {
+  it("touch+narrow: Previous chapter and Next chapter buttons are present and functional", () => {
     const onPrevChapter = vi.fn();
-    renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch: false, onPrevChapter });
-    fireEvent.click(screen.getByRole("button", { name: "Previous chapter" }));
-    expect(onPrevChapter).toHaveBeenCalledTimes(1);
-  });
-
-  it("desktop: clicking Next chapter calls onNextChapter", () => {
     const onNextChapter = vi.fn();
-    renderBar({ chapters: CHAPTERS, currentChapterIndex: 1, isTouch: false, onNextChapter });
-    fireEvent.click(screen.getByRole("button", { name: "Next chapter" }));
-    expect(onNextChapter).toHaveBeenCalledTimes(1);
-  });
-
-  // ---- Touch + narrow: no chevrons, BottomSheet path ----
-
-  it("touch+narrow: no Previous chapter or Next chapter buttons", () => {
     renderBar({
       chapters: CHAPTERS,
       currentChapterIndex: 1,
       isTouch: true,
       viewportNarrow: true,
+      onPrevChapter,
+      onNextChapter,
     });
-    expect(screen.queryByRole("button", { name: "Previous chapter" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Next chapter" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.previous }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.next }));
+    expect(onPrevChapter).toHaveBeenCalledTimes(1);
+    expect(onNextChapter).toHaveBeenCalledTimes(1);
   });
 
   it("touch+narrow: opening the chapter list uses the BottomSheet path (dialog)", () => {
@@ -1426,7 +1474,7 @@ describe("ControlBar — chapter widget + list (CB18)", () => {
       isTouch: true,
       viewportNarrow: true,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
@@ -1437,7 +1485,7 @@ describe("ControlBar — chapter widget + list (CB18)", () => {
       isTouch: true,
       viewportNarrow: true,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }));
     const dialog = screen.getByRole("dialog");
     const rows = screen.getAllByRole("menuitemradio");
     expect(rows).toHaveLength(3);
@@ -1454,7 +1502,7 @@ describe("ControlBar — chapter widget + list (CB18)", () => {
       onMenuOpenChange,
       isTouch: false,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }));
     expect(onMenuOpenChange).toHaveBeenCalledWith(true);
   });
 
@@ -1466,7 +1514,7 @@ describe("ControlBar — chapter widget + list (CB18)", () => {
       onMenuOpenChange,
       isTouch: false,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }));
     expect(onMenuOpenChange).toHaveBeenCalledWith(true);
     fireEvent.pointerDown(document.body);
     expect(onMenuOpenChange).toHaveBeenCalledWith(false);
@@ -1474,7 +1522,7 @@ describe("ControlBar — chapter widget + list (CB18)", () => {
 
   it("chapter list closes on Escape", () => {
     renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, isTouch: false });
-    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }));
     expect(screen.getAllByRole("menuitemradio")).toHaveLength(3);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("menuitemradio")).toBeNull();
@@ -1501,15 +1549,15 @@ describe("ControlBar — 44px minimum touch targets on menu rows (CB19 / F20)", 
   const MIN_H = "min-h-[44px]";
 
   function openSettings() {
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.settings.ariaLabel }));
   }
 
   it("root menu rows (Quality, Skip, Keyboard shortcuts) carry min-h-[44px]", () => {
     renderBar({ qualityLevels: LEVELS, currentQuality: -1 });
     openSettings();
-    const qualityBtn = screen.getByText("Quality").closest("button");
-    const skipBtn = screen.getByText("Skip").closest("button");
-    const shortcutsBtn = screen.getByText("Keyboard shortcuts").closest("button");
+    const qualityBtn = screen.getByText(WATCH_COPY.controlBar.settings.quality).closest("button");
+    const skipBtn = screen.getByText(WATCH_COPY.controlBar.settings.skip).closest("button");
+    const shortcutsBtn = screen.getByText(WATCH_COPY.controlBar.settings.keyboardShortcuts).closest("button");
     expect(qualityBtn?.className).toContain(MIN_H);
     expect(skipBtn?.className).toContain(MIN_H);
     expect(shortcutsBtn?.className).toContain(MIN_H);
@@ -1518,55 +1566,55 @@ describe("ControlBar — 44px minimum touch targets on menu rows (CB19 / F20)", 
   it("sub-panel back-header rows (Quality/Skip/Shortcuts) carry min-h-[44px]", () => {
     renderBar({ qualityLevels: LEVELS, currentQuality: -1 });
     openSettings();
-    fireEvent.click(screen.getByText("Quality"));
-    expect(screen.getByText("Quality").closest("button")?.className).toContain(MIN_H);
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.quality));
+    expect(screen.getByText(WATCH_COPY.controlBar.settings.quality).closest("button")?.className).toContain(MIN_H);
 
     cleanup();
     renderBar({ skipSeconds: 10 });
     openSettings();
-    fireEvent.click(screen.getByText("Skip"));
-    expect(screen.getByText("Skip").closest("button")?.className).toContain(MIN_H);
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.skip));
+    expect(screen.getByText(WATCH_COPY.controlBar.settings.skip).closest("button")?.className).toContain(MIN_H);
 
     cleanup();
     renderBar();
     openSettings();
-    fireEvent.click(screen.getByText("Keyboard shortcuts"));
-    expect(screen.getByText("Keyboard shortcuts").closest("button")?.className).toContain(MIN_H);
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.keyboardShortcuts));
+    expect(screen.getByText(WATCH_COPY.controlBar.settings.keyboardShortcuts).closest("button")?.className).toContain(MIN_H);
   });
 
   it("quality option rows (rendition + Auto) carry min-h-[44px]", () => {
     renderBar({ qualityLevels: LEVELS, currentQuality: -1 });
     openSettings();
-    fireEvent.click(screen.getByText("Quality"));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.quality));
     expect(
-      screen.getByRole("menuitemradio", { name: "Set quality to 1080p" }).className,
+      screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.settings.setToPrefix} 1080p` }).className,
     ).toContain(MIN_H);
     expect(
-      screen.getByRole("menuitemradio", { name: "Set quality to Auto" }).className,
+      screen.getByRole("menuitemradio", { name: WATCH_COPY.controlBar.settings.setToAuto }).className,
     ).toContain(MIN_H);
   });
 
   it("skip-interval option rows carry min-h-[44px]", () => {
     renderBar({ skipSeconds: 10 });
     openSettings();
-    fireEvent.click(screen.getByText("Skip"));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.skip));
     expect(
-      screen.getByRole("menuitemradio", { name: "Set skip interval to 30 seconds" }).className,
+      screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.settings.setSkipToPrefix} 30 ${WATCH_COPY.controlBar.secondsUnit}` }).className,
     ).toContain(MIN_H);
   });
 
   it("chapter list rows carry min-h-[44px]", () => {
     renderBar({ chapters: CHAPTERS, currentChapterIndex: 0, isTouch: false });
-    fireEvent.click(screen.getByRole("button", { name: "Chapters" }));
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.chapters.triggerAriaLabel }));
     expect(
-      screen.getByRole("menuitemradio", { name: "Go to chapter: Chapter 2" }).className,
+      screen.getByRole("menuitemradio", { name: `${WATCH_COPY.controlBar.chapters.goToPrefix}: Chapter 2` }).className,
     ).toContain(MIN_H);
   });
 
   it("does NOT apply min-h-[44px] to the static keyboard-shortcuts <dl> readout rows", () => {
     renderBar();
     openSettings();
-    fireEvent.click(screen.getByText("Keyboard shortcuts"));
+    fireEvent.click(screen.getByText(WATCH_COPY.controlBar.settings.keyboardShortcuts));
     const dl = document.querySelector("dl");
     expect(dl).not.toBeNull();
     const rows = dl!.querySelectorAll("div");
@@ -1578,8 +1626,8 @@ describe("ControlBar — 44px minimum touch targets on menu rows (CB19 / F20)", 
 
   it("does NOT apply min-h-[44px] to the speed preset chips (out of scope)", () => {
     renderBar({ playbackRate: 1 });
-    fireEvent.click(screen.getByRole("button", { name: /^speed$/i }));
-    const chip = screen.getAllByRole("button", { name: "Set speed to 1.5" })[0];
+    fireEvent.click(screen.getByRole("button", { name: WATCH_COPY.controlBar.speed.label }));
+    const chip = screen.getAllByRole("button", { name: `${WATCH_COPY.controlBar.speed.setToPrefix} 1.5` })[0];
     expect(chip.className).not.toContain(MIN_H);
   });
 });
@@ -1601,15 +1649,15 @@ describe("ControlBar — iOS hides the graduated volume slider (H3)", () => {
     vi.mocked(isIOS).mockReturnValue(true);
     renderBar();
     expect(
-      screen.queryByRole("slider", { name: "Volume" }),
+      screen.queryByRole("slider", { name: WATCH_COPY.controlBar.volume }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Mute" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: WATCH_COPY.controlBar.mute })).toBeInTheDocument();
   });
 
   it("shows the Volume slider on non-iOS", () => {
     vi.mocked(isIOS).mockReturnValue(false);
     renderBar();
-    expect(screen.getByRole("slider", { name: "Volume" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: WATCH_COPY.controlBar.volume })).toBeInTheDocument();
   });
 });
 
@@ -1629,7 +1677,7 @@ describe("ControlBar — touch reveal for the volume slider (H2)", () => {
 
   it("is fully revealed (opacity-100, w-[60px]) on a non-iOS touch device without hover", () => {
     renderBar({ isTouch: true });
-    const slider = screen.getByRole("slider", { name: "Volume" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.controlBar.volume });
     // Split into exact class tokens — a substring check would false-pass
     // against the modifier-prefixed "group-hover/vol:opacity-100".
     const classes = slider.className.split(/\s+/);
@@ -1639,7 +1687,7 @@ describe("ControlBar — touch reveal for the volume slider (H2)", () => {
 
   it("stays hover/focus-revealed only (opacity-0 by default) on a non-touch device", () => {
     renderBar({ isTouch: false });
-    const slider = screen.getByRole("slider", { name: "Volume" });
+    const slider = screen.getByRole("slider", { name: WATCH_COPY.controlBar.volume });
     const classes = slider.className.split(/\s+/);
     expect(classes).toContain("opacity-0");
     expect(classes).not.toContain("opacity-100");

@@ -17,7 +17,7 @@ import { useState } from "react";
 import { Button } from "@/shared/ui/button";
 import { revokeEnrollmentAction } from "@/features/admin/revoke";
 import type { CourseStudentRow } from "@/features/admin/types";
-import { formatTotalDuration } from "@/features/player/outline-core";
+import { formatDurationOrZero } from "@/features/player/outline-core";
 import { authzReasonCopy } from "./authz-reason-copy";
 
 const REASON_COPY: Record<string, string> = {
@@ -25,15 +25,6 @@ const REASON_COPY: Record<string, string> = {
   not_staff: "You don’t have permission to revoke access.",
   not_owner: "You can only revoke access to courses you teach.",
 };
-
-// formatTotalDuration renders null for non-positive durations (it never
-// prints "0m" on its own). Here a zero used-seconds IS meaningful ("hasn't
-// watched anything yet" is a real, expected state), so fall back to an
-// explicit "0m" instead of letting null leak into the DOM. Mirrors
-// watch-budget-summary.tsx's formatDurationOrZero.
-function formatDurationOrZero(seconds: number): string {
-  return formatTotalDuration(seconds) ?? "0m";
-}
 
 function formatExpiry(expiresAt: Date | null): string {
   return expiresAt === null ? "Lifetime" : expiresAt.toLocaleDateString();

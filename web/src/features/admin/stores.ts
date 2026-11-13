@@ -10,6 +10,11 @@ import "server-only";
 import { headers } from "next/headers";
 import { prisma } from "@/shared/db/client";
 import { auth } from "@/features/auth/auth";
+import {
+  toAdminCourseListRow,
+  type AdminCourseListRow,
+  type AdminCourseListStore,
+} from "./admin-course-list-core";
 import type {
   RoleStore,
   CourseStore,
@@ -66,6 +71,21 @@ export const roleStore = {
 // Prisma-backed CourseStore — ownership (B4 teacher scoping), policy, listing.
 // ---------------------------------------------------------------------------
 
+// Shared Prisma selection for the rich admin list (both scopes). `contentNodes`
+// is filtered to lessons here so `toAdminCourseListRow` can count by length;
+// enrollments ride the `_count` aggregate. Kept a module const so the admin and
+// teacher-scoped queries can never drift in what they select.
+const ADMIN_LIST_SELECT = {
+  id: true,
+  title: true,
+  slug: true,
+  thumbnailUrl: true,
+  published: true,
+  teacher: { select: { name: true } },
+  _count: { select: { enrollments: true } },
+  contentNodes: { where: { type: "lesson" }, select: { id: true } },
+} as const;
+
 export const courseStore = {
   async isCourseTaughtBy(courseId: string, userId: string): Promise<boolean> {
     const row = await prisma.course.findUnique({
@@ -96,6 +116,33 @@ export const courseStore = {
       select: { id: true, title: true, published: true },
       orderBy: { title: "asc" },
     });
+  },
+
+  // -------------------------------------------------------------------------
+  // Redesign (decision 4a) — the RICH admin-list aggregate. The plain list was
+  // title-only; the redesigned `/admin/courses` needs thumbnail + published +
+  // per-course lesson & enrollment counts + owning teacher. One query per
+  // scope: admin sees every course, a teacher only their own (mirrors
+  // listForSelect / listOwnedBy). `contentNodes` is filtered to lessons in the
+  // query and counted by length in `toAdminCourseListRow` (pure reshape); the
+  // enrollment count rides the `_count` aggregate.
+  // -------------------------------------------------------------------------
+
+  async listForAdminList(): Promise<AdminCourseListRow[]> {
+    const rows = await prisma.course.findMany({
+      select: ADMIN_LIST_SELECT,
+      orderBy: { title: "asc" },
+    });
+    return rows.map(toAdminCourseListRow);
+  },
+
+  async listOwnedForAdminList(teacherId: string): Promise<AdminCourseListRow[]> {
+    const rows = await prisma.course.findMany({
+      where: { teacherId },
+      select: ADMIN_LIST_SELECT,
+      orderBy: { title: "asc" },
+    });
+    return rows.map(toAdminCourseListRow);
   },
 
   // -------------------------------------------------------------------------
@@ -182,7 +229,7 @@ export const courseStore = {
       data: { published },
     });
   },
-} satisfies CourseStore & CourseWriteStore & CoursePublishStore;
+} satisfies CourseStore & CourseWriteStore & CoursePublishStore & AdminCourseListStore;
 
 // ---------------------------------------------------------------------------
 // Prisma-backed EnrollmentWriteStore — insert (enroll) + deleteMany (revoke).

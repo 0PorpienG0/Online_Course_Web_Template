@@ -114,7 +114,7 @@ export function NotificationsBell({ courses }: { courses: SearchCourse[] }) {
     >
       <Popover.Trigger
         aria-label={unread > 0 ? `Notifications, ${unread} new` : "Notifications"}
-        className="relative grid size-10 flex-none place-items-center rounded-full text-foreground outline-none transition-[background-color,scale] duration-200 ease-out-expo hover:bg-foreground/[0.06] focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[0.92] active:duration-150 data-[popup-open]:bg-foreground/[0.06]"
+        className="relative grid size-10 flex-none place-items-center rounded-full text-foreground outline-none transition-[background-color,scale] duration-200 ease-out-expo hover:bg-foreground/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary active:scale-[0.92] active:duration-150 data-[popup-open]:bg-foreground/[0.06]"
       >
         <BellIcon
           className={cn("size-[19px] origin-[50%_8%]", ring && "motion-safe:animate-[bell-ring_0.6s_var(--ease-out-expo)]")}
@@ -142,7 +142,7 @@ export function NotificationsBell({ courses }: { courses: SearchCourse[] }) {
                 type="button"
                 onClick={markAllRead}
                 disabled={unread === 0}
-                className="ml-auto rounded-lg px-2 py-1.5 text-[13px] text-brand-ink outline-none transition-colors hover:bg-brand-soft focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:text-muted-foreground"
+                className="ml-auto rounded-lg px-2 py-1.5 text-[13px] text-brand-ink outline-none transition-colors hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:pointer-events-none disabled:text-muted-foreground"
               >
                 Mark all read
               </button>

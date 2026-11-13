@@ -33,7 +33,7 @@ export function HomeRowSection({
         {seeAll && (
           <Link
             href={seeAll.href}
-            className="group/all inline-flex h-9 flex-none items-center gap-1.5 rounded-full pr-2 pl-3.5 text-sm font-semibold whitespace-nowrap text-brand-ink outline-none transition-[background-color,scale] duration-200 hover:bg-brand-soft active:scale-[0.96] focus-visible:ring-3 focus-visible:ring-ring/40"
+            className="group/all inline-flex h-9 flex-none items-center gap-1.5 rounded-full pr-2 pl-3.5 text-sm font-semibold whitespace-nowrap text-brand-ink outline-none transition-[background-color,scale] duration-200 hover:bg-brand-soft active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             See all
             <span className="inline-grid h-5 min-w-5 place-items-center rounded-full bg-brand-soft px-1.5 text-xs tabular-nums">
