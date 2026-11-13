@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// T3 — RTL coverage for the collapsible left sidebar written first (TDD red).
-// Mirrors the mocking idiom in course-player.test.tsx: mock next/navigation
-// (usePathname for the active-link logic here, useRouter because NavAuth
-// calls it on sign-out) and @/features/auth/client's useSession/signOut so
-// the embedded <NavAuth /> renders its signed-in branch without a real
-// better-auth round-trip.
+// N00 shell — RTL coverage for the desktop sidebar, the phone tab bar and the
+// top bar. Mirrors the mocking idiom in course-player.test.tsx: mock
+// next/navigation (usePathname for the active-link logic, useRouter because
+// NavAuth and the search palette call it) and @/features/auth/client's
+// useSession/signOut so the embedded <NavAuth /> renders its signed-in branch
+// without a real better-auth round-trip.
 
 const mockRouterPush = vi.fn();
 const mockRouterRefresh = vi.fn();
@@ -29,8 +29,11 @@ vi.mock("@/features/auth/client", () => ({
 }));
 
 import { AppSidebar } from "./app-sidebar";
+import { AppTopbar } from "./app-topbar";
+import { pageTitleFor } from "./nav-items";
+import { TabBar } from "./tab-bar";
 
-describe("AppSidebar", () => {
+describe("AppSidebar (desktop)", () => {
   beforeEach(() => {
     mockPathname = "/";
     window.localStorage.clear();
@@ -38,10 +41,11 @@ describe("AppSidebar", () => {
 
   it("renders the core nav links", () => {
     render(<AppSidebar isStaff={false} />);
+    const nav = screen.getByRole("navigation", { name: "Main" });
 
-    expect(screen.getAllByRole("link", { name: /dashboard/i })[0]).toHaveAttribute("href", "/");
-    expect(screen.getAllByRole("link", { name: /my courses/i })[0]).toHaveAttribute("href", "/courses");
-    expect(screen.getAllByRole("link", { name: /account/i })[0]).toHaveAttribute("href", "/account");
+    expect(within(nav).getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
+    expect(within(nav).getByRole("link", { name: "My courses" })).toHaveAttribute("href", "/courses");
+    expect(within(nav).getByRole("link", { name: "Account" })).toHaveAttribute("href", "/account");
   });
 
   it("hides the Admin link when the user is not staff", () => {
@@ -53,45 +57,54 @@ describe("AppSidebar", () => {
   it("shows the Admin link when the user is staff", () => {
     render(<AppSidebar isStaff />);
 
-    expect(screen.getAllByRole("link", { name: /admin/i })[0]).toHaveAttribute("href", "/admin");
+    expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute("href", "/admin");
   });
 
-  it("marks My Courses as current and Dashboard as not current on /courses", () => {
+  it("marks My courses as current and Home as not current on /courses", () => {
     mockPathname = "/courses";
     render(<AppSidebar isStaff={false} />);
 
-    const dashboardLinks = screen.getAllByRole("link", { name: /dashboard/i });
-    const coursesLinks = screen.getAllByRole("link", { name: /my courses/i });
-
-    for (const link of coursesLinks) {
-      expect(link).toHaveAttribute("aria-current", "page");
-    }
-    for (const link of dashboardLinks) {
-      expect(link).not.toHaveAttribute("aria-current");
-    }
+    expect(screen.getByRole("link", { name: "My courses" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current");
   });
 
-  it("marks Dashboard as current on /", () => {
-    mockPathname = "/";
+  it("marks Home as current on /", () => {
     render(<AppSidebar isStaff={false} />);
 
-    const dashboardLinks = screen.getAllByRole("link", { name: /dashboard/i });
-    for (const link of dashboardLinks) {
-      expect(link).toHaveAttribute("aria-current", "page");
-    }
+    expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("does not mark Dashboard current on unrelated nested routes", () => {
+  it("keeps My courses current on a nested course route, never Home", () => {
     mockPathname = "/courses/some-slug";
     render(<AppSidebar isStaff={false} />);
 
-    const dashboardLinks = screen.getAllByRole("link", { name: /dashboard/i });
-    for (const link of dashboardLinks) {
-      expect(link).not.toHaveAttribute("aria-current");
-    }
+    expect(screen.getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("link", { name: "My courses" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("toggles the collapse state via the desktop collapse button", () => {
+  it("slides the indicator to the active row (44px per row)", () => {
+    mockPathname = "/account";
+    render(<AppSidebar isStaff={false} />);
+
+    expect(screen.getByTestId("nav-indicator").style.transform).toBe("translateY(88px)");
+  });
+
+  it("shows no indicator on a route outside the nav", () => {
+    mockPathname = "/watch/abc";
+    render(<AppSidebar isStaff={false} />);
+
+    expect(screen.queryByTestId("nav-indicator")).not.toBeInTheDocument();
+  });
+
+  it("is hidden below md — phones use the tab bar instead", () => {
+    render(<AppSidebar isStaff={false} />);
+
+    const aside = screen.getByTestId("app-sidebar");
+    expect(aside.className).toEqual(expect.stringContaining("hidden"));
+    expect(aside.className).toEqual(expect.stringContaining("md:flex"));
+  });
+
+  it("toggles the collapse state via the Collapse button", () => {
     render(<AppSidebar isStaff={false} />);
 
     const toggle = screen.getByRole("button", { name: /collapse sidebar/i });
@@ -99,10 +112,16 @@ describe("AppSidebar", () => {
 
     fireEvent.click(toggle);
 
-    expect(screen.getByRole("button", { name: /expand sidebar/i })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
+    expect(screen.getByRole("button", { name: /expand sidebar/i })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("app-sidebar")).toHaveAttribute("data-collapsed", "true");
+  });
+
+  it("keeps each link named by aria-label once collapsed to the icon rail", () => {
+    render(<AppSidebar isStaff={false} />);
+    fireEvent.click(screen.getByRole("button", { name: /collapse sidebar/i }));
+
+    expect(screen.getByRole("link", { name: "My courses" })).toHaveAttribute("aria-label", "My courses");
+    expect(screen.queryByText("Collapse")).not.toBeInTheDocument();
   });
 
   it("persists the collapsed state to localStorage and restores it on remount", () => {
@@ -111,112 +130,7 @@ describe("AppSidebar", () => {
     unmount();
 
     render(<AppSidebar isStaff={false} />);
-    expect(screen.getByRole("button", { name: /expand sidebar/i })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
-  });
-
-  it("opens the mobile drawer via the hamburger button and closes it via the top-bar toggle", () => {
-    render(<AppSidebar isStaff={false} />);
-
-    const topBar = screen.getByTestId("sidebar-mobile-topbar");
-    const hamburger = within(topBar).getByRole("button", { name: /open menu/i });
-    expect(hamburger).toHaveAttribute("aria-expanded", "false");
-
-    fireEvent.click(hamburger);
-    expect(within(topBar).getByRole("button", { name: /close menu/i })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
-
-    fireEvent.click(within(topBar).getByRole("button", { name: /close menu/i }));
-
-    expect(within(topBar).getByRole("button", { name: /open menu/i })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
-  });
-
-  it("renders a top-right X close button inside the drawer panel that closes it", () => {
-    render(<AppSidebar isStaff={false} />);
-
-    fireEvent.click(screen.getByTestId("sidebar-mobile-topbar").querySelector("button")!);
-
-    const drawer = screen.getByTestId("mobile-drawer");
-    expect(drawer).toHaveAttribute("data-state", "open");
-
-    // The occlusion-proof affordance: a close button that lives INSIDE the
-    // full-viewport panel, not the top bar (which the panel paints over).
-    const inPanelClose = within(drawer).getByRole("button", { name: /close menu/i });
-    fireEvent.click(inPanelClose);
-
-    expect(drawer).toHaveAttribute("data-state", "closed");
-    expect(drawer.hasAttribute("inert")).toBe(true);
-  });
-
-  it("closing via the in-panel X pops the synthetic history entry exactly once", () => {
-    const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
-    render(<AppSidebar isStaff={false} />);
-
-    fireEvent.click(screen.getByTestId("sidebar-mobile-topbar").querySelector("button")!);
-
-    const drawer = screen.getByTestId("mobile-drawer");
-    fireEvent.click(within(drawer).getByRole("button", { name: /close menu/i }));
-
-    expect(drawer).toHaveAttribute("data-state", "closed");
-    expect(backSpy).toHaveBeenCalledTimes(1);
-
-    backSpy.mockRestore();
-  });
-
-  it("a drawer nav-item tap closes the drawer without a spurious history.back()", () => {
-    // Nav taps navigate forward with `replace` (overwriting the synthetic
-    // entry), so the cleanup must NOT also call history.back() — that would
-    // race the navigation / fire a stray back on unmount.
-    const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
-    // jsdom can't follow the <a> navigation; swallow the default so it
-    // doesn't log a "Not implemented: navigation" error.
-    const swallowNav = (e: Event) => e.preventDefault();
-    document.addEventListener("click", swallowNav, true);
-    render(<AppSidebar isStaff={false} />);
-
-    fireEvent.click(screen.getByTestId("sidebar-mobile-topbar").querySelector("button")!);
-
-    const drawer = screen.getByTestId("mobile-drawer");
-    fireEvent.click(within(drawer).getByRole("link", { name: /my courses/i }));
-
-    expect(drawer).toHaveAttribute("data-state", "closed");
-    expect(backSpy).not.toHaveBeenCalled();
-
-    document.removeEventListener("click", swallowNav, true);
-    backSpy.mockRestore();
-  });
-
-  it("no longer renders a dimming backdrop behind the mobile drawer", () => {
-    render(<AppSidebar isStaff={false} />);
-
-    fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
-
-    expect(screen.queryByTestId("sidebar-mobile-backdrop")).not.toBeInTheDocument();
-  });
-
-  it("the mobile drawer panel is a full-viewport opaque panel, not a w-60 sidebar", () => {
-    render(<AppSidebar isStaff={false} />);
-
-    const drawer = screen.getByTestId("mobile-drawer");
-    expect(drawer.className).not.toEqual(expect.stringContaining("w-60"));
-    expect(drawer.className).toEqual(expect.stringContaining("inset-0"));
-    expect(drawer.className).toEqual(
-      expect.stringMatching(/\bw-full\b|\bw-screen\b/),
-    );
-    expect(drawer.className).toEqual(expect.stringContaining("bg-background"));
-  });
-
-  it("renders the embedded NavAuth account affordance", () => {
-    render(<AppSidebar isStaff={false} />);
-
-    expect(screen.getAllByRole("button", { name: /account menu/i })[0]).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /expand sidebar/i })).toHaveAttribute("aria-expanded", "false");
   });
 
   it("defaults to collapsed on /watch routes, overriding an expanded global pref", () => {
@@ -238,7 +152,6 @@ describe("AppSidebar", () => {
   });
 
   it("still persists the collapsed state on non-watch routes", () => {
-    mockPathname = "/";
     render(<AppSidebar isStaff={false} />);
 
     fireEvent.click(screen.getByRole("button", { name: /collapse sidebar/i }));
@@ -247,7 +160,6 @@ describe("AppSidebar", () => {
   });
 
   it("does not crash and defaults to expanded when localStorage.getItem throws", () => {
-    mockPathname = "/";
     const getItemSpy = vi.spyOn(window.localStorage, "getItem").mockImplementation(() => {
       throw new Error("blocked");
     });
@@ -257,21 +169,6 @@ describe("AppSidebar", () => {
     expect(screen.getByRole("button", { name: /collapse sidebar/i })).toBeInTheDocument();
 
     getItemSpy.mockRestore();
-  });
-
-  it("renders the mobile top bar as a sticky, pinned header", () => {
-    render(<AppSidebar isStaff={false} />);
-
-    const topBar = screen.getByTestId("sidebar-mobile-topbar");
-    expect(topBar.className).toEqual(expect.stringContaining("sticky"));
-    expect(topBar.className).toEqual(expect.stringContaining("top-0"));
-  });
-
-  it("shows the app's short name next to the hamburger in the mobile top bar", () => {
-    render(<AppSidebar isStaff={false} />);
-
-    const topBar = screen.getByTestId("sidebar-mobile-topbar");
-    expect(within(topBar).getByText("Courses")).toBeInTheDocument();
   });
 
   it("restores the persisted preference after leaving /watch", () => {
@@ -287,117 +184,155 @@ describe("AppSidebar", () => {
     expect(screen.getByRole("button", { name: /collapse sidebar/i })).toBeInTheDocument();
   });
 
-  // H4 — mobile drawer a11y: inert-when-closed, Escape-to-close, body-scroll
-  // lock. Mirrors bottom-sheet.test.tsx's BS5/BS7 assertion patterns.
-  describe("mobile drawer accessibility (H4)", () => {
-    afterEach(() => {
-      // Guard against a leaked lock failing an unrelated test below.
-      document.body.style.overflow = "";
+  it("shows the brand linking home", () => {
+    render(<AppSidebar isStaff={false} />);
+
+    expect(within(screen.getByTestId("app-sidebar")).getByText("Courses").closest("a")).toHaveAttribute("href", "/");
+  });
+});
+
+describe("TabBar (phone)", () => {
+  beforeEach(() => {
+    mockPathname = "/";
+  });
+
+  it("renders Home, Courses and Account tabs, md:hidden", () => {
+    render(<TabBar isStaff={false} />);
+    const bar = screen.getByTestId("tab-bar");
+
+    expect(within(bar).getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
+    expect(within(bar).getByRole("link", { name: "Courses" })).toHaveAttribute("href", "/courses");
+    expect(within(bar).getByRole("link", { name: "Account" })).toHaveAttribute("href", "/account");
+    expect(within(bar).queryByRole("link", { name: "Admin" })).not.toBeInTheDocument();
+    expect(bar.className).toEqual(expect.stringContaining("md:hidden"));
+  });
+
+  it("adds an Admin tab for staff", () => {
+    render(<TabBar isStaff />);
+
+    expect(within(screen.getByTestId("tab-bar")).getByRole("link", { name: "Admin" })).toHaveAttribute("href", "/admin");
+  });
+
+  it("marks the current tab", () => {
+    mockPathname = "/account/change-password";
+    render(<TabBar isStaff={false} />);
+    const bar = screen.getByTestId("tab-bar");
+
+    expect(within(bar).getByRole("link", { name: "Account" })).toHaveAttribute("aria-current", "page");
+    expect(within(bar).getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("is pinned to the bottom edge", () => {
+    render(<TabBar isStaff={false} />);
+    const bar = screen.getByTestId("tab-bar");
+
+    expect(bar.className).toEqual(expect.stringContaining("fixed"));
+    expect(bar.className).toEqual(expect.stringContaining("bottom-0"));
+  });
+
+  it("is not rendered on /watch, where the player owns the bottom of the screen", () => {
+    mockPathname = "/watch/abc";
+    render(<TabBar isStaff={false} />);
+
+    expect(screen.queryByTestId("tab-bar")).not.toBeInTheDocument();
+  });
+});
+
+describe("AppTopbar", () => {
+  beforeEach(() => {
+    mockPathname = "/";
+    mockRouterPush.mockClear();
+  });
+
+  it("is a sticky, pinned header", () => {
+    render(<AppTopbar isStaff={false} courses={[]} />);
+    const bar = screen.getByTestId("app-topbar");
+
+    expect(bar.className).toEqual(expect.stringContaining("sticky"));
+    expect(bar.className).toEqual(expect.stringContaining("top-0"));
+  });
+
+  it("shows the current page's name", () => {
+    mockPathname = "/courses";
+    render(<AppTopbar isStaff={false} courses={[]} />);
+
+    expect(within(screen.getByTestId("app-topbar")).getByText("My courses")).toBeInTheDocument();
+  });
+
+  it("carries the search trigger and the account menu", () => {
+    render(<AppTopbar isStaff={false} courses={[]} />);
+
+    expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /account menu/i })).toBeInTheDocument();
+  });
+
+  it("opens the search palette and filters pages and courses", async () => {
+    render(
+      <AppTopbar
+        isStaff={false}
+        courses={[
+          { slug: "logic-m4", title: "ตรรกศาสตร์ ม.4" },
+          { slug: "physics", title: "ฟิสิกส์พื้นฐาน" },
+        ]}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
     });
 
-    it("the drawer is inert when closed and not inert when open", () => {
-      render(<AppSidebar isStaff={false} />);
+    const input = await screen.findByRole("combobox", { name: /search pages and courses/i });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(
+      expect.arrayContaining([expect.stringContaining("Home"), expect.stringContaining("ตรรกศาสตร์ ม.4")]),
+    );
 
-      const drawer = screen.getByTestId("mobile-drawer");
-      expect(drawer.hasAttribute("inert")).toBe(true);
+    fireEvent.change(input, { target: { value: "ฟิสิกส์" } });
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveTextContent("ฟิสิกส์พื้นฐาน");
 
-      fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
-      expect(drawer.hasAttribute("inert")).toBe(false);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(mockRouterPush).toHaveBeenCalledWith("/courses/physics");
+  });
+
+  it("toggles the palette with Ctrl+K", async () => {
+    render(<AppTopbar isStaff={false} courses={[]} />);
+
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "k", ctrlKey: true });
     });
 
-    it("pressing Escape while open closes the drawer", () => {
-      render(<AppSidebar isStaff={false} />);
+    expect(await screen.findByRole("combobox", { name: /search pages and courses/i })).toBeInTheDocument();
+  });
 
-      fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
-      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "open");
-
-      fireEvent.keyDown(document, { key: "Escape" });
-
-      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "closed");
-      expect(screen.getByRole("button", { name: /open menu/i })).toHaveAttribute(
-        "aria-expanded",
-        "false",
-      );
+  it("moves the highlight with the arrow keys", async () => {
+    render(<AppTopbar isStaff={false} courses={[]} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
     });
+    const input = await screen.findByRole("combobox", { name: /search pages and courses/i });
 
-    it("does not close on Escape while already closed", () => {
-      render(<AppSidebar isStaff={false} />);
+    expect(screen.getAllByRole("option")[0]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(screen.getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    // Wraps from the first entry to the last.
+    const all = screen.getAllByRole("option");
+    expect(all[all.length - 1]).toHaveAttribute("aria-selected", "true");
+  });
+});
 
-      fireEvent.keyDown(document, { key: "Escape" });
-
-      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "closed");
-    });
-
-    it("locks body scroll while open and restores it on close", () => {
-      render(<AppSidebar isStaff={false} />);
-      expect(document.body.style.overflow).not.toBe("hidden");
-
-      const topBar = screen.getByTestId("sidebar-mobile-topbar");
-      fireEvent.click(within(topBar).getByRole("button", { name: /open menu/i }));
-      expect(document.body.style.overflow).toBe("hidden");
-
-      fireEvent.click(within(topBar).getByRole("button", { name: /close menu/i }));
-      expect(document.body.style.overflow).toBe("");
-    });
-
-    // Android hardware Back should close an open drawer. Implemented
-    // web-side: opening pushes a synthetic history entry; the native
-    // shell's existing Back handling calls history.back(), which fires a
-    // popstate event here that we translate into closing the drawer.
-    it("opening the drawer pushes a history entry, and a popstate event closes it", () => {
-      const pushStateSpy = vi.spyOn(window.history, "pushState");
-      render(<AppSidebar isStaff={false} />);
-
-      fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
-      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "open");
-      expect(pushStateSpy).toHaveBeenCalledTimes(1);
-
-      fireEvent(window, new PopStateEvent("popstate"));
-
-      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "closed");
-      expect(screen.getByTestId("mobile-drawer").hasAttribute("inert")).toBe(true);
-
-      pushStateSpy.mockRestore();
-    });
-
-    it("closing via Escape pops the synthetic history entry exactly once, without looping", () => {
-      const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
-      render(<AppSidebar isStaff={false} />);
-
-      fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
-      fireEvent.keyDown(document, { key: "Escape" });
-
-      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "closed");
-      expect(backSpy).toHaveBeenCalledTimes(1);
-
-      backSpy.mockRestore();
-    });
-
-    it("closing via the top-bar toggle pops the synthetic history entry exactly once", () => {
-      const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
-      render(<AppSidebar isStaff={false} />);
-
-      const topBar = screen.getByTestId("sidebar-mobile-topbar");
-      fireEvent.click(within(topBar).getByRole("button", { name: /open menu/i }));
-      fireEvent.click(within(topBar).getByRole("button", { name: /close menu/i }));
-
-      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "closed");
-      expect(backSpy).toHaveBeenCalledTimes(1);
-
-      backSpy.mockRestore();
-    });
-
-    it("a popstate-driven close does not call history.back() again (no loop)", () => {
-      const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
-      render(<AppSidebar isStaff={false} />);
-
-      fireEvent.click(screen.getByRole("button", { name: /open menu/i }));
-      fireEvent(window, new PopStateEvent("popstate"));
-
-      expect(screen.getByTestId("mobile-drawer")).toHaveAttribute("data-state", "closed");
-      expect(backSpy).not.toHaveBeenCalled();
-
-      backSpy.mockRestore();
-    });
+describe("pageTitleFor", () => {
+  it.each([
+    ["/", "Home"],
+    ["/courses", "My courses"],
+    ["/courses/logic-m4", "Course"],
+    ["/account", "Account"],
+    ["/account/change-password", "Change password"],
+    ["/admin/courses/abc", "Admin"],
+    ["/watch/abc", "Lesson"],
+  ])("%s → %s", (path, title) => {
+    expect(pageTitleFor(path)).toBe(title);
   });
 });

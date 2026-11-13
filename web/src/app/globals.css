@@ -178,3 +178,48 @@
     transform: scale(1.5);
   }
 }
+/* ── N00 shell + dashboard motion ───────────────────────────────────────────
+   Every animation here is entrance-only and plays once; all of it is off
+   under prefers-reduced-motion (the content simply shows, final state). */
+@theme {
+  --animate-tab-pop: tab-pop 0.45s cubic-bezier(0.34, 1.45, 0.64, 1);
+  --animate-title-in: title-in 0.4s cubic-bezier(0.23, 1, 0.32, 1);
+
+  @keyframes tab-pop {
+    0% { scale: 0.8; }
+    60% { scale: 1.12; }
+    100% { scale: 1; }
+  }
+  @keyframes title-in {
+    from { opacity: 0; translate: 0 70%; }
+  }
+}
+
+@keyframes bell-ring {
+  0% { rotate: 0deg; }
+  20% { rotate: 14deg; }
+  40% { rotate: -11deg; }
+  60% { rotate: 7deg; }
+  80% { rotate: -3deg; }
+  100% { rotate: 0deg; }
+}
+
+/* N00 popover/palette rows: each row rises 4px and fades in on open,
+   staggered by its --k (notifications 35ms, palette 22ms). */
+@keyframes n00-row {
+  from { opacity: 0; translate: 0 4px; }
+}
+@keyframes n00-pop {
+  from { opacity: 0; scale: 0.4; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .n00-row {
+    animation: n00-row 0.25s var(--ease-out-expo) backwards;
+    animation-delay: calc(var(--k, 0) * var(--stagger, 35ms) + var(--stagger-base, 40ms));
+  }
+  .n00-pop {
+    animation: n00-pop 0.4s var(--ease-spring) backwards;
+    animation-delay: calc(var(--k, 0) * 45ms + 120ms);
+  }
+}
+
